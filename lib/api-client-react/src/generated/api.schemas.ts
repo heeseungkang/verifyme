@@ -290,3 +290,88 @@ export interface SmsWebhookResponse {
   reason?: string;
 }
 
+export interface EmailVerifyRequest {
+  /**
+     * 인증할 휴대폰 번호 (하이픈 없이, e.g. 01012345678)
+     * @minLength 9
+     * @maxLength 16
+     */
+  phone: string;
+}
+
+export type EmailVerifyRequestResponseInstructions = {
+  ko?: string;
+  en?: string;
+};
+
+export interface EmailVerifyRequestResponse {
+  sessionId: string;
+  /** 사용자가 이메일을 발송해야 할 수신 주소 (verify-{code}@verifyme.kr) */
+  targetEmail: string;
+  expiresAt: string;
+  /** 통신사별 발신 이메일 주소 예시 */
+  carrierEmailExamples?: string[];
+  /** 사용자에게 보여줄 안내 메시지 */
+  message: string;
+  instructions?: EmailVerifyRequestResponseInstructions;
+}
+
+/**
+ * pending: 이메일 수신 대기 / verified: 인증 완료 / expired: 세션 만료
+ */
+export type EmailSessionStatusStatus = typeof EmailSessionStatusStatus[keyof typeof EmailSessionStatusStatus];
+
+
+export const EmailSessionStatusStatus = {
+  pending: 'pending',
+  verified: 'verified',
+  expired: 'expired',
+} as const;
+
+export interface EmailSessionStatus {
+  sessionId: string;
+  /** pending: 이메일 수신 대기 / verified: 인증 완료 / expired: 세션 만료 */
+  status: EmailSessionStatusStatus;
+  phone: string;
+  /**
+     * 인증된 통신사 (verified 상태에서만 존재)
+     * @nullable
+     */
+  carrier?: string | null;
+  expiresAt: string;
+  /** @nullable */
+  verifiedAt?: string | null;
+}
+
+export interface EmailInboundPayload {
+  /** 발신 이메일 주소 (통신사 이메일, e.g. 01012345678@7.co.kr) */
+  from: string;
+  /** 수신 이메일 주소 (e.g. verify-a3f9x2k1@verifyme.kr) */
+  to: string;
+  /**
+     * 수신 주소에서 추출한 8자리 세션코드
+     * @minLength 8
+     * @maxLength 8
+     */
+  sessionCode: string;
+  /** 이메일 제목 (선택) */
+  subject?: string;
+  /** 수신 시각 (ISO 8601) */
+  receivedAt?: string;
+  /** Worker가 감지한 통신사 코드 */
+  carrier?: string;
+  /** Worker가 발신 주소에서 추출한 전화번호 */
+  phone?: string;
+}
+
+export interface EmailInboundResponse {
+  /** 세션 매칭 및 verified 처리 여부 */
+  matched: boolean;
+  /** 인증된 통신사 (matched=true 일 때) */
+  carrier?: string;
+  /** 인증된 전화번호 (matched=true 일 때) */
+  phone?: string;
+  /** 미매칭 사유 (no_session_match, invalid_sender_format, already_verified) */
+  reason?: string;
+}
+

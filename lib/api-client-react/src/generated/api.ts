@@ -29,6 +29,11 @@ import type {
   CarrierVerifyConfirm,
   CarrierVerifyRequest,
   CarrierVerifyRequestResponse,
+  EmailInboundPayload,
+  EmailInboundResponse,
+  EmailSessionStatus,
+  EmailVerifyRequest,
+  EmailVerifyRequestResponse,
   ErrorResponse,
   HealthStatus,
   LoginInput,
@@ -1042,6 +1047,238 @@ export const useSmsWebhook = <TError = ErrorType<ErrorResponse>,
         TContext
       > => {
       return useMutation(getSmsWebhookMutationOptions(options));
+    }
+
+export const getEmailVerifyRequestUrl = () => {
+
+
+
+
+  return `/api/v1/verify/email/request`
+}
+
+/**
+ * 세션코드가 포함된 수신 이메일 주소를 반환합니다. 사용자는 통신사 이메일 앱에서
+해당 주소(verify-{code}@verifyme.kr)로 이메일을 발송합니다.
+Cloudflare Email Worker가 이메일을 수신하면 세션이 자동으로 verified 처리됩니다.
+SMS/이메일 방식은 쿼터 차감 없이 무제한 사용 가능합니다.
+
+ * @summary 이메일 기반 본인인증 요청
+ */
+export const emailVerifyRequest = async (emailVerifyRequest: EmailVerifyRequest, options?: RequestInit): Promise<EmailVerifyRequestResponse> => {
+
+  return customFetch<EmailVerifyRequestResponse>(getEmailVerifyRequestUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      emailVerifyRequest,)
+  }
+);}
+
+
+
+
+export const getEmailVerifyRequestMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof emailVerifyRequest>>, TError,{data: BodyType<EmailVerifyRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof emailVerifyRequest>>, TError,{data: BodyType<EmailVerifyRequest>}, TContext> => {
+
+const mutationKey = ['emailVerifyRequest'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof emailVerifyRequest>>, {data: BodyType<EmailVerifyRequest>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  emailVerifyRequest(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type EmailVerifyRequestMutationResult = NonNullable<Awaited<ReturnType<typeof emailVerifyRequest>>>
+    export type EmailVerifyRequestMutationBody = BodyType<EmailVerifyRequest>
+    export type EmailVerifyRequestMutationError = ErrorType<ErrorResponse>
+
+    /**
+ * @summary 이메일 기반 본인인증 요청
+ */
+export const useEmailVerifyRequest = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof emailVerifyRequest>>, TError,{data: BodyType<EmailVerifyRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof emailVerifyRequest>>,
+        TError,
+        {data: BodyType<EmailVerifyRequest>},
+        TContext
+      > => {
+      return useMutation(getEmailVerifyRequestMutationOptions(options));
+    }
+
+export const getEmailVerifyStatusUrl = (sessionId: string,) => {
+
+
+
+
+  return `/api/v1/verify/email/status/${sessionId}`
+}
+
+/**
+ * 세션 상태를 반환합니다. status 값: pending (이메일 수신 대기) →
+verified (인증 성공) / expired (만료).
+일반적으로 2초 간격으로 폴링하며, verified 또는 expired 시 중지합니다.
+
+ * @summary 이메일 인증 세션 상태 폴링
+ */
+export const emailVerifyStatus = async (sessionId: string, options?: RequestInit): Promise<EmailSessionStatus> => {
+
+  return customFetch<EmailSessionStatus>(getEmailVerifyStatusUrl(sessionId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getEmailVerifyStatusQueryKey = (sessionId: string,) => {
+    return [
+    `/api/v1/verify/email/status/${sessionId}`
+    ] as const;
+    }
+
+
+export const getEmailVerifyStatusQueryOptions = <TData = Awaited<ReturnType<typeof emailVerifyStatus>>, TError = ErrorType<ErrorResponse>>(sessionId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof emailVerifyStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getEmailVerifyStatusQueryKey(sessionId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof emailVerifyStatus>>> = ({ signal }) => emailVerifyStatus(sessionId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: !!(sessionId), ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof emailVerifyStatus>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type EmailVerifyStatusQueryResult = NonNullable<Awaited<ReturnType<typeof emailVerifyStatus>>>
+export type EmailVerifyStatusQueryError = ErrorType<ErrorResponse>
+
+
+/**
+ * @summary 이메일 인증 세션 상태 폴링
+ */
+
+export function useEmailVerifyStatus<TData = Awaited<ReturnType<typeof emailVerifyStatus>>, TError = ErrorType<ErrorResponse>>(
+ sessionId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof emailVerifyStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getEmailVerifyStatusQueryOptions(sessionId,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getEmailInboundUrl = () => {
+
+
+
+
+  return `/api/v1/email/inbound`
+}
+
+/**
+ * Cloudflare Email Worker가 수신 이메일을 파싱하여 서버로 전달하는 내부 웹훅입니다.
+HMAC-SHA256 서명(X-Inbound-Signature 헤더)으로 보호됩니다.
+서버는 세션코드와 발신번호를 기준으로 pending 세션을 찾아 verified 처리합니다.
+
+ * @summary 이메일 수신 웹훅 (Cloudflare Worker 전용)
+ */
+export const emailInbound = async (emailInboundPayload: EmailInboundPayload, options?: RequestInit): Promise<EmailInboundResponse> => {
+
+  return customFetch<EmailInboundResponse>(getEmailInboundUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      emailInboundPayload,)
+  }
+);}
+
+
+
+
+export const getEmailInboundMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof emailInbound>>, TError,{data: BodyType<EmailInboundPayload>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof emailInbound>>, TError,{data: BodyType<EmailInboundPayload>}, TContext> => {
+
+const mutationKey = ['emailInbound'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof emailInbound>>, {data: BodyType<EmailInboundPayload>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  emailInbound(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type EmailInboundMutationResult = NonNullable<Awaited<ReturnType<typeof emailInbound>>>
+    export type EmailInboundMutationBody = BodyType<EmailInboundPayload>
+    export type EmailInboundMutationError = ErrorType<ErrorResponse>
+
+    /**
+ * @summary 이메일 수신 웹훅 (Cloudflare Worker 전용)
+ */
+export const useEmailInbound = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof emailInbound>>, TError,{data: BodyType<EmailInboundPayload>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof emailInbound>>,
+        TError,
+        {data: BodyType<EmailInboundPayload>},
+        TContext
+      > => {
+      return useMutation(getEmailInboundMutationOptions(options));
     }
 
 export const getCarrierVerifyRequestUrl = () => {

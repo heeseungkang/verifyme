@@ -210,6 +210,75 @@ export const SmsWebhookResponse = zod.object({
 
 
 /**
+ * 세션코드가 포함된 수신 이메일 주소를 반환합니다. 사용자는 통신사 이메일 앱에서
+해당 주소(verify-{code}@verifyme.kr)로 이메일을 발송합니다.
+Cloudflare Email Worker가 이메일을 수신하면 세션이 자동으로 verified 처리됩니다.
+SMS/이메일 방식은 쿼터 차감 없이 무제한 사용 가능합니다.
+
+ * @summary 이메일 기반 본인인증 요청
+ */
+export const emailVerifyRequestBodyPhoneMin = 9;
+export const emailVerifyRequestBodyPhoneMax = 16;
+
+
+
+export const EmailVerifyRequestBody = zod.object({
+  "phone": zod.string().min(emailVerifyRequestBodyPhoneMin).max(emailVerifyRequestBodyPhoneMax).describe('인증할 휴대폰 번호 (하이픈 없이, e.g. 01012345678)')
+})
+
+
+/**
+ * 세션 상태를 반환합니다. status 값: pending (이메일 수신 대기) →
+verified (인증 성공) / expired (만료).
+일반적으로 2초 간격으로 폴링하며, verified 또는 expired 시 중지합니다.
+
+ * @summary 이메일 인증 세션 상태 폴링
+ */
+export const EmailVerifyStatusParams = zod.object({
+  "sessionId": zod.coerce.string().uuid()
+})
+
+export const EmailVerifyStatusResponse = zod.object({
+  "sessionId": zod.string().uuid(),
+  "status": zod.enum(['pending', 'verified', 'expired']).describe('pending: 이메일 수신 대기 \/ verified: 인증 완료 \/ expired: 세션 만료'),
+  "phone": zod.string(),
+  "carrier": zod.string().nullish().describe('인증된 통신사 (verified 상태에서만 존재)'),
+  "expiresAt": zod.coerce.date(),
+  "verifiedAt": zod.coerce.date().nullish()
+})
+
+
+/**
+ * Cloudflare Email Worker가 수신 이메일을 파싱하여 서버로 전달하는 내부 웹훅입니다.
+HMAC-SHA256 서명(X-Inbound-Signature 헤더)으로 보호됩니다.
+서버는 세션코드와 발신번호를 기준으로 pending 세션을 찾아 verified 처리합니다.
+
+ * @summary 이메일 수신 웹훅 (Cloudflare Worker 전용)
+ */
+export const emailInboundBodySessionCodeMin = 8;
+export const emailInboundBodySessionCodeMax = 8;
+
+
+
+export const EmailInboundBody = zod.object({
+  "from": zod.string().email().describe('발신 이메일 주소 (통신사 이메일, e.g. 01012345678@7.co.kr)'),
+  "to": zod.string().email().describe('수신 이메일 주소 (e.g. verify-a3f9x2k1@verifyme.kr)'),
+  "sessionCode": zod.string().min(emailInboundBodySessionCodeMin).max(emailInboundBodySessionCodeMax).describe('수신 주소에서 추출한 8자리 세션코드'),
+  "subject": zod.string().optional().describe('이메일 제목 (선택)'),
+  "receivedAt": zod.coerce.date().optional().describe('수신 시각 (ISO 8601)'),
+  "carrier": zod.string().optional().describe('Worker가 감지한 통신사 코드'),
+  "phone": zod.string().optional().describe('Worker가 발신 주소에서 추출한 전화번호')
+})
+
+export const EmailInboundResponse = zod.object({
+  "matched": zod.boolean().describe('세션 매칭 및 verified 처리 여부'),
+  "carrier": zod.string().optional().describe('인증된 통신사 (matched=true 일 때)'),
+  "phone": zod.string().optional().describe('인증된 전화번호 (matched=true 일 때)'),
+  "reason": zod.string().optional().describe('미매칭 사유 (no_session_match, invalid_sender_format, already_verified)')
+})
+
+
+/**
  * KT·SKT·LG U+ 통신사 페이지에 Playwright로 자동 접속하여 이름·생년월일·휴대폰 번호를 입력하고
 SMS 인증번호 발송을 트리거합니다. 세션 ID를 반환하며, status 엔드포인트로 진행 상태를 폴링할 수 있습니다.
 OTP가 도착하면 /confirm으로 인증을 완료하세요.
