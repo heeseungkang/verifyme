@@ -35,17 +35,23 @@ export function getKoreanProxyAgent(): SocksProxyAgent | null {
 /**
  * Returns Playwright-compatible proxy config from SOCKS5_PROXY_URL.
  * Returns undefined if the env var is not set.
+ *
+ * NOTE: Chromium does not support authenticated SOCKS5 proxies.
+ * If the URL contains credentials they are intentionally omitted here —
+ * authenticated SOCKS5 would prevent the browser from launching entirely.
+ * For production deployments requiring auth, configure an HTTP tunnel
+ * (e.g. Privoxy or a local nginx CONNECT proxy) that authenticates to
+ * the upstream SOCKS5 and expose it as an HTTP proxy instead.
  */
-export function buildPlaywrightProxy(): { server: string; username?: string; password?: string } | undefined {
+export function buildPlaywrightProxy(): { server: string } | undefined {
   const proxyUrl = process.env.SOCKS5_PROXY_URL;
   if (!proxyUrl) return undefined;
 
   try {
     const parsed = new URL(proxyUrl);
+    // Strip credentials — Chromium cannot handle SOCKS5 auth
     return {
       server: `socks5://${parsed.hostname}:${parsed.port}`,
-      ...(parsed.username ? { username: decodeURIComponent(parsed.username) } : {}),
-      ...(parsed.password ? { password: decodeURIComponent(parsed.password) } : {}),
     };
   } catch {
     console.error("[proxy] Failed to parse SOCKS5_PROXY_URL:", proxyUrl);

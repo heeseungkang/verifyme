@@ -3,6 +3,8 @@
  * POST /v1/verify/carrier/confirm   — submit OTP, get verified result
  * GET  /v1/verify/carrier/status/:sessionId — poll session status
  *
+ * Supported carriers: kt, skt, lgu, kt_mvno, skt_mvno, lgu_mvno
+ * MVNO variants share the base carrier automation (same verification flow).
  * All routes require a valid API key (X-API-Key header).
  * Carrier verifications count against the plan quota (see requireApiKey).
  */
@@ -22,9 +24,11 @@ import { logger } from "../lib/logger";
 
 const router = Router();
 
+const CARRIER_ENUM = ["kt", "skt", "lgu", "kt_mvno", "skt_mvno", "lgu_mvno"] as const;
+
 const CarrierRequestBody = z.object({
   phone: z.string().min(10).max(11),
-  carrier: z.enum(["kt", "skt", "lgu"]),
+  carrier: z.enum(CARRIER_ENUM),
   name: z.string().min(1),
   birthdate: z.string().length(6),
 });
@@ -62,23 +66,33 @@ router.post(
       expiresAt,
     });
 
-    startCarrierVerification(sessionId, { phone, carrier, name, birthdate }).catch(
-      async (err: unknown) => {
-        const errMsg = err instanceof Error ? err.message : String(err);
-        const code = (err as { code?: string })?.code ??
-          (errMsg.includes("CAPTCHA") ? "CAPTCHA" : "AUTOMATION_ERROR");
-
-        logger.error({ sessionId, carrier, code, errMsg }, "Carrier automation failed");
-
+    // Fire-and-forget: Playwright automation runs async.
+    // onOtpDispatched is called when OTP SMS is triggered — persists awaiting_otp to DB.
+    startCarrierVerification(
+      sessionId,
+      { phone, carrier, name, birthdate },
+      async (_sid) => {
         await db
           .update(verificationSessionsTable)
-          .set({ status: "failed", metadata: JSON.stringify({ error: code, detail: errMsg }) })
-          .where(eq(verificationSessionsTable.id, sessionId))
-          .catch(() => {});
-
-        await logUsage(req.apiUserId!, req.apiKeyId!, "carrier", "failed").catch(() => {});
+          .set({ status: "awaiting_otp" })
+          .where(eq(verificationSessionsTable.id, _sid));
       },
-    );
+    ).catch(async (err: unknown) => {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      const code =
+        (err as { code?: string })?.code ??
+        (errMsg.includes("CAPTCHA") ? "CAPTCHA" : "AUTOMATION_ERROR");
+
+      logger.error({ sessionId, carrier, code, errMsg }, "Carrier automation failed");
+
+      await db
+        .update(verificationSessionsTable)
+        .set({ status: "failed", metadata: JSON.stringify({ error: code, detail: errMsg }) })
+        .where(eq(verificationSessionsTable.id, sessionId))
+        .catch(() => {});
+
+      await logUsage(req.apiUserId!, req.apiKeyId!, "carrier", "failed").catch(() => {});
+    });
 
     res.status(202).json({
       sessionId,
@@ -119,10 +133,14 @@ router.get(
 
     const live = getLiveSession(sessionId);
     const isExpired = new Date() > new Date(dbSession.expiresAt);
-    const meta = dbSession.metadata ? (JSON.parse(dbSession.metadata) as Record<string, string>) : {};
+    const meta = dbSession.metadata
+      ? (JSON.parse(dbSession.metadata) as Record<string, string>)
+      : {};
 
+    // Status resolution (in-memory takes precedence for live sessions):
+    // DB status "awaiting_otp" is persisted once OTP is sent (robust across polling).
     let status: string;
-    if (live?.status === "awaiting_otp") {
+    if (live?.status === "awaiting_otp" || dbSession.status === "awaiting_otp") {
       status = "awaiting_otp";
     } else if (live?.status === "verified" || dbSession.status === "verified") {
       status = "verified";
@@ -131,7 +149,7 @@ router.get(
     } else if (isExpired || dbSession.status === "expired") {
       status = "expired";
     } else {
-      status = "pending";
+      status = "pending"; // automation still in progress
     }
 
     res.json({
@@ -188,6 +206,7 @@ router.post(
 
     let verified = false;
     let errorCode: string | null = null;
+    let isAutomationError = false;
 
     try {
       const result = await confirmCarrierVerification(sessionId, code);
@@ -196,7 +215,7 @@ router.post(
       const msg = err instanceof Error ? err.message : String(err);
       if (msg === "SESSION_NOT_FOUND") {
         res.status(404).json({
-          error: "Carrier automation session not found (server may have restarted — please start a new session)",
+          error: "Carrier session not found — server may have restarted. Please start a new verification session.",
         });
         return;
       }
@@ -208,7 +227,9 @@ router.post(
         res.status(410).json({ error: "Session expired" });
         return;
       }
+      // Automation-level error (not OTP mismatch)
       errorCode = msg;
+      isAutomationError = true;
       verified = false;
     }
 
@@ -218,7 +239,12 @@ router.post(
       .set({
         status: newStatus,
         metadata: JSON.stringify(
-          verified ? {} : { error: errorCode ?? "otp_mismatch" },
+          verified
+            ? {}
+            : {
+                error: isAutomationError ? "AUTOMATION_ERROR" : "otp_mismatch",
+                detail: errorCode ?? undefined,
+              },
         ),
         ...(verified ? { verifiedAt: new Date() } : {}),
       })
@@ -227,7 +253,14 @@ router.post(
     await logUsage(req.apiUserId!, req.apiKeyId!, "carrier", verified ? "success" : "failed");
 
     if (!verified) {
-      res.status(422).json({ error: "OTP 인증에 실패했습니다. 코드를 확인해주세요." });
+      if (isAutomationError) {
+        res.status(500).json({
+          error: "자동화 오류가 발생했습니다. 다시 시도하거나 관리자에게 문의하세요.",
+          code: "AUTOMATION_ERROR",
+        });
+      } else {
+        res.status(422).json({ error: "OTP 인증에 실패했습니다. 코드를 확인해주세요." });
+      }
       return;
     }
 

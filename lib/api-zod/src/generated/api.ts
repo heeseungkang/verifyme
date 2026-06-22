@@ -169,7 +169,7 @@ export const carrierVerifyRequestBodyBirthdateMax = 6;
 
 export const CarrierVerifyRequestBody = zod.object({
   "phone": zod.string().min(carrierVerifyRequestBodyPhoneMin).max(carrierVerifyRequestBodyPhoneMax).describe('휴대폰 번호 (하이픈 없이, e.g. 01012345678)'),
-  "carrier": zod.enum(['kt', 'skt', 'lgu']).describe('통신사 코드'),
+  "carrier": zod.enum(['kt', 'skt', 'lgu', 'kt_mvno', 'skt_mvno', 'lgu_mvno']).describe('통신사 코드. MVNO(알뜰폰)는 모통신사 인증 플로우를 사용합니다.'),
   "name": zod.string().min(1).describe('실명'),
   "birthdate": zod.string().min(carrierVerifyRequestBodyBirthdateMin).max(carrierVerifyRequestBodyBirthdateMax).describe('생년월일 앞 6자리 (YYMMDD, e.g. 900101)')
 })
@@ -189,7 +189,7 @@ export const CarrierVerifyStatusParams = zod.object({
 export const CarrierVerifyStatusResponse = zod.object({
   "sessionId": zod.string().uuid(),
   "status": zod.enum(['pending', 'awaiting_otp', 'verified', 'failed', 'expired']).describe('pending: 자동화 진행 중 \/ awaiting_otp: SMS 발송 완료, OTP 입력 대기 \/\nverified: 인증 성공 \/ failed: 인증 실패 \/ expired: 세션 만료\n'),
-  "carrier": zod.union([zod.literal('kt'),zod.literal('skt'),zod.literal('lgu'),zod.literal(null)]).nullish(),
+  "carrier": zod.union([zod.literal('kt'),zod.literal('skt'),zod.literal('lgu'),zod.literal('kt_mvno'),zod.literal('skt_mvno'),zod.literal('lgu_mvno'),zod.literal(null)]).nullish(),
   "expiresAt": zod.coerce.date(),
   "error": zod.string().nullish().describe('실패 원인 (CAPTCHA, TIMEOUT, PAGE_CHANGED, otp_mismatch 등)')
 })

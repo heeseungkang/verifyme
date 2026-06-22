@@ -16,4 +16,7 @@ export const CarrierSessionStatusCarrier = {
   kt: 'kt',
   skt: 'skt',
   lgu: 'lgu',
+  kt_mvno: 'kt_mvno',
+  skt_mvno: 'skt_mvno',
+  lgu_mvno: 'lgu_mvno',
 } as const;

@@ -7,22 +7,30 @@
  * that /status queries work even without an in-memory entry (e.g., after
  * restart the DB shows it as expired).
  *
+ * MVNO variants delegate to the base carrier automations:
+ *   kt_mvno → ktAutomation (same hauth.kt.com flow)
+ *   skt_mvno → sktAutomation
+ *   lgu_mvno → lguAutomation
+ *
  * Cleanup: a 60-second interval closes browser contexts for any session
  * whose expiresAt has passed.
  */
 
 import type { Page } from "playwright";
-import type { CarrierCode, CarrierRequestParams, LiveCarrierSession } from "./types";
+import type { CarrierCode, CarrierAutomation, CarrierRequestParams, LiveCarrierSession } from "./types";
 import { ktAutomation } from "./kt";
 import { sktAutomation } from "./skt";
 import { lguAutomation } from "./lgu";
 import { logger } from "../logger";
 
-const AUTOMATIONS = {
-  kt: ktAutomation,
-  skt: sktAutomation,
-  lgu: lguAutomation,
-} as const;
+const AUTOMATIONS: Record<CarrierCode, CarrierAutomation> = {
+  kt:       ktAutomation,
+  skt:      sktAutomation,
+  lgu:      lguAutomation,
+  kt_mvno:  ktAutomation,   // delegates to KT base automation
+  skt_mvno: sktAutomation,  // delegates to SKT base automation
+  lgu_mvno: lguAutomation,  // delegates to LGU+ base automation
+};
 
 const SESSION_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
@@ -44,10 +52,17 @@ export function removeLiveSession(sessionId: string): void {
   }
 }
 
-/** Launch OTP flow for a carrier and return the live session. */
+/**
+ * Launch OTP flow for a carrier and return the live session.
+ *
+ * @param onOtpDispatched  Called immediately after OTP SMS is dispatched
+ *   (i.e., after requestOtp succeeds). Use this to persist the
+ *   awaiting_otp state to the DB before the promise settles.
+ */
 export async function startCarrierVerification(
   sessionId: string,
   params: CarrierRequestParams,
+  onOtpDispatched: (sessionId: string) => Promise<void>,
 ): Promise<LiveCarrierSession> {
   const automation = AUTOMATIONS[params.carrier];
   if (!automation) {
@@ -56,6 +71,11 @@ export async function startCarrierVerification(
 
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
   const { page, context } = await automation.requestOtp(params);
+
+  // Persist awaiting_otp state to DB before storing in memory
+  await onOtpDispatched(sessionId).catch((err) => {
+    logger.warn({ sessionId, err }, "DB update for awaiting_otp failed — proceeding anyway");
+  });
 
   const session: LiveCarrierSession = {
     page,

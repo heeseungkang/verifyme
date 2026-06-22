@@ -14,7 +14,7 @@ export interface CarrierVerifyRequest {
      * @maxLength 11
      */
   phone: string;
-  /** 통신사 코드 */
+  /** 통신사 코드. MVNO(알뜰폰)는 모통신사 인증 플로우를 사용합니다. */
   carrier: CarrierVerifyRequestCarrier;
   /**
      * 실명

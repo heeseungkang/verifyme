@@ -559,8 +559,8 @@ components:
           maxLength: 11
         carrier:
           type: string
-          enum: [kt, skt, lgu]
-          description: "통신사 코드"
+          enum: [kt, skt, lgu, kt_mvno, skt_mvno, lgu_mvno]
+          description: "통신사 코드. MVNO(알뜰폰)는 모통신사 인증 플로우를 사용합니다."
         name:
           type: string
           description: "실명"
@@ -599,7 +599,7 @@ components:
             verified: 인증 성공 / failed: 인증 실패 / expired: 세션 만료
         carrier:
           type: ["string", "null"]
-          enum: [kt, skt, lgu, null]
+          enum: [kt, skt, lgu, kt_mvno, skt_mvno, lgu_mvno, null]
         expiresAt:
           type: string
           format: date-time

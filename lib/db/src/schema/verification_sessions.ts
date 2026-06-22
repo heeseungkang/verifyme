@@ -12,7 +12,7 @@ export const verificationSessionsTable = pgTable("verification_sessions", {
   }),
   method: text("method").$type<"carrier" | "sms" | "email">().notNull(),
   status: text("status")
-    .$type<"pending" | "verified" | "failed" | "expired">()
+    .$type<"pending" | "awaiting_otp" | "verified" | "failed" | "expired">()
     .notNull()
     .default("pending"),
   phone: text("phone").notNull(),

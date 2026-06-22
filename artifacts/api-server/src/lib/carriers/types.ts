@@ -1,6 +1,9 @@
 import type { Page, BrowserContext } from "playwright";
 
-export type CarrierCode = "kt" | "skt" | "lgu";
+export type CarrierCode = "kt" | "skt" | "lgu" | "kt_mvno" | "skt_mvno" | "lgu_mvno";
+
+/** The 3 base automations — MVNO variants delegate to these */
+export type BaseCarrierCode = "kt" | "skt" | "lgu";
 
 export interface CarrierRequestParams {
   phone: string;      // e.g. "01012345678"
