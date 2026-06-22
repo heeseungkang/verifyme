@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   View,
   Text,
@@ -9,6 +9,7 @@ import {
   Alert,
   ActivityIndicator,
   Platform,
+  PermissionsAndroid,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -16,6 +17,13 @@ import * as Haptics from "expo-haptics";
 import { useApp, type SmsLog } from "@/context/AppContext";
 import { useWebhook } from "@/hooks/useWebhook";
 import { useColors } from "@/hooks/useColors";
+import {
+  isAvailable as isSmsNativeAvailable,
+  addSmsListener,
+  startListening,
+  stopListening,
+  type SmsMessage,
+} from "../../modules/SmsReceiver";
 
 function LogItem({ log }: { log: SmsLog }) {
   const colors = useColors();
@@ -64,6 +72,22 @@ function LogItem({ log }: { log: SmsLog }) {
   );
 }
 
+async function requestSmsPermission(): Promise<boolean> {
+  if (Platform.OS !== "android") return false;
+  try {
+    const granted = await PermissionsAndroid.requestMultiple([
+      PermissionsAndroid.PERMISSIONS.RECEIVE_SMS,
+      PermissionsAndroid.PERMISSIONS.READ_SMS,
+    ]);
+    return (
+      granted[PermissionsAndroid.PERMISSIONS.RECEIVE_SMS] === PermissionsAndroid.RESULTS.GRANTED &&
+      granted[PermissionsAndroid.PERMISSIONS.READ_SMS] === PermissionsAndroid.RESULTS.GRANTED
+    );
+  } catch {
+    return false;
+  }
+}
+
 export default function MonitorScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -74,6 +98,65 @@ export default function MonitorScreen() {
   const [body, setBody] = useState("");
   const [sending, setSending] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [autoMode, setAutoMode] = useState(false);
+  const [nativeAvailable] = useState(() => isSmsNativeAvailable());
+
+  // 자동 SMS 수신 (네이티브 APK 빌드 시 동작)
+  const handleAutoSms = useCallback(
+    async (msg: SmsMessage) => {
+      if (!isConfigured) return;
+      const logId = Date.now().toString() + Math.random().toString(36).slice(2, 7);
+      const log: SmsLog = {
+        id: logId,
+        from: msg.from,
+        body: msg.body,
+        receivedAt: msg.receivedAt,
+        status: "pending",
+      };
+      addLog(log);
+      try {
+        await sendToWebhook(log, { from: msg.from, body: msg.body, receivedAt: msg.receivedAt });
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      } catch (e: unknown) {
+        const errMsg = e instanceof Error ? e.message : "전송 오류";
+        updateLog(logId, { status: "error", error: errMsg });
+      }
+    },
+    [isConfigured, addLog, sendToWebhook, updateLog],
+  );
+
+  // 네이티브 SMS 리스너 등록 (APK 빌드에서만 동작)
+  useEffect(() => {
+    if (!nativeAvailable) return;
+
+    let subscription: { remove: () => void } | null = null;
+
+    (async () => {
+      const granted = await requestSmsPermission();
+      if (!granted) {
+        Alert.alert(
+          "권한 필요",
+          "SMS 자동 감지를 위해 SMS 수신 권한이 필요합니다.\n설정에서 권한을 허용해 주세요.",
+        );
+        return;
+      }
+
+      try {
+        startListening();
+        subscription = addSmsListener(handleAutoSms);
+        setAutoMode(true);
+      } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : "SMS 리스너 시작 실패";
+        console.warn("[SmsReceiver] startListening error:", msg);
+      }
+    })();
+
+    return () => {
+      subscription?.remove();
+      stopListening();
+      setAutoMode(false);
+    };
+  }, [nativeAvailable, handleAutoSms]);
 
   const handleForward = async () => {
     if (!from.trim() || !body.trim()) {
@@ -113,7 +196,34 @@ export default function MonitorScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      {/* Forward Panel */}
+      {/* 자동 감지 상태 배너 */}
+      {nativeAvailable && (
+        <View
+          style={[
+            styles.autoBanner,
+            {
+              backgroundColor: autoMode ? "#22c55e18" : colors.card,
+              borderBottomColor: autoMode ? "#22c55e40" : colors.border,
+            },
+          ]}
+        >
+          <Feather
+            name={autoMode ? "wifi" : "wifi-off"}
+            size={15}
+            color={autoMode ? "#22c55e" : colors.mutedForeground}
+          />
+          <Text
+            style={[
+              styles.autoBannerText,
+              { color: autoMode ? "#22c55e" : colors.mutedForeground, fontFamily: "Inter_500Medium" },
+            ]}
+          >
+            {autoMode ? "SMS 자동 감지 활성 — 수신 즉시 웹훅 전달" : "SMS 권한 없음 — 수동 모드"}
+          </Text>
+        </View>
+      )}
+
+      {/* 수동 전달 패널 */}
       <View style={[styles.forwardPanel, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
         <TouchableOpacity
           onPress={() => setExpanded((v) => !v)}
@@ -177,7 +287,7 @@ export default function MonitorScreen() {
         )}
       </View>
 
-      {/* Log List */}
+      {/* 로그 목록 */}
       <FlatList
         data={logs}
         keyExtractor={(item) => item.id}
@@ -194,7 +304,11 @@ export default function MonitorScreen() {
               수신된 SMS 없음
             </Text>
             <Text style={[styles.emptyText, { color: colors.mutedForeground, fontFamily: "Inter_400Regular" }]}>
-              위 패널에서 수신된 SMS를 수동으로 전달하거나{"\n"}실제 기기에서 앱을 실행하세요.
+              {nativeAvailable
+                ? autoMode
+                  ? "SMS 수신을 기다리는 중입니다."
+                  : "SMS 권한을 허용하면 자동으로 감지됩니다."
+                : "위 패널에서 SMS를 수동으로 전달하거나\n실제 기기에서 APK를 설치하세요."}
             </Text>
           </View>
         }
@@ -219,6 +333,15 @@ export default function MonitorScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  autoBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+  },
+  autoBannerText: { fontSize: 13 },
   forwardPanel: {
     borderBottomWidth: 1,
   },

@@ -1,0 +1,7 @@
+{
+  "platforms": ["android"],
+  "android": {
+    "moduleName": "SmsReceiverModule",
+    "packageName": "expo.modules.smsreceiver"
+  }
+}

@@ -180,7 +180,7 @@ router.post("/v1/sms/webhook", async (req, res) => {
     return;
   }
 
-  // 발신번호 + OTP로 매칭되는 pending 세션 조회
+  // 발신번호 + OTP로 매칭되는 가장 최근 pending 세션 1건만 조회
   const now = new Date();
   const sessions = await db
     .select()
@@ -193,42 +193,51 @@ router.post("/v1/sms/webhook", async (req, res) => {
         sql`${verificationSessionsTable.expiresAt} > ${now}`,
       ),
     )
-    .limit(10);
+    .orderBy(sql`${verificationSessionsTable.createdAt} DESC`)
+    .limit(20);
 
-  let matchedCount = 0;
-  for (const session of sessions) {
-    let meta: { otp?: string } = {};
+  // OTP가 일치하는 가장 최근 세션 단 1건만 처리 (중복 인증 방지)
+  const matchedSession = sessions.find((session) => {
     try {
-      meta = session.metadata ? JSON.parse(session.metadata) : {};
+      const meta = session.metadata ? JSON.parse(session.metadata) : {};
+      return meta.otp === otp;
     } catch {
-      continue;
+      return false;
     }
+  });
 
-    if (meta.otp !== otp) continue;
-
-    // OTP 일치 → 세션 verified 업데이트
-    await db
-      .update(verificationSessionsTable)
-      .set({
-        status: "verified",
-        verifiedAt: receivedAt ? new Date(receivedAt) : new Date(),
-        metadata: JSON.stringify({ otp, verifiedFrom: normalizedFrom }),
-      })
-      .where(eq(verificationSessionsTable.id, session.id));
-
-    await logUsage(session.userId, session.apiKeyId!, "sms", "success").catch(() => {});
-
-    logger.info({ sessionId: session.id, from: normalizedFrom }, "SMS verification succeeded");
-    matchedCount++;
-  }
-
-  if (matchedCount === 0) {
+  if (!matchedSession) {
     logger.info({ from: normalizedFrom, otp }, "No matching session for SMS webhook");
     res.json({ matched: false, reason: "no_session_match" });
     return;
   }
 
-  res.json({ matched: true, count: matchedCount });
+  // OTP 일치 → 단일 세션만 verified 업데이트 (원자적 처리: status=pending 조건 재확인)
+  const updateResult = await db
+    .update(verificationSessionsTable)
+    .set({
+      status: "verified",
+      verifiedAt: receivedAt ? new Date(receivedAt) : new Date(),
+      metadata: JSON.stringify({ otp, verifiedFrom: normalizedFrom }),
+    })
+    .where(
+      and(
+        eq(verificationSessionsTable.id, matchedSession.id),
+        eq(verificationSessionsTable.status, "pending"),
+      ),
+    );
+
+  if (!updateResult.rowCount || updateResult.rowCount === 0) {
+    // 이미 다른 요청이 먼저 처리한 경우
+    logger.info({ sessionId: matchedSession.id }, "Session already verified by concurrent request");
+    res.json({ matched: false, reason: "already_verified" });
+    return;
+  }
+
+  await logUsage(matchedSession.userId, matchedSession.apiKeyId!, "sms", "success").catch(() => {});
+  logger.info({ sessionId: matchedSession.id, from: normalizedFrom }, "SMS verification succeeded");
+
+  res.json({ matched: true, count: 1 });
 });
 
 export default router;
