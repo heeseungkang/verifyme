@@ -220,3 +220,73 @@ export interface VerifyConfirmResponse {
   verifiedAt: string;
 }
 
+export interface SmsVerifyRequest {
+  /**
+     * 인증할 휴대폰 번호 (하이픈 없이, e.g. 01012345678)
+     * @minLength 10
+     * @maxLength 11
+     */
+  phone: string;
+}
+
+export type SmsVerifyRequestResponseInstructions = {
+  ko?: string;
+  en?: string;
+};
+
+export interface SmsVerifyRequestResponse {
+  sessionId: string;
+  /**
+     * 사용자에게 보여줄 6자리 인증번호
+     * @minLength 6
+     * @maxLength 6
+     */
+  otp: string;
+  /** 사용자가 문자를 발송해야 할 수신 전화번호 */
+  targetPhone: string;
+  expiresAt: string;
+  /** 사용자에게 보여줄 안내 메시지 */
+  message: string;
+  instructions?: SmsVerifyRequestResponseInstructions;
+}
+
+/**
+ * pending: SMS 수신 대기 / verified: 인증 완료 / expired: 세션 만료
+ */
+export type SmsSessionStatusStatus = typeof SmsSessionStatusStatus[keyof typeof SmsSessionStatusStatus];
+
+
+export const SmsSessionStatusStatus = {
+  pending: 'pending',
+  verified: 'verified',
+  expired: 'expired',
+} as const;
+
+export interface SmsSessionStatus {
+  sessionId: string;
+  /** pending: SMS 수신 대기 / verified: 인증 완료 / expired: 세션 만료 */
+  status: SmsSessionStatusStatus;
+  phone: string;
+  expiresAt: string;
+  /** @nullable */
+  verifiedAt?: string | null;
+}
+
+export interface SmsWebhookPayload {
+  /** SMS 발신번호 */
+  from: string;
+  /** SMS 수신 내용 (6자리 OTP 포함) */
+  body: string;
+  /** 수신 시각 (ISO 8601) */
+  receivedAt?: string;
+}
+
+export interface SmsWebhookResponse {
+  /** 세션 매칭 및 verified 처리 여부 */
+  matched: boolean;
+  /** 매칭된 세션 수 */
+  count?: number;
+  /** 미매칭 사유 (no_otp_in_body, no_session_match) */
+  reason?: string;
+}
+

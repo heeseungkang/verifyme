@@ -33,6 +33,11 @@ import type {
   HealthStatus,
   LoginInput,
   SignupInput,
+  SmsSessionStatus,
+  SmsVerifyRequest,
+  SmsVerifyRequestResponse,
+  SmsWebhookPayload,
+  SmsWebhookResponse,
   SuccessResponse,
   UsageRecord,
   UsageSummary,
@@ -806,6 +811,238 @@ export function useListPlans<TData = Awaited<ReturnType<typeof listPlans>>, TErr
 
 
 
+
+export const getSmsVerifyRequestUrl = () => {
+
+
+
+
+  return `/api/v1/verify/sms/request`
+}
+
+/**
+ * 6자리 OTP를 생성하고 세션을 시작합니다. 고객 앱은 사용자에게 OTP를 보여주고,
+사용자는 01038239113 으로 해당 OTP를 문자 발송합니다.
+Android 수신 앱이 SMS를 감지하면 자동으로 세션이 verified 처리됩니다.
+SMS/이메일 방식은 쿼터 차감 없이 무제한 사용 가능합니다.
+
+ * @summary SMS 역방향 본인인증 요청
+ */
+export const smsVerifyRequest = async (smsVerifyRequest: SmsVerifyRequest, options?: RequestInit): Promise<SmsVerifyRequestResponse> => {
+
+  return customFetch<SmsVerifyRequestResponse>(getSmsVerifyRequestUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      smsVerifyRequest,)
+  }
+);}
+
+
+
+
+export const getSmsVerifyRequestMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof smsVerifyRequest>>, TError,{data: BodyType<SmsVerifyRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof smsVerifyRequest>>, TError,{data: BodyType<SmsVerifyRequest>}, TContext> => {
+
+const mutationKey = ['smsVerifyRequest'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof smsVerifyRequest>>, {data: BodyType<SmsVerifyRequest>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  smsVerifyRequest(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SmsVerifyRequestMutationResult = NonNullable<Awaited<ReturnType<typeof smsVerifyRequest>>>
+    export type SmsVerifyRequestMutationBody = BodyType<SmsVerifyRequest>
+    export type SmsVerifyRequestMutationError = ErrorType<ErrorResponse>
+
+    /**
+ * @summary SMS 역방향 본인인증 요청
+ */
+export const useSmsVerifyRequest = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof smsVerifyRequest>>, TError,{data: BodyType<SmsVerifyRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof smsVerifyRequest>>,
+        TError,
+        {data: BodyType<SmsVerifyRequest>},
+        TContext
+      > => {
+      return useMutation(getSmsVerifyRequestMutationOptions(options));
+    }
+
+export const getSmsVerifyStatusUrl = (sessionId: string,) => {
+
+
+
+
+  return `/api/v1/verify/sms/status/${sessionId}`
+}
+
+/**
+ * 세션 상태를 반환합니다. status 값: pending (SMS 대기 중) →
+verified (인증 성공) / expired (만료).
+일반적으로 2초 간격으로 폴링하며, verified 또는 expired 시 중지합니다.
+
+ * @summary SMS 인증 세션 상태 폴링
+ */
+export const smsVerifyStatus = async (sessionId: string, options?: RequestInit): Promise<SmsSessionStatus> => {
+
+  return customFetch<SmsSessionStatus>(getSmsVerifyStatusUrl(sessionId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getSmsVerifyStatusQueryKey = (sessionId: string,) => {
+    return [
+    `/api/v1/verify/sms/status/${sessionId}`
+    ] as const;
+    }
+
+
+export const getSmsVerifyStatusQueryOptions = <TData = Awaited<ReturnType<typeof smsVerifyStatus>>, TError = ErrorType<ErrorResponse>>(sessionId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof smsVerifyStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getSmsVerifyStatusQueryKey(sessionId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof smsVerifyStatus>>> = ({ signal }) => smsVerifyStatus(sessionId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: !!(sessionId), ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof smsVerifyStatus>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type SmsVerifyStatusQueryResult = NonNullable<Awaited<ReturnType<typeof smsVerifyStatus>>>
+export type SmsVerifyStatusQueryError = ErrorType<ErrorResponse>
+
+
+/**
+ * @summary SMS 인증 세션 상태 폴링
+ */
+
+export function useSmsVerifyStatus<TData = Awaited<ReturnType<typeof smsVerifyStatus>>, TError = ErrorType<ErrorResponse>>(
+ sessionId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof smsVerifyStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getSmsVerifyStatusQueryOptions(sessionId,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getSmsWebhookUrl = () => {
+
+
+
+
+  return `/api/v1/sms/webhook`
+}
+
+/**
+ * Android SMS 수신 앱이 사용자로부터 수신한 문자를 서버로 전달합니다.
+요청은 HMAC-SHA256 서명으로 보호됩니다 (X-Webhook-Signature 헤더).
+서버는 발신번호와 OTP를 기준으로 pending 세션을 찾아 verified 처리합니다.
+
+ * @summary SMS 수신 웹훅 (Android 앱 전용)
+ */
+export const smsWebhook = async (smsWebhookPayload: SmsWebhookPayload, options?: RequestInit): Promise<SmsWebhookResponse> => {
+
+  return customFetch<SmsWebhookResponse>(getSmsWebhookUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      smsWebhookPayload,)
+  }
+);}
+
+
+
+
+export const getSmsWebhookMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof smsWebhook>>, TError,{data: BodyType<SmsWebhookPayload>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof smsWebhook>>, TError,{data: BodyType<SmsWebhookPayload>}, TContext> => {
+
+const mutationKey = ['smsWebhook'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof smsWebhook>>, {data: BodyType<SmsWebhookPayload>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  smsWebhook(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SmsWebhookMutationResult = NonNullable<Awaited<ReturnType<typeof smsWebhook>>>
+    export type SmsWebhookMutationBody = BodyType<SmsWebhookPayload>
+    export type SmsWebhookMutationError = ErrorType<ErrorResponse>
+
+    /**
+ * @summary SMS 수신 웹훅 (Android 앱 전용)
+ */
+export const useSmsWebhook = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof smsWebhook>>, TError,{data: BodyType<SmsWebhookPayload>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof smsWebhook>>,
+        TError,
+        {data: BodyType<SmsWebhookPayload>},
+        TContext
+      > => {
+      return useMutation(getSmsWebhookMutationOptions(options));
+    }
 
 export const getCarrierVerifyRequestUrl = () => {
 

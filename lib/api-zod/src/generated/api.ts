@@ -152,6 +152,64 @@ export const ListPlansResponse = zod.array(ListPlansResponseItem)
 
 
 /**
+ * 6자리 OTP를 생성하고 세션을 시작합니다. 고객 앱은 사용자에게 OTP를 보여주고,
+사용자는 01038239113 으로 해당 OTP를 문자 발송합니다.
+Android 수신 앱이 SMS를 감지하면 자동으로 세션이 verified 처리됩니다.
+SMS/이메일 방식은 쿼터 차감 없이 무제한 사용 가능합니다.
+
+ * @summary SMS 역방향 본인인증 요청
+ */
+export const smsVerifyRequestBodyPhoneMin = 10;
+export const smsVerifyRequestBodyPhoneMax = 11;
+
+
+
+export const SmsVerifyRequestBody = zod.object({
+  "phone": zod.string().min(smsVerifyRequestBodyPhoneMin).max(smsVerifyRequestBodyPhoneMax).describe('인증할 휴대폰 번호 (하이픈 없이, e.g. 01012345678)')
+})
+
+
+/**
+ * 세션 상태를 반환합니다. status 값: pending (SMS 대기 중) →
+verified (인증 성공) / expired (만료).
+일반적으로 2초 간격으로 폴링하며, verified 또는 expired 시 중지합니다.
+
+ * @summary SMS 인증 세션 상태 폴링
+ */
+export const SmsVerifyStatusParams = zod.object({
+  "sessionId": zod.coerce.string().uuid()
+})
+
+export const SmsVerifyStatusResponse = zod.object({
+  "sessionId": zod.string().uuid(),
+  "status": zod.enum(['pending', 'verified', 'expired']).describe('pending: SMS 수신 대기 \/ verified: 인증 완료 \/ expired: 세션 만료'),
+  "phone": zod.string(),
+  "expiresAt": zod.coerce.date(),
+  "verifiedAt": zod.coerce.date().nullish()
+})
+
+
+/**
+ * Android SMS 수신 앱이 사용자로부터 수신한 문자를 서버로 전달합니다.
+요청은 HMAC-SHA256 서명으로 보호됩니다 (X-Webhook-Signature 헤더).
+서버는 발신번호와 OTP를 기준으로 pending 세션을 찾아 verified 처리합니다.
+
+ * @summary SMS 수신 웹훅 (Android 앱 전용)
+ */
+export const SmsWebhookBody = zod.object({
+  "from": zod.string().describe('SMS 발신번호'),
+  "body": zod.string().describe('SMS 수신 내용 (6자리 OTP 포함)'),
+  "receivedAt": zod.coerce.date().optional().describe('수신 시각 (ISO 8601)')
+})
+
+export const SmsWebhookResponse = zod.object({
+  "matched": zod.boolean().describe('세션 매칭 및 verified 처리 여부'),
+  "count": zod.number().optional().describe('매칭된 세션 수'),
+  "reason": zod.string().optional().describe('미매칭 사유 (no_otp_in_body, no_session_match)')
+})
+
+
+/**
  * KT·SKT·LG U+ 통신사 페이지에 Playwright로 자동 접속하여 이름·생년월일·휴대폰 번호를 입력하고
 SMS 인증번호 발송을 트리거합니다. 세션 ID를 반환하며, status 엔드포인트로 진행 상태를 폴링할 수 있습니다.
 OTP가 도착하면 /confirm으로 인증을 완료하세요.

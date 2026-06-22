@@ -1,0 +1,27 @@
+kind = "mobile"
+previewPath = "/sms-receiver/"
+title = "SMS Receiver (Android)"
+version = "1.0.0"
+id = "artifacts/sms-receiver"
+router = "expo-domain"
+
+[[integratedSkills]]
+name = "expo"
+version = "1.0.0"
+
+[[services]]
+ensurePreviewReachable = "/status"
+name = "expo"
+paths = [ "/sms-receiver/" ]
+localPort = 18409
+
+[services.development]
+run = "pnpm --filter @workspace/sms-receiver run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/sms-receiver", "run", "build" ]
+run = [ "pnpm", "--filter", "@workspace/sms-receiver", "run", "serve" ]
+
+[services.env]
+PORT = "18409"
+BASE_PATH = "/sms-receiver/"

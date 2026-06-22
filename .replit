@@ -28,8 +28,17 @@ localPort = 8081
 externalPort = 8081
 
 [[ports]]
+localPort = 18409
+externalPort = 3001
+
+[[ports]]
 localPort = 21112
 externalPort = 3000
 
 [nix]
 channel = "stable-25_05"
+
+[userenv]
+
+[userenv.shared]
+SMS_WEBHOOK_SECRET = "verifyme-sms-webhook-secret-dev"

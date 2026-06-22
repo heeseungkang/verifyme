@@ -5,6 +5,7 @@ import keysRouter from "./keys";
 import usageRouter from "./usage";
 import verifyRouter from "./verify";
 import carrierRouter from "./carrier";
+import smsRouter from "./sms";
 
 const router: IRouter = Router();
 
@@ -14,5 +15,6 @@ router.use(keysRouter);
 router.use(usageRouter);
 router.use(verifyRouter);
 router.use(carrierRouter);
+router.use(smsRouter);
 
 export default router;

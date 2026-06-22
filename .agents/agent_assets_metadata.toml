@@ -1,0 +1,8 @@
+uploads = []
+outputs = []
+
+[[generated]]
+id = "hGHLQT_onJuwHC05gN7rK"
+uri = "file://artifacts/sms-receiver/assets/images/icon.png"
+type = "image"
+title = "sms_receiver_icon"

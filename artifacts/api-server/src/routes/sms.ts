@@ -1,0 +1,234 @@
+/**
+ * SMS 기반 본인인증 라우트
+ *
+ * POST /v1/verify/sms/request  — 세션 생성, 인증번호 + 발송 대상 번호 반환
+ * GET  /v1/verify/sms/status/:sessionId — 인증 결과 폴링
+ * POST /v1/sms/webhook          — Android 앱에서 수신 SMS 전달 (HMAC 보호)
+ *
+ * 동작 흐름:
+ *  1. 고객 앱 → POST /v1/verify/sms/request { phone: "01012345678" }
+ *  2. 서버 → { sessionId, otp: "382940", targetPhone: "01038239113", message: "..." }
+ *  3. 사용자가 01038239113 으로 "382940" 문자 발송
+ *  4. Android 수신 앱 → POST /v1/sms/webhook { from, body, receivedAt } + X-Webhook-Signature
+ *  5. 서버: 발신번호 + OTP 매칭 → 세션 verified 업데이트
+ *  6. 고객 앱 → GET /v1/verify/sms/status/:sessionId → { status: "verified" }
+ */
+
+import { Router } from "express";
+import { z } from "zod";
+import crypto from "crypto";
+import { db, verificationSessionsTable } from "@workspace/db";
+import { eq, and, sql } from "drizzle-orm";
+import { requireApiKey, logUsage, type ApiKeyRequest } from "../middlewares/requireApiKey";
+import { logger } from "../lib/logger";
+
+const router = Router();
+
+/** 수신 전용 전화번호 (Android 앱이 이 번호로 문자를 받음) */
+const TARGET_PHONE = "01038239113";
+const SESSION_TTL_MS = 10 * 60 * 1000; // 10분
+
+function generateOtp(): string {
+  return String(crypto.randomInt(100000, 999999));
+}
+
+/**
+ * 웹훅 요청의 HMAC-SHA256 서명을 검증한다.
+ * 서명 형식: "sha256=<hex>"
+ * 시그니처 생성: HMAC-SHA256(SMS_WEBHOOK_SECRET, body_string)
+ */
+function verifyWebhookSignature(rawBody: string, signature: string): boolean {
+  const secret = process.env.SMS_WEBHOOK_SECRET;
+  if (!secret) {
+    logger.warn("SMS_WEBHOOK_SECRET is not set — webhook signature verification skipped in dev");
+    return process.env.NODE_ENV !== "production";
+  }
+
+  const expected = "sha256=" + crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
+  try {
+    return crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * SMS 본문에서 첫 번째 6자리 연속 숫자를 OTP로 추출한다.
+ */
+function extractOtpFromBody(body: string): string | null {
+  const match = body.match(/\b(\d{6})\b/);
+  return match ? match[1]! : null;
+}
+
+// ---------------------------------------------------------------------------
+// POST /v1/verify/sms/request
+// ---------------------------------------------------------------------------
+router.post("/v1/verify/sms/request", requireApiKey("sms"), async (req: ApiKeyRequest, res) => {
+  const parsed = z.object({ phone: z.string().min(10).max(11) }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid request" });
+    return;
+  }
+
+  const { phone } = parsed.data;
+  const otp = generateOtp();
+  const sessionId = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+
+  await db.insert(verificationSessionsTable).values({
+    id: sessionId,
+    userId: req.apiUserId!,
+    apiKeyId: req.apiKeyId!,
+    method: "sms",
+    status: "pending",
+    phone,
+    metadata: JSON.stringify({ otp }),
+    expiresAt,
+  });
+
+  logger.info({ sessionId, phone: phone.slice(-4) }, "SMS verification session created");
+
+  res.status(201).json({
+    sessionId,
+    otp,
+    targetPhone: TARGET_PHONE,
+    expiresAt: expiresAt.toISOString(),
+    message: `${phone} 에서 ${TARGET_PHONE} 으로 아래 인증번호를 문자로 발송해 주세요.\n인증번호: ${otp}`,
+    instructions: {
+      ko: `휴대폰 문자 앱을 열고 ${TARGET_PHONE} 으로 "${otp}" 을(를) 발송하세요.`,
+      en: `Open your SMS app and send "${otp}" to ${TARGET_PHONE}.`,
+    },
+  });
+});
+
+// ---------------------------------------------------------------------------
+// GET /v1/verify/sms/status/:sessionId
+// ---------------------------------------------------------------------------
+router.get(
+  "/v1/verify/sms/status/:sessionId",
+  requireApiKey("sms"),
+  async (req: ApiKeyRequest, res) => {
+    const sessionId = String(req.params["sessionId"] ?? "");
+    if (!sessionId.match(/^[0-9a-f-]{36}$/i)) {
+      res.status(400).json({ error: "Invalid sessionId" });
+      return;
+    }
+
+    const [session] = await db
+      .select()
+      .from(verificationSessionsTable)
+      .where(eq(verificationSessionsTable.id, sessionId))
+      .limit(1);
+
+    if (!session) {
+      res.status(404).json({ error: "Session not found" });
+      return;
+    }
+    if (session.userId !== req.apiUserId!) {
+      res.status(403).json({ error: "Forbidden" });
+      return;
+    }
+
+    const isExpired = new Date() > new Date(session.expiresAt);
+    let status = session.status as string;
+    if (status === "pending" && isExpired) status = "expired";
+
+    res.json({
+      sessionId,
+      status,
+      phone: session.phone,
+      expiresAt: session.expiresAt,
+      verifiedAt: session.verifiedAt ?? null,
+    });
+  },
+);
+
+// ---------------------------------------------------------------------------
+// POST /v1/sms/webhook  (Android 앱 → 서버, 내부 전용)
+// ---------------------------------------------------------------------------
+router.post("/v1/sms/webhook", async (req, res) => {
+  // Raw body를 시그니처 검증에 사용 (express.json()이 이미 파싱하므로 stringify)
+  const rawBody = JSON.stringify(req.body);
+  const signature = String(req.headers["x-webhook-signature"] ?? "");
+
+  if (!verifyWebhookSignature(rawBody, signature)) {
+    logger.warn({ ip: req.ip }, "Webhook signature verification failed");
+    res.status(401).json({ error: "Invalid webhook signature" });
+    return;
+  }
+
+  const parsed = z
+    .object({
+      from: z.string().min(10).max(20),
+      body: z.string().min(1).max(500),
+      receivedAt: z.string().datetime().optional(),
+    })
+    .safeParse(req.body);
+
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid webhook payload" });
+    return;
+  }
+
+  const { from, body: smsBody, receivedAt } = parsed.data;
+  const normalizedFrom = from.replace(/[^0-9]/g, "");
+
+  const otp = extractOtpFromBody(smsBody);
+  if (!otp) {
+    logger.info({ from: normalizedFrom }, "No 6-digit OTP found in SMS body");
+    res.json({ matched: false, reason: "no_otp_in_body" });
+    return;
+  }
+
+  // 발신번호 + OTP로 매칭되는 pending 세션 조회
+  const now = new Date();
+  const sessions = await db
+    .select()
+    .from(verificationSessionsTable)
+    .where(
+      and(
+        eq(verificationSessionsTable.method, "sms"),
+        eq(verificationSessionsTable.status, "pending"),
+        eq(verificationSessionsTable.phone, normalizedFrom),
+        sql`${verificationSessionsTable.expiresAt} > ${now}`,
+      ),
+    )
+    .limit(10);
+
+  let matchedCount = 0;
+  for (const session of sessions) {
+    let meta: { otp?: string } = {};
+    try {
+      meta = session.metadata ? JSON.parse(session.metadata) : {};
+    } catch {
+      continue;
+    }
+
+    if (meta.otp !== otp) continue;
+
+    // OTP 일치 → 세션 verified 업데이트
+    await db
+      .update(verificationSessionsTable)
+      .set({
+        status: "verified",
+        verifiedAt: receivedAt ? new Date(receivedAt) : new Date(),
+        metadata: JSON.stringify({ otp, verifiedFrom: normalizedFrom }),
+      })
+      .where(eq(verificationSessionsTable.id, session.id));
+
+    await logUsage(session.userId, session.apiKeyId!, "sms", "success").catch(() => {});
+
+    logger.info({ sessionId: session.id, from: normalizedFrom }, "SMS verification succeeded");
+    matchedCount++;
+  }
+
+  if (matchedCount === 0) {
+    logger.info({ from: normalizedFrom, otp }, "No matching session for SMS webhook");
+    res.json({ matched: false, reason: "no_session_match" });
+    return;
+  }
+
+  res.json({ matched: true, count: matchedCount });
+});
+
+export default router;

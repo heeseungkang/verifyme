@@ -1,0 +1,1 @@
+- [Orval codegen duplicate export fix](orval-codegen-fix.md) — codegen script must patch api-zod/src/index.ts after orval runs to avoid TS2308 ambiguity.
