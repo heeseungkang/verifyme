@@ -25,6 +25,10 @@ import type {
   ApiKeyWithSecret,
   AuthResponse,
   BillingPlan,
+  CarrierSessionStatus,
+  CarrierVerifyConfirm,
+  CarrierVerifyRequest,
+  CarrierVerifyRequestResponse,
   ErrorResponse,
   HealthStatus,
   LoginInput,
@@ -32,7 +36,8 @@ import type {
   SuccessResponse,
   UsageRecord,
   UsageSummary,
-  User
+  User,
+  VerifyConfirmResponse
 } from './api.schemas';
 
 import { customFetch } from '../custom-fetch';
@@ -801,4 +806,234 @@ export function useListPlans<TData = Awaited<ReturnType<typeof listPlans>>, TErr
 
 
 
+
+export const getCarrierVerifyRequestUrl = () => {
+
+
+
+
+  return `/api/v1/verify/carrier/request`
+}
+
+/**
+ * KT·SKT·LG U+ 통신사 페이지에 Playwright로 자동 접속하여 이름·생년월일·휴대폰 번호를 입력하고
+SMS 인증번호 발송을 트리거합니다. 세션 ID를 반환하며, status 엔드포인트로 진행 상태를 폴링할 수 있습니다.
+OTP가 도착하면 /confirm으로 인증을 완료하세요.
+
+ * @summary 통신사 본인인증 요청 (Playwright 자동화)
+ */
+export const carrierVerifyRequest = async (carrierVerifyRequest: CarrierVerifyRequest, options?: RequestInit): Promise<CarrierVerifyRequestResponse> => {
+
+  return customFetch<CarrierVerifyRequestResponse>(getCarrierVerifyRequestUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      carrierVerifyRequest,)
+  }
+);}
+
+
+
+
+export const getCarrierVerifyRequestMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof carrierVerifyRequest>>, TError,{data: BodyType<CarrierVerifyRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof carrierVerifyRequest>>, TError,{data: BodyType<CarrierVerifyRequest>}, TContext> => {
+
+const mutationKey = ['carrierVerifyRequest'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof carrierVerifyRequest>>, {data: BodyType<CarrierVerifyRequest>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  carrierVerifyRequest(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CarrierVerifyRequestMutationResult = NonNullable<Awaited<ReturnType<typeof carrierVerifyRequest>>>
+    export type CarrierVerifyRequestMutationBody = BodyType<CarrierVerifyRequest>
+    export type CarrierVerifyRequestMutationError = ErrorType<ErrorResponse>
+
+    /**
+ * @summary 통신사 본인인증 요청 (Playwright 자동화)
+ */
+export const useCarrierVerifyRequest = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof carrierVerifyRequest>>, TError,{data: BodyType<CarrierVerifyRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof carrierVerifyRequest>>,
+        TError,
+        {data: BodyType<CarrierVerifyRequest>},
+        TContext
+      > => {
+      return useMutation(getCarrierVerifyRequestMutationOptions(options));
+    }
+
+export const getCarrierVerifyStatusUrl = (sessionId: string,) => {
+
+
+
+
+  return `/api/v1/verify/carrier/status/${sessionId}`
+}
+
+/**
+ * 세션 상태를 반환합니다. status 값: pending (자동화 진행 중) → awaiting_otp (OTP 대기) →
+verified (인증 성공) / failed (실패) / expired (만료).
+awaiting_otp 상태가 되면 사용자에게 OTP를 입력받아 /confirm을 호출하세요.
+
+ * @summary 통신사 인증 세션 상태 폴링
+ */
+export const carrierVerifyStatus = async (sessionId: string, options?: RequestInit): Promise<CarrierSessionStatus> => {
+
+  return customFetch<CarrierSessionStatus>(getCarrierVerifyStatusUrl(sessionId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getCarrierVerifyStatusQueryKey = (sessionId: string,) => {
+    return [
+    `/api/v1/verify/carrier/status/${sessionId}`
+    ] as const;
+    }
+
+
+export const getCarrierVerifyStatusQueryOptions = <TData = Awaited<ReturnType<typeof carrierVerifyStatus>>, TError = ErrorType<ErrorResponse>>(sessionId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof carrierVerifyStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getCarrierVerifyStatusQueryKey(sessionId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof carrierVerifyStatus>>> = ({ signal }) => carrierVerifyStatus(sessionId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: !!(sessionId), ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof carrierVerifyStatus>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type CarrierVerifyStatusQueryResult = NonNullable<Awaited<ReturnType<typeof carrierVerifyStatus>>>
+export type CarrierVerifyStatusQueryError = ErrorType<ErrorResponse>
+
+
+/**
+ * @summary 통신사 인증 세션 상태 폴링
+ */
+
+export function useCarrierVerifyStatus<TData = Awaited<ReturnType<typeof carrierVerifyStatus>>, TError = ErrorType<ErrorResponse>>(
+ sessionId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof carrierVerifyStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getCarrierVerifyStatusQueryOptions(sessionId,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getCarrierVerifyConfirmUrl = () => {
+
+
+
+
+  return `/api/v1/verify/carrier/confirm`
+}
+
+/**
+ * 사용자가 수신한 SMS 인증번호를 제출합니다. Playwright가 열어 둔 브라우저 세션에
+인증번호를 입력하고 성공/실패 여부를 반환합니다. 성공 시 carrier 쿼터 1건이 차감됩니다.
+
+ * @summary 통신사 인증 OTP 제출
+ */
+export const carrierVerifyConfirm = async (carrierVerifyConfirm: CarrierVerifyConfirm, options?: RequestInit): Promise<VerifyConfirmResponse> => {
+
+  return customFetch<VerifyConfirmResponse>(getCarrierVerifyConfirmUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      carrierVerifyConfirm,)
+  }
+);}
+
+
+
+
+export const getCarrierVerifyConfirmMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof carrierVerifyConfirm>>, TError,{data: BodyType<CarrierVerifyConfirm>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof carrierVerifyConfirm>>, TError,{data: BodyType<CarrierVerifyConfirm>}, TContext> => {
+
+const mutationKey = ['carrierVerifyConfirm'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof carrierVerifyConfirm>>, {data: BodyType<CarrierVerifyConfirm>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  carrierVerifyConfirm(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CarrierVerifyConfirmMutationResult = NonNullable<Awaited<ReturnType<typeof carrierVerifyConfirm>>>
+    export type CarrierVerifyConfirmMutationBody = BodyType<CarrierVerifyConfirm>
+    export type CarrierVerifyConfirmMutationError = ErrorType<ErrorResponse>
+
+    /**
+ * @summary 통신사 인증 OTP 제출
+ */
+export const useCarrierVerifyConfirm = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof carrierVerifyConfirm>>, TError,{data: BodyType<CarrierVerifyConfirm>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof carrierVerifyConfirm>>,
+        TError,
+        {data: BodyType<CarrierVerifyConfirm>},
+        TContext
+      > => {
+      return useMutation(getCarrierVerifyConfirmMutationOptions(options));
+    }
 

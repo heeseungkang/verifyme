@@ -151,3 +151,70 @@ export const ListPlansResponseItem = zod.object({
 export const ListPlansResponse = zod.array(ListPlansResponseItem)
 
 
+/**
+ * KT·SKT·LG U+ 통신사 페이지에 Playwright로 자동 접속하여 이름·생년월일·휴대폰 번호를 입력하고
+SMS 인증번호 발송을 트리거합니다. 세션 ID를 반환하며, status 엔드포인트로 진행 상태를 폴링할 수 있습니다.
+OTP가 도착하면 /confirm으로 인증을 완료하세요.
+
+ * @summary 통신사 본인인증 요청 (Playwright 자동화)
+ */
+export const carrierVerifyRequestBodyPhoneMin = 10;
+export const carrierVerifyRequestBodyPhoneMax = 11;
+
+
+export const carrierVerifyRequestBodyBirthdateMin = 6;
+export const carrierVerifyRequestBodyBirthdateMax = 6;
+
+
+
+export const CarrierVerifyRequestBody = zod.object({
+  "phone": zod.string().min(carrierVerifyRequestBodyPhoneMin).max(carrierVerifyRequestBodyPhoneMax).describe('휴대폰 번호 (하이픈 없이, e.g. 01012345678)'),
+  "carrier": zod.enum(['kt', 'skt', 'lgu']).describe('통신사 코드'),
+  "name": zod.string().min(1).describe('실명'),
+  "birthdate": zod.string().min(carrierVerifyRequestBodyBirthdateMin).max(carrierVerifyRequestBodyBirthdateMax).describe('생년월일 앞 6자리 (YYMMDD, e.g. 900101)')
+})
+
+
+/**
+ * 세션 상태를 반환합니다. status 값: pending (자동화 진행 중) → awaiting_otp (OTP 대기) →
+verified (인증 성공) / failed (실패) / expired (만료).
+awaiting_otp 상태가 되면 사용자에게 OTP를 입력받아 /confirm을 호출하세요.
+
+ * @summary 통신사 인증 세션 상태 폴링
+ */
+export const CarrierVerifyStatusParams = zod.object({
+  "sessionId": zod.coerce.string().uuid()
+})
+
+export const CarrierVerifyStatusResponse = zod.object({
+  "sessionId": zod.string().uuid(),
+  "status": zod.enum(['pending', 'awaiting_otp', 'verified', 'failed', 'expired']).describe('pending: 자동화 진행 중 \/ awaiting_otp: SMS 발송 완료, OTP 입력 대기 \/\nverified: 인증 성공 \/ failed: 인증 실패 \/ expired: 세션 만료\n'),
+  "carrier": zod.union([zod.literal('kt'),zod.literal('skt'),zod.literal('lgu'),zod.literal(null)]).nullish(),
+  "expiresAt": zod.coerce.date(),
+  "error": zod.string().nullish().describe('실패 원인 (CAPTCHA, TIMEOUT, PAGE_CHANGED, otp_mismatch 등)')
+})
+
+
+/**
+ * 사용자가 수신한 SMS 인증번호를 제출합니다. Playwright가 열어 둔 브라우저 세션에
+인증번호를 입력하고 성공/실패 여부를 반환합니다. 성공 시 carrier 쿼터 1건이 차감됩니다.
+
+ * @summary 통신사 인증 OTP 제출
+ */
+export const carrierVerifyConfirmBodyCodeMin = 4;
+export const carrierVerifyConfirmBodyCodeMax = 8;
+
+
+
+export const CarrierVerifyConfirmBody = zod.object({
+  "sessionId": zod.string().uuid(),
+  "code": zod.string().min(carrierVerifyConfirmBodyCodeMin).max(carrierVerifyConfirmBodyCodeMax).describe('사용자가 수신한 SMS 인증번호')
+})
+
+export const CarrierVerifyConfirmResponse = zod.object({
+  "sessionId": zod.string().uuid(),
+  "verified": zod.boolean(),
+  "verifiedAt": zod.coerce.date()
+})
+
+

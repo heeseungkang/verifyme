@@ -223,6 +223,147 @@ paths:
                 items:
                   $ref: "#/components/schemas/BillingPlan"
 
+  /v1/verify/carrier/request:
+    post:
+      operationId: carrierVerifyRequest
+      tags: [verify]
+      summary: 통신사 본인인증 요청 (Playwright 자동화)
+      description: |
+        KT·SKT·LG U+ 통신사 페이지에 Playwright로 자동 접속하여 이름·생년월일·휴대폰 번호를 입력하고
+        SMS 인증번호 발송을 트리거합니다. 세션 ID를 반환하며, status 엔드포인트로 진행 상태를 폴링할 수 있습니다.
+        OTP가 도착하면 /confirm으로 인증을 완료하세요.
+      security:
+        - apiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CarrierVerifyRequest"
+      responses:
+        "202":
+          description: 자동화 진행 중 (비동기)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CarrierVerifyRequestResponse"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Invalid or missing API key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Monthly carrier quota hard cap reached
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /v1/verify/carrier/status/{sessionId}:
+    get:
+      operationId: carrierVerifyStatus
+      tags: [verify]
+      summary: 통신사 인증 세션 상태 폴링
+      description: |
+        세션 상태를 반환합니다. status 값: pending (자동화 진행 중) → awaiting_otp (OTP 대기) →
+        verified (인증 성공) / failed (실패) / expired (만료).
+        awaiting_otp 상태가 되면 사용자에게 OTP를 입력받아 /confirm을 호출하세요.
+      security:
+        - apiKeyAuth: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CarrierSessionStatus"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /v1/verify/carrier/confirm:
+    post:
+      operationId: carrierVerifyConfirm
+      tags: [verify]
+      summary: 통신사 인증 OTP 제출
+      description: |
+        사용자가 수신한 SMS 인증번호를 제출합니다. Playwright가 열어 둔 브라우저 세션에
+        인증번호를 입력하고 성공/실패 여부를 반환합니다. 성공 시 carrier 쿼터 1건이 차감됩니다.
+      security:
+        - apiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CarrierVerifyConfirm"
+      responses:
+        "200":
+          description: 인증 성공
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VerifyConfirmResponse"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Session already used or invalid state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "410":
+          description: Session expired
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: OTP 불일치
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -406,3 +547,88 @@ components:
         method:
           type: string
           enum: [carrier, sms, email]
+
+    CarrierVerifyRequest:
+      type: object
+      required: [phone, carrier, name, birthdate]
+      properties:
+        phone:
+          type: string
+          description: "휴대폰 번호 (하이픈 없이, e.g. 01012345678)"
+          minLength: 10
+          maxLength: 11
+        carrier:
+          type: string
+          enum: [kt, skt, lgu]
+          description: "통신사 코드"
+        name:
+          type: string
+          description: "실명"
+          minLength: 1
+        birthdate:
+          type: string
+          description: "생년월일 앞 6자리 (YYMMDD, e.g. 900101)"
+          minLength: 6
+          maxLength: 6
+
+    CarrierVerifyRequestResponse:
+      type: object
+      required: [sessionId, expiresAt, message]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        expiresAt:
+          type: string
+          format: date-time
+        message:
+          type: string
+
+    CarrierSessionStatus:
+      type: object
+      required: [sessionId, status, expiresAt]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending, awaiting_otp, verified, failed, expired]
+          description: |
+            pending: 자동화 진행 중 / awaiting_otp: SMS 발송 완료, OTP 입력 대기 /
+            verified: 인증 성공 / failed: 인증 실패 / expired: 세션 만료
+        carrier:
+          type: ["string", "null"]
+          enum: [kt, skt, lgu, null]
+        expiresAt:
+          type: string
+          format: date-time
+        error:
+          type: ["string", "null"]
+          description: "실패 원인 (CAPTCHA, TIMEOUT, PAGE_CHANGED, otp_mismatch 등)"
+
+    CarrierVerifyConfirm:
+      type: object
+      required: [sessionId, code]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        code:
+          type: string
+          description: "사용자가 수신한 SMS 인증번호"
+          minLength: 4
+          maxLength: 8
+
+    VerifyConfirmResponse:
+      type: object
+      required: [sessionId, verified, verifiedAt]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        verified:
+          type: boolean
+        verifiedAt:
+          type: string
+          format: date-time

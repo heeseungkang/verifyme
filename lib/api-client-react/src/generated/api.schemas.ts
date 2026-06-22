@@ -114,3 +114,103 @@ export interface UsageRecord {
   method: UsageRecordMethod;
 }
 
+/**
+ * 통신사 코드
+ */
+export type CarrierVerifyRequestCarrier = typeof CarrierVerifyRequestCarrier[keyof typeof CarrierVerifyRequestCarrier];
+
+
+export const CarrierVerifyRequestCarrier = {
+  kt: 'kt',
+  skt: 'skt',
+  lgu: 'lgu',
+} as const;
+
+export interface CarrierVerifyRequest {
+  /**
+     * 휴대폰 번호 (하이픈 없이, e.g. 01012345678)
+     * @minLength 10
+     * @maxLength 11
+     */
+  phone: string;
+  /** 통신사 코드 */
+  carrier: CarrierVerifyRequestCarrier;
+  /**
+     * 실명
+     * @minLength 1
+     */
+  name: string;
+  /**
+     * 생년월일 앞 6자리 (YYMMDD, e.g. 900101)
+     * @minLength 6
+     * @maxLength 6
+     */
+  birthdate: string;
+}
+
+export interface CarrierVerifyRequestResponse {
+  sessionId: string;
+  expiresAt: string;
+  message: string;
+}
+
+/**
+ * pending: 자동화 진행 중 / awaiting_otp: SMS 발송 완료, OTP 입력 대기 /
+verified: 인증 성공 / failed: 인증 실패 / expired: 세션 만료
+
+ */
+export type CarrierSessionStatusStatus = typeof CarrierSessionStatusStatus[keyof typeof CarrierSessionStatusStatus];
+
+
+export const CarrierSessionStatusStatus = {
+  pending: 'pending',
+  awaiting_otp: 'awaiting_otp',
+  verified: 'verified',
+  failed: 'failed',
+  expired: 'expired',
+} as const;
+
+/**
+ * @nullable
+ */
+export type CarrierSessionStatusCarrier = typeof CarrierSessionStatusCarrier[keyof typeof CarrierSessionStatusCarrier] | null;
+
+
+export const CarrierSessionStatusCarrier = {
+  kt: 'kt',
+  skt: 'skt',
+  lgu: 'lgu',
+} as const;
+
+export interface CarrierSessionStatus {
+  sessionId: string;
+  /** pending: 자동화 진행 중 / awaiting_otp: SMS 발송 완료, OTP 입력 대기 /
+  verified: 인증 성공 / failed: 인증 실패 / expired: 세션 만료
+   */
+  status: CarrierSessionStatusStatus;
+  /** @nullable */
+  carrier?: CarrierSessionStatusCarrier;
+  expiresAt: string;
+  /**
+     * 실패 원인 (CAPTCHA, TIMEOUT, PAGE_CHANGED, otp_mismatch 등)
+     * @nullable
+     */
+  error?: string | null;
+}
+
+export interface CarrierVerifyConfirm {
+  sessionId: string;
+  /**
+     * 사용자가 수신한 SMS 인증번호
+     * @minLength 4
+     * @maxLength 8
+     */
+  code: string;
+}
+
+export interface VerifyConfirmResponse {
+  sessionId: string;
+  verified: boolean;
+  verifiedAt: string;
+}
+
