@@ -43,4 +43,3 @@ channel = "stable-25_05"
 [userenv.shared]
 
 [userenv.development]
-SMS_WEBHOOK_SECRET = "verifyme-sms-webhook-secret-dev"

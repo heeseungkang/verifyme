@@ -1,22 +1,25 @@
 package expo.modules.smsreceiver
 
-import android.Manifest
-import android.content.pm.PackageManager
-import androidx.core.content.ContextCompat
+import android.content.Context
+import android.content.SharedPreferences
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 class SmsReceiverModule : Module() {
 
   companion object {
-    private var instance: SmsReceiverModule? = null
+    private const val PREFS_NAME = "SmsReceiverConfig"
+    private const val KEY_WEBHOOK_URL = "webhookUrl"
+    private const val KEY_WEBHOOK_SECRET = "webhookSecret"
 
-    fun emitSmsReceived(from: String, body: String, receivedAt: String) {
-      instance?.sendEvent(
-        "onSmsReceived",
-        mapOf("from" to from, "body" to body, "receivedAt" to receivedAt)
-      )
-    }
+    fun getWebhookUrl(context: Context): String? =
+      prefs(context).getString(KEY_WEBHOOK_URL, null)
+
+    fun getWebhookSecret(context: Context): String? =
+      prefs(context).getString(KEY_WEBHOOK_SECRET, null)
+
+    private fun prefs(context: Context): SharedPreferences =
+      context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
   }
 
   override fun definition() = ModuleDefinition {
@@ -24,26 +27,21 @@ class SmsReceiverModule : Module() {
 
     Events("onSmsReceived")
 
-    Function("startListening") {
-      instance = this@SmsReceiverModule
+    /**
+     * 웹훅 URL과 시크릿을 SharedPreferences에 저장한다.
+     * BroadcastReceiver가 앱 프로세스 없이도 이 값을 읽어 직접 HTTP POST를 수행한다.
+     */
+    Function("setWebhookConfig") { url: String, secret: String ->
       val ctx = appContext.reactContext ?: return@Function
-      val granted = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECEIVE_SMS) ==
-        PackageManager.PERMISSION_GRANTED
-      if (!granted) {
-        throw Exception("RECEIVE_SMS permission not granted. Request permission first.")
-      }
+      prefs(ctx).edit()
+        .putString(KEY_WEBHOOK_URL, url)
+        .putString(KEY_WEBHOOK_SECRET, secret)
+        .apply()
     }
 
-    Function("stopListening") {
-      if (instance === this@SmsReceiverModule) {
-        instance = null
-      }
-    }
-
-    OnDestroy {
-      if (instance === this@SmsReceiverModule) {
-        instance = null
-      }
+    Function("clearWebhookConfig") {
+      val ctx = appContext.reactContext ?: return@Function
+      prefs(ctx).edit().clear().apply()
     }
   }
 }

@@ -7,8 +7,8 @@ export interface SmsMessage {
 }
 
 declare class SmsReceiverModule extends NativeModule {
-  startListening(): void;
-  stopListening(): void;
+  setWebhookConfig(url: string, secret: string): void;
+  clearWebhookConfig(): void;
 }
 
 let module: SmsReceiverModule | null = null;
@@ -33,10 +33,14 @@ export function addSmsListener(callback: (message: SmsMessage) => void): { remov
   return { remove: () => subscription.remove() };
 }
 
-export function startListening(): void {
-  module?.startListening();
+/**
+ * 웹훅 설정을 SharedPreferences에 저장한다.
+ * BroadcastReceiver가 앱이 종료된 상태에서도 이 값을 읽어 HTTP POST를 수행한다.
+ */
+export function setWebhookConfig(url: string, secret: string): void {
+  module?.setWebhookConfig(url, secret);
 }
 
-export function stopListening(): void {
-  module?.stopListening();
+export function clearWebhookConfig(): void {
+  module?.clearWebhookConfig();
 }

@@ -14,6 +14,7 @@ import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useColors } from "@/hooks/useColors";
 import { useApp } from "@/context/AppContext";
+import { setWebhookConfig, isAvailable as isSmsNativeAvailable } from "../../modules/SmsReceiver";
 
 const DEFAULT_WEBHOOK_URL = "https://verifyme-kr.replit.app/api/v1/sms/webhook";
 
@@ -114,7 +115,13 @@ export default function SettingsScreen() {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setSaving(true);
     try {
-      await updateSettings({ webhookUrl: webhookUrl.trim(), webhookSecret: webhookSecret.trim() });
+      const url = webhookUrl.trim();
+      const secret = webhookSecret.trim();
+      await updateSettings({ webhookUrl: url, webhookSecret: secret });
+      // 네이티브 SharedPreferences에도 저장 (BroadcastReceiver가 앱 종료 시에도 참조)
+      if (isSmsNativeAvailable()) {
+        setWebhookConfig(url, secret);
+      }
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       Alert.alert("저장 완료", "설정이 저장되었습니다.");
     } catch {
@@ -133,15 +140,33 @@ export default function SettingsScreen() {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setTesting(true);
     try {
-      const payload = JSON.stringify({
+      const payloadObj = {
         from: "01000000000",
         body: "연결 테스트",
         receivedAt: new Date().toISOString(),
-      });
+      };
+      const payloadStr = JSON.stringify(payloadObj);
+
+      // 실제 HMAC-SHA256 서명 계산 (서버 검증과 동일한 방식)
+      let signature = "sha256=unsigned";
+      const secret = webhookSecret.trim();
+      if (secret && typeof window !== "undefined" && window.crypto?.subtle) {
+        const keyBuf = new TextEncoder().encode(secret);
+        const msgBuf = new TextEncoder().encode(payloadStr);
+        const cryptoKey = await window.crypto.subtle.importKey(
+          "raw", keyBuf, { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
+        );
+        const sigBuf = await window.crypto.subtle.sign("HMAC", cryptoKey, msgBuf);
+        const hex = Array.from(new Uint8Array(sigBuf))
+          .map((b) => b.toString(16).padStart(2, "0"))
+          .join("");
+        signature = `sha256=${hex}`;
+      }
+
       const resp = await fetch(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Webhook-Signature": "sha256=test" },
-        body: payload,
+        headers: { "Content-Type": "application/json", "X-Webhook-Signature": signature },
+        body: payloadStr,
       });
       if (resp.ok) {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);

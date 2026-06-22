@@ -20,8 +20,6 @@ import { useColors } from "@/hooks/useColors";
 import {
   isAvailable as isSmsNativeAvailable,
   addSmsListener,
-  startListening,
-  stopListening,
   type SmsMessage,
 } from "../../modules/SmsReceiver";
 
@@ -125,7 +123,8 @@ export default function MonitorScreen() {
     [isConfigured, addLog, sendToWebhook, updateLog],
   );
 
-  // 네이티브 SMS 리스너 등록 (APK 빌드에서만 동작)
+  // 포그라운드 UI 업데이트용 리스너 등록 (APK 빌드에서만 동작)
+  // 백그라운드 SMS 포워딩은 SmsBroadcastReceiver가 직접 HTTP POST로 처리 (JS 브릿지 불필요)
   useEffect(() => {
     if (!nativeAvailable) return;
 
@@ -141,19 +140,19 @@ export default function MonitorScreen() {
         return;
       }
 
+      // addSmsListener: 앱이 포그라운드일 때 UI 로그 업데이트용
+      // 실제 웹훅 전달은 SmsBroadcastReceiver(Kotlin)가 앱 상태에 관계없이 처리
       try {
-        startListening();
         subscription = addSmsListener(handleAutoSms);
         setAutoMode(true);
       } catch (e: unknown) {
-        const msg = e instanceof Error ? e.message : "SMS 리스너 시작 실패";
-        console.warn("[SmsReceiver] startListening error:", msg);
+        const msg = e instanceof Error ? e.message : "SMS 리스너 등록 실패";
+        console.warn("[SmsReceiver] addSmsListener error:", msg);
       }
     })();
 
     return () => {
       subscription?.remove();
-      stopListening();
       setAutoMode(false);
     };
   }, [nativeAvailable, handleAutoSms]);
