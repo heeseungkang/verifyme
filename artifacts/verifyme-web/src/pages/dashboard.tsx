@@ -8,12 +8,12 @@ import { useLocation } from "wouter";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
 import { Loader2, Key, Plus, Trash2, Shield, Activity, Settings, User as UserIcon } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { 
-  useGetMe, 
-  useListApiKeys, 
-  useCreateApiKey, 
+import {
+  useGetMe,
+  useListApiKeys,
+  useCreateApiKey,
   useRevokeApiKey,
-  getListApiKeysQueryKey
+  getListApiKeysQueryKey,
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -25,7 +25,6 @@ export default function Dashboard() {
   const [newKeyName, setNewKeyName] = useState("");
   const [activeTab, setActiveTab] = useState("overview");
 
-  // Redirect if not logged in
   if (!isAuthenticated) {
     setLocation("/login");
     return null;
@@ -33,27 +32,27 @@ export default function Dashboard() {
 
   const { data: user, isLoading: userLoading } = useGetMe();
   const { data: apiKeys, isLoading: keysLoading } = useListApiKeys();
-  
+
   const createKeyMutation = useCreateApiKey({
     mutation: {
       onSuccess: () => {
-        toast({ title: "API Key created" });
+        toast({ title: "API 키가 생성되었습니다" });
         setNewKeyName("");
         queryClient.invalidateQueries({ queryKey: getListApiKeysQueryKey() });
       },
       onError: (error: any) => {
-        toast({ title: "Error creating key", description: error.error || "Unknown error", variant: "destructive" });
-      }
-    }
+        toast({ title: "키 생성 실패", description: error.error || "알 수 없는 오류", variant: "destructive" });
+      },
+    },
   });
 
   const revokeKeyMutation = useRevokeApiKey({
     mutation: {
       onSuccess: () => {
-        toast({ title: "API Key revoked" });
+        toast({ title: "API 키가 폐기되었습니다" });
         queryClient.invalidateQueries({ queryKey: getListApiKeysQueryKey() });
-      }
-    }
+      },
+    },
   });
 
   const handleCreateKey = () => {
@@ -65,7 +64,6 @@ export default function Dashboard() {
     revokeKeyMutation.mutate({ keyId: id });
   };
 
-  // Mock data since API is missing usage endpoints in reality
   const mockUsageSummary = {
     totalRequests: 1420,
     includedRequests: 700,
@@ -74,7 +72,7 @@ export default function Dashboard() {
   };
 
   const mockUsageHistory = Array.from({ length: 30 }).map((_, i) => ({
-    date: new Date(Date.now() - (29 - i) * 86400000).toISOString().split('T')[0],
+    date: new Date(Date.now() - (29 - i) * 86400000).toISOString().split("T")[0],
     count: Math.floor(Math.random() * 100) + 10,
   }));
 
@@ -91,37 +89,39 @@ export default function Dashboard() {
   return (
     <Layout>
       <div className="flex min-h-[calc(100vh-4rem)]">
-        {/* Sidebar */}
+        {/* 사이드바 */}
         <aside className="w-64 border-r border-border bg-muted/20 p-6 hidden md:block">
           <div className="space-y-1">
-            <button 
+            <button
               onClick={() => setActiveTab("overview")}
               className={`flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${activeTab === "overview" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground hover:text-foreground"}`}
             >
-              <Activity className="h-4 w-4" /> Overview
+              <Activity className="h-4 w-4" /> 개요
             </button>
-            <button 
+            <button
               onClick={() => setActiveTab("apikeys")}
               className={`flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${activeTab === "apikeys" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground hover:text-foreground"}`}
             >
-              <Key className="h-4 w-4" /> API Keys
+              <Key className="h-4 w-4" /> API 키
             </button>
-            <button 
+            <button
               onClick={() => setActiveTab("settings")}
               className={`flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${activeTab === "settings" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground hover:text-foreground"}`}
             >
-              <Settings className="h-4 w-4" /> Settings
+              <Settings className="h-4 w-4" /> 설정
             </button>
           </div>
         </aside>
 
-        {/* Main Content */}
+        {/* 메인 콘텐츠 */}
         <main className="flex-1 p-6 md:p-8 overflow-y-auto">
           <div className="max-w-5xl mx-auto space-y-8">
             <header className="flex items-center justify-between">
               <div>
-                <h1 className="text-3xl font-bold tracking-tight">Dashboard</h1>
-                <p className="text-muted-foreground mt-1">Welcome back, {user?.name} from {user?.company}</p>
+                <h1 className="text-3xl font-bold tracking-tight">대시보드</h1>
+                <p className="text-muted-foreground mt-1">
+                  반갑습니다, {user?.name}님 ({user?.company})
+                </p>
               </div>
             </header>
 
@@ -130,72 +130,78 @@ export default function Dashboard() {
                 <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
                   <Card>
                     <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                      <CardTitle className="text-sm font-medium">Total Requests</CardTitle>
+                      <CardTitle className="text-sm font-medium">이번 달 요청 수</CardTitle>
                       <Activity className="h-4 w-4 text-muted-foreground" />
                     </CardHeader>
                     <CardContent>
                       <div className="text-2xl font-bold">{mockUsageSummary.totalRequests.toLocaleString()}</div>
-                      <p className="text-xs text-muted-foreground">This billing cycle</p>
+                      <p className="text-xs text-muted-foreground">당월 누적</p>
                     </CardContent>
                   </Card>
                   <Card>
                     <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                      <CardTitle className="text-sm font-medium">Current Plan</CardTitle>
+                      <CardTitle className="text-sm font-medium">현재 요금제</CardTitle>
                       <Shield className="h-4 w-4 text-muted-foreground" />
                     </CardHeader>
                     <CardContent>
-                      <div className="text-2xl font-bold capitalize">{user?.plan || "Free"}</div>
-                      <p className="text-xs text-muted-foreground">{mockUsageSummary.includedRequests} reqs included</p>
+                      <div className="text-2xl font-bold capitalize">{user?.plan || "무료"}</div>
+                      <p className="text-xs text-muted-foreground">기본 {mockUsageSummary.includedRequests}건 포함</p>
                     </CardContent>
                   </Card>
                   <Card>
                     <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                      <CardTitle className="text-sm font-medium">Overage</CardTitle>
+                      <CardTitle className="text-sm font-medium">초과 건수</CardTitle>
                       <Activity className="h-4 w-4 text-muted-foreground" />
                     </CardHeader>
                     <CardContent>
                       <div className="text-2xl font-bold">{mockUsageSummary.overageRequests.toLocaleString()}</div>
-                      <p className="text-xs text-muted-foreground">Requests over limit</p>
+                      <p className="text-xs text-muted-foreground">한도 초과 요청</p>
                     </CardContent>
                   </Card>
                   <Card>
                     <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                      <CardTitle className="text-sm font-medium">Est. Overage Cost</CardTitle>
+                      <CardTitle className="text-sm font-medium">예상 추가 요금</CardTitle>
                       <Activity className="h-4 w-4 text-muted-foreground" />
                     </CardHeader>
                     <CardContent>
-                      <div className="text-2xl font-bold text-destructive">₩{mockUsageSummary.overageCostKrw.toLocaleString()}</div>
-                      <p className="text-xs text-muted-foreground">Will be billed next month</p>
+                      <div className="text-2xl font-bold text-destructive">
+                        ₩{mockUsageSummary.overageCostKrw.toLocaleString()}
+                      </div>
+                      <p className="text-xs text-muted-foreground">다음 달 청구 예정</p>
                     </CardContent>
                   </Card>
                 </div>
 
                 <Card>
                   <CardHeader>
-                    <CardTitle>Usage History (30 Days)</CardTitle>
-                    <CardDescription>Daily verification volume</CardDescription>
+                    <CardTitle>최근 30일 사용량</CardTitle>
+                    <CardDescription>일별 인증 요청 건수</CardDescription>
                   </CardHeader>
                   <CardContent className="pl-0">
                     <div className="h-[300px] w-full mt-4">
                       <ResponsiveContainer width="100%" height="100%">
                         <BarChart data={mockUsageHistory}>
-                          <XAxis 
-                            dataKey="date" 
-                            stroke="#888888" 
-                            fontSize={12} 
-                            tickLine={false} 
+                          <XAxis
+                            dataKey="date"
+                            stroke="#888888"
+                            fontSize={12}
+                            tickLine={false}
                             axisLine={false}
-                            tickFormatter={(value) => value.slice(5)} // MM-DD
+                            tickFormatter={(value) => value.slice(5)}
                           />
-                          <YAxis 
-                            stroke="#888888" 
-                            fontSize={12} 
-                            tickLine={false} 
+                          <YAxis
+                            stroke="#888888"
+                            fontSize={12}
+                            tickLine={false}
                             axisLine={false}
                           />
-                          <Tooltip 
-                            cursor={{fill: 'rgba(0,0,0,0.1)'}} 
-                            contentStyle={{ borderRadius: '8px', border: '1px solid var(--border)', backgroundColor: 'var(--card)' }}
+                          <Tooltip
+                            cursor={{ fill: "rgba(0,0,0,0.1)" }}
+                            contentStyle={{
+                              borderRadius: "8px",
+                              border: "1px solid var(--border)",
+                              backgroundColor: "var(--card)",
+                            }}
                           />
                           <Bar dataKey="count" fill="hsl(var(--primary))" radius={[4, 4, 0, 0]} />
                         </BarChart>
@@ -210,20 +216,24 @@ export default function Dashboard() {
               <div className="space-y-6">
                 <Card>
                   <CardHeader>
-                    <CardTitle>Create API Key</CardTitle>
-                    <CardDescription>Generate a new key for a specific environment or application.</CardDescription>
+                    <CardTitle>API 키 생성</CardTitle>
+                    <CardDescription>환경별 또는 애플리케이션별로 새 키를 생성하세요.</CardDescription>
                   </CardHeader>
                   <CardContent>
                     <div className="flex gap-4">
-                      <Input 
-                        placeholder="e.g. Production Mobile App" 
+                      <Input
+                        placeholder="예: 프로덕션 모바일 앱"
                         value={newKeyName}
                         onChange={(e) => setNewKeyName(e.target.value)}
                         className="max-w-sm"
                       />
                       <Button onClick={handleCreateKey} disabled={createKeyMutation.isPending || !newKeyName.trim()}>
-                        {createKeyMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2"/> : <Plus className="h-4 w-4 mr-2"/>}
-                        Generate Key
+                        {createKeyMutation.isPending ? (
+                          <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                        ) : (
+                          <Plus className="h-4 w-4 mr-2" />
+                        )}
+                        키 생성
                       </Button>
                     </div>
                   </CardContent>
@@ -231,27 +241,29 @@ export default function Dashboard() {
 
                 <Card>
                   <CardHeader>
-                    <CardTitle>Active API Keys</CardTitle>
-                    <CardDescription>Never share your API keys or commit them to version control.</CardDescription>
+                    <CardTitle>활성 API 키</CardTitle>
+                    <CardDescription>API 키는 절대 공유하거나 버전 관리에 커밋하지 마세요.</CardDescription>
                   </CardHeader>
                   <CardContent>
                     {keysLoading ? (
-                      <div className="flex justify-center p-8"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
+                      <div className="flex justify-center p-8">
+                        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                      </div>
                     ) : apiKeys?.length === 0 ? (
                       <div className="text-center p-8 border border-dashed rounded-lg bg-muted/20">
                         <Key className="h-8 w-8 text-muted-foreground mx-auto mb-3" />
-                        <p className="text-muted-foreground">No API keys found. Create one to get started.</p>
+                        <p className="text-muted-foreground">API 키가 없습니다. 위에서 새 키를 생성하세요.</p>
                       </div>
                     ) : (
                       <div className="border rounded-lg overflow-hidden">
                         <table className="w-full text-sm text-left">
                           <thead className="bg-muted/50 text-muted-foreground">
                             <tr>
-                              <th className="px-4 py-3 font-medium">Name</th>
-                              <th className="px-4 py-3 font-medium">Key Prefix</th>
-                              <th className="px-4 py-3 font-medium">Created</th>
-                              <th className="px-4 py-3 font-medium">Last Used</th>
-                              <th className="px-4 py-3 font-medium text-right">Actions</th>
+                              <th className="px-4 py-3 font-medium">이름</th>
+                              <th className="px-4 py-3 font-medium">키 앞부분</th>
+                              <th className="px-4 py-3 font-medium">생성일</th>
+                              <th className="px-4 py-3 font-medium">마지막 사용</th>
+                              <th className="px-4 py-3 font-medium text-right">관리</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-border bg-card">
@@ -259,12 +271,18 @@ export default function Dashboard() {
                               <tr key={key.id}>
                                 <td className="px-4 py-3 font-medium">{key.name}</td>
                                 <td className="px-4 py-3 font-mono text-muted-foreground">{key.prefix}••••••••</td>
-                                <td className="px-4 py-3 text-muted-foreground">{new Date(key.createdAt).toLocaleDateString()}</td>
-                                <td className="px-4 py-3 text-muted-foreground">{key.lastUsedAt ? new Date(key.lastUsedAt).toLocaleDateString() : 'Never'}</td>
+                                <td className="px-4 py-3 text-muted-foreground">
+                                  {new Date(key.createdAt).toLocaleDateString("ko-KR")}
+                                </td>
+                                <td className="px-4 py-3 text-muted-foreground">
+                                  {key.lastUsedAt
+                                    ? new Date(key.lastUsedAt).toLocaleDateString("ko-KR")
+                                    : "사용 없음"}
+                                </td>
                                 <td className="px-4 py-3 text-right">
-                                  <Button 
-                                    variant="ghost" 
-                                    size="sm" 
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
                                     className="text-destructive hover:text-destructive hover:bg-destructive/10"
                                     onClick={() => handleRevokeKey(key.id)}
                                     disabled={revokeKeyMutation.isPending}
@@ -286,8 +304,8 @@ export default function Dashboard() {
             {activeTab === "settings" && (
               <Card>
                 <CardHeader>
-                  <CardTitle>Account Settings</CardTitle>
-                  <CardDescription>Manage your account profile and preferences.</CardDescription>
+                  <CardTitle>계정 설정</CardTitle>
+                  <CardDescription>계정 프로필 및 환경설정을 관리합니다.</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="flex items-center gap-4">
@@ -301,14 +319,13 @@ export default function Dashboard() {
                   </div>
                   <div className="grid gap-4 mt-6">
                     <div className="grid gap-1">
-                      <label className="text-sm font-medium">Company</label>
+                      <label className="text-sm font-medium">회사명</label>
                       <Input value={user?.company} disabled className="max-w-md bg-muted/50" />
                     </div>
                   </div>
                 </CardContent>
               </Card>
             )}
-
           </div>
         </main>
       </div>

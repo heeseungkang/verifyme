@@ -1,8 +1,11 @@
 import { Router } from "express";
+import { db, usageLogsTable, usersTable } from "@workspace/db";
+import { eq, and, sql, count } from "drizzle-orm";
+import { requireJwt, type AuthRequest } from "../middlewares/requireJwt";
 
 const router = Router();
 
-const BILLING_PLANS = [
+const BILLING_PLANS_STATIC = [
   {
     id: "starter",
     name: "Starter",
@@ -29,58 +32,88 @@ const BILLING_PLANS = [
   },
 ];
 
-function generateDailyHistory() {
-  const records = [];
-  const methods = ["carrier", "sms", "email"] as const;
-  const now = new Date();
-  for (let i = 29; i >= 0; i--) {
-    const date = new Date(now);
-    date.setDate(date.getDate() - i);
-    const dateStr = date.toISOString().split("T")[0];
-    for (const method of methods) {
-      const count =
-        method === "carrier"
-          ? Math.floor(Math.random() * 12) + 1
-          : Math.floor(Math.random() * 8);
-      records.push({ date: dateStr, count, method });
-    }
-  }
-  return records;
-}
+const PLAN_MAP: Record<string, { includedRequests: number; overageRateKrw: number }> = {
+  starter: { includedRequests: 220, overageRateKrw: 60 },
+  growth: { includedRequests: 450, overageRateKrw: 55 },
+  scale: { includedRequests: 700, overageRateKrw: 50 },
+};
 
-function requireAuth(req: any, res: any): boolean {
-  const auth = req.headers.authorization;
-  if (!auth || !auth.startsWith("Bearer ")) {
-    res.status(401).json({ error: "Unauthorized" });
-    return false;
-  }
-  return true;
-}
+router.get("/usage", requireJwt, async (req: AuthRequest, res) => {
+  const [user] = await db
+    .select({ planId: usersTable.planId })
+    .from(usersTable)
+    .where(eq(usersTable.id, req.userId!));
 
-router.get("/usage", (req, res) => {
-  if (!requireAuth(req, res)) return;
+  if (!user) return res.status(404).json({ error: "User not found" });
+
   const now = new Date();
   const period = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const periodStart = new Date(now.getFullYear(), now.getMonth(), 1);
+
+  const rows = await db
+    .select({
+      method: usageLogsTable.method,
+      cnt: count(usageLogsTable.id),
+    })
+    .from(usageLogsTable)
+    .where(
+      and(
+        eq(usageLogsTable.userId, req.userId!),
+        sql`${usageLogsTable.createdAt} >= ${periodStart}`,
+      ),
+    )
+    .groupBy(usageLogsTable.method);
+
+  const byMethod: Record<string, number> = { carrier: 0, sms: 0, email: 0 };
+  for (const row of rows) {
+    byMethod[row.method] = Number(row.cnt);
+  }
+
+  const totalRequests = byMethod.carrier + byMethod.sms + byMethod.email;
+  const plan = PLAN_MAP[user.planId] ?? PLAN_MAP["starter"];
+  const overageRequests = Math.max(0, totalRequests - plan.includedRequests);
+  const overageCostKrw = overageRequests * plan.overageRateKrw;
+
   return res.status(200).json({
     period,
-    planId: "growth",
-    totalRequests: 312,
-    includedRequests: 450,
-    overageRequests: 0,
-    overageCostKrw: 0,
-    carrierVerifications: 198,
-    smsVerifications: 74,
-    emailVerifications: 40,
+    planId: user.planId,
+    totalRequests,
+    includedRequests: plan.includedRequests,
+    overageRequests,
+    overageCostKrw,
+    carrierVerifications: byMethod.carrier,
+    smsVerifications: byMethod.sms,
+    emailVerifications: byMethod.email,
   });
 });
 
-router.get("/usage/history", (req, res) => {
-  if (!requireAuth(req, res)) return;
-  return res.status(200).json(generateDailyHistory());
+router.get("/usage/history", requireJwt, async (req: AuthRequest, res) => {
+  const thirtyDaysAgo = new Date();
+  thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+
+  const rows = await db
+    .select({
+      date: sql<string>`date(${usageLogsTable.createdAt})`,
+      method: usageLogsTable.method,
+      cnt: count(usageLogsTable.id),
+    })
+    .from(usageLogsTable)
+    .where(
+      and(
+        eq(usageLogsTable.userId, req.userId!),
+        sql`${usageLogsTable.createdAt} >= ${thirtyDaysAgo}`,
+      ),
+    )
+    .groupBy(sql`date(${usageLogsTable.createdAt})`, usageLogsTable.method)
+    .orderBy(sql`date(${usageLogsTable.createdAt})`);
+
+  return res.status(200).json(
+    rows.map((r) => ({ date: r.date, method: r.method, count: Number(r.cnt) })),
+  );
 });
 
-router.get("/plans", (req, res) => {
-  return res.status(200).json(BILLING_PLANS);
+router.get("/plans", (_req, res) => {
+  return res.status(200).json(BILLING_PLANS_STATIC);
 });
 
 export default router;

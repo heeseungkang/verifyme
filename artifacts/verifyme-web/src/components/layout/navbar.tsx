@@ -17,10 +17,10 @@ export function Navbar() {
           </Link>
           <div className="hidden md:flex gap-4 text-sm font-medium text-muted-foreground">
             <Link href="/docs" className={`transition-colors hover:text-foreground ${location === '/docs' ? 'text-foreground' : ''}`}>
-              API Docs
+              API 문서
             </Link>
             <Link href="/#pricing" className="transition-colors hover:text-foreground">
-              Pricing
+              요금제
             </Link>
           </div>
         </div>
@@ -29,23 +29,23 @@ export function Navbar() {
             <>
               <Link href="/dashboard">
                 <Button variant="ghost" className="hidden sm:inline-flex" data-testid="link-dashboard">
-                  Dashboard
+                  대시보드
                 </Button>
               </Link>
               <Button variant="default" onClick={logout} data-testid="button-logout">
-                Logout
+                로그아웃
               </Button>
             </>
           ) : (
             <>
               <Link href="/login">
                 <Button variant="ghost" className="hidden sm:inline-flex" data-testid="link-login">
-                  Log in
+                  로그인
                 </Button>
               </Link>
               <Link href="/signup">
                 <Button variant="default" data-testid="link-signup">
-                  Sign up
+                  회원가입
                 </Button>
               </Link>
             </>

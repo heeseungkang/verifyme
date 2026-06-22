@@ -1,67 +1,77 @@
 import { Router } from "express";
-import { CreateApiKeyBody, RevokeApiKeyParams } from "@workspace/api-zod";
-import crypto from "crypto";
+import crypto, { createHash } from "crypto";
+import { db, apiKeysTable } from "@workspace/db";
+import { eq, and } from "drizzle-orm";
+import { requireJwt, type AuthRequest } from "../middlewares/requireJwt";
+import { CreateApiKeyBody } from "@workspace/api-zod";
 
 const router = Router();
 
-const MOCK_KEYS = [
-  {
-    id: "key_01",
-    name: "Production Key",
-    prefix: "vm_live_prod",
-    isActive: true,
-    lastUsedAt: new Date(Date.now() - 1000 * 60 * 30).toISOString(),
-    createdAt: new Date(Date.now() - 1000 * 60 * 60 * 24 * 15).toISOString(),
-  },
-  {
-    id: "key_02",
-    name: "Development Key",
-    prefix: "vm_live_dev",
-    isActive: true,
-    lastUsedAt: null,
-    createdAt: new Date(Date.now() - 1000 * 60 * 60 * 24 * 5).toISOString(),
-  },
-];
-
-function requireAuth(req: any, res: any): boolean {
-  const auth = req.headers.authorization;
-  if (!auth || !auth.startsWith("Bearer ")) {
-    res.status(401).json({ error: "Unauthorized" });
-    return false;
-  }
-  return true;
+function keyToDto(key: typeof apiKeysTable.$inferSelect) {
+  return {
+    id: key.id,
+    name: key.name,
+    prefix: key.prefix,
+    isActive: key.isActive,
+    lastUsedAt: key.lastUsedAt?.toISOString() ?? null,
+    createdAt: key.createdAt.toISOString(),
+  };
 }
 
-router.get("/keys", (req, res) => {
-  if (!requireAuth(req, res)) return;
-  return res.status(200).json(MOCK_KEYS);
+router.get("/keys", requireJwt, async (req: AuthRequest, res) => {
+  const keys = await db
+    .select()
+    .from(apiKeysTable)
+    .where(and(eq(apiKeysTable.userId, req.userId!), eq(apiKeysTable.isActive, true)));
+
+  return res.status(200).json(keys.map(keyToDto));
 });
 
-router.post("/keys", (req, res) => {
-  if (!requireAuth(req, res)) return;
+router.post("/keys", requireJwt, async (req: AuthRequest, res) => {
   const parsed = CreateApiKeyBody.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: "Invalid request body" });
   }
   const { name } = parsed.data;
-  const rawKey = `vm_live_${crypto.randomBytes(16).toString("hex")}`;
-  const newKey = {
-    id: `key_${crypto.randomBytes(4).toString("hex")}`,
-    name,
-    prefix: rawKey.substring(0, 16),
+
+  const rawKey = `vm_live_${crypto.randomBytes(24).toString("hex")}`;
+  const keyHash = createHash("sha256").update(rawKey).digest("hex");
+  const prefix = rawKey.substring(0, 16);
+
+  const [key] = await db
+    .insert(apiKeysTable)
+    .values({
+      userId: req.userId!,
+      name,
+      keyHash,
+      prefix,
+      isActive: true,
+    })
+    .returning();
+
+  return res.status(201).json({
+    ...keyToDto(key),
     key: rawKey,
-    isActive: true,
-    createdAt: new Date().toISOString(),
-  };
-  return res.status(201).json(newKey);
+  });
 });
 
-router.delete("/keys/:keyId", (req, res) => {
-  if (!requireAuth(req, res)) return;
-  const parsed = RevokeApiKeyParams.safeParse(req.params);
-  if (!parsed.success) {
-    return res.status(400).json({ error: "Invalid params" });
+router.delete("/keys/:keyId", requireJwt, async (req: AuthRequest, res) => {
+  const keyId = String(req.params.keyId);
+
+  const [key] = await db
+    .select({ id: apiKeysTable.id, userId: apiKeysTable.userId })
+    .from(apiKeysTable)
+    .where(and(eq(apiKeysTable.id, keyId), eq(apiKeysTable.userId, req.userId!)));
+
+  if (!key) {
+    return res.status(404).json({ error: "API key not found" });
   }
+
+  await db
+    .update(apiKeysTable)
+    .set({ isActive: false })
+    .where(eq(apiKeysTable.id, keyId));
+
   return res.status(200).json({ success: true, message: "API key revoked" });
 });
 

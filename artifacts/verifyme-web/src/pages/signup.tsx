@@ -12,45 +12,40 @@ import { ShieldCheck, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
 const formSchema = z.object({
-  name: z.string().min(2, { message: "Name is required." }),
-  company: z.string().min(2, { message: "Company name is required." }),
-  email: z.string().email({ message: "Invalid email address." }),
-  password: z.string().min(8, { message: "Password must be at least 8 characters." }),
+  name: z.string().min(2, { message: "이름을 입력해 주세요." }),
+  company: z.string().min(2, { message: "회사명을 입력해 주세요." }),
+  email: z.string().email({ message: "올바른 이메일 주소를 입력해 주세요." }),
+  password: z.string().min(8, { message: "비밀번호는 8자 이상이어야 합니다." }),
 });
 
 export default function Signup() {
   const [, setLocation] = useLocation();
   const { login: setAuthToken } = useAuth();
   const { toast } = useToast();
-  
+
   const signupMutation = useSignup({
     mutation: {
       onSuccess: (data) => {
         setAuthToken(data.token);
         toast({
-          title: "Account created",
-          description: "Welcome to Verifyme.kr",
+          title: "계정이 생성되었습니다",
+          description: "Verifyme.kr에 오신 것을 환영합니다.",
         });
         setLocation("/dashboard");
       },
       onError: (error) => {
         toast({
-          title: "Signup failed",
-          description: (error as any)?.data?.error || "An error occurred during signup.",
-          variant: "destructive"
+          title: "회원가입 실패",
+          description: (error as any)?.data?.error || "회원가입 중 오류가 발생했습니다.",
+          variant: "destructive",
         });
-      }
-    }
+      },
+    },
   });
 
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
-    defaultValues: {
-      name: "",
-      company: "",
-      email: "",
-      password: "",
-    },
+    defaultValues: { name: "", company: "", email: "", password: "" },
   });
 
   function onSubmit(values: z.infer<typeof formSchema>) {
@@ -63,15 +58,15 @@ export default function Signup() {
         <div className="w-full max-w-md space-y-8">
           <div className="text-center">
             <ShieldCheck className="mx-auto h-12 w-12 text-primary" />
-            <h2 className="mt-6 text-3xl font-extrabold text-foreground">Create your account</h2>
+            <h2 className="mt-6 text-3xl font-extrabold text-foreground">계정 만들기</h2>
             <p className="mt-2 text-sm text-muted-foreground">
-              Already have an account?{" "}
+              이미 계정이 있으신가요?{" "}
               <Link href="/login" className="font-medium text-primary hover:text-primary/80">
-                Log in
+                로그인
               </Link>
             </p>
           </div>
-          
+
           <div className="mt-8 bg-card border shadow-sm rounded-xl p-6 sm:p-8">
             <Form {...form}>
               <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5">
@@ -80,9 +75,9 @@ export default function Signup() {
                   name="name"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Full name</FormLabel>
+                      <FormLabel>이름</FormLabel>
                       <FormControl>
-                        <Input placeholder="Hong Gildong" {...field} data-testid="input-name" />
+                        <Input placeholder="홍길동" {...field} data-testid="input-name" />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
@@ -94,9 +89,9 @@ export default function Signup() {
                   name="company"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Company</FormLabel>
+                      <FormLabel>회사명</FormLabel>
                       <FormControl>
-                        <Input placeholder="Acme Inc" {...field} data-testid="input-company" />
+                        <Input placeholder="주식회사 예시" {...field} data-testid="input-company" />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
@@ -108,7 +103,7 @@ export default function Signup() {
                   name="email"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Work email</FormLabel>
+                      <FormLabel>업무용 이메일</FormLabel>
                       <FormControl>
                         <Input placeholder="developer@company.com" {...field} data-testid="input-email" />
                       </FormControl>
@@ -116,13 +111,13 @@ export default function Signup() {
                     </FormItem>
                   )}
                 />
-                
+
                 <FormField
                   control={form.control}
                   name="password"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Password</FormLabel>
+                      <FormLabel>비밀번호</FormLabel>
                       <FormControl>
                         <Input type="password" placeholder="••••••••" {...field} data-testid="input-password" />
                       </FormControl>
@@ -131,14 +126,14 @@ export default function Signup() {
                   )}
                 />
 
-                <Button 
-                  type="submit" 
-                  className="w-full h-11 text-base font-semibold mt-2" 
+                <Button
+                  type="submit"
+                  className="w-full h-11 text-base font-semibold mt-2"
                   disabled={signupMutation.isPending}
                   data-testid="button-submit-signup"
                 >
                   {signupMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                  Create account
+                  계정 만들기
                 </Button>
               </form>
             </Form>
