@@ -176,7 +176,11 @@ router.post("/v1/sms/webhook", async (req, res) => {
   }
 
   const { from, body: smsBody, receivedAt } = parsed.data;
-  const normalizedFrom = from.replace(/[^0-9]/g, "");
+  // 요청 측과 동일한 정규화: +82XX → 0XX, 그 외 비숫자 제거
+  const normalizedFrom = from
+    .replace(/[^0-9+]/g, "")
+    .replace(/^\+82/, "0")
+    .replace(/[^0-9]/g, "");
 
   const otp = extractOtpFromBody(smsBody);
   if (!otp) {
