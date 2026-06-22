@@ -64,13 +64,18 @@ function extractOtpFromBody(body: string): string | null {
 // POST /v1/verify/sms/request
 // ---------------------------------------------------------------------------
 router.post("/v1/verify/sms/request", requireApiKey("sms"), async (req: ApiKeyRequest, res) => {
-  const parsed = z.object({ phone: z.string().min(10).max(11) }).safeParse(req.body);
+  const parsed = z.object({ phone: z.string().min(9).max(16) }).safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid request" });
     return;
   }
 
-  const { phone } = parsed.data;
+  // 전화번호를 숫자만으로 정규화해 저장 (국제형식 +82xx → 0xx 변환, 하이픈 제거)
+  const rawPhone = parsed.data.phone;
+  const phone = rawPhone
+    .replace(/[^0-9+]/g, "")
+    .replace(/^\+82/, "0")
+    .replace(/[^0-9]/g, "");
   const otp = generateOtp();
   const sessionId = crypto.randomUUID();
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
@@ -147,8 +152,8 @@ router.get(
 // POST /v1/sms/webhook  (Android 앱 → 서버, 내부 전용)
 // ---------------------------------------------------------------------------
 router.post("/v1/sms/webhook", async (req, res) => {
-  // Raw body를 시그니처 검증에 사용 (express.json()이 이미 파싱하므로 stringify)
-  const rawBody = JSON.stringify(req.body);
+  // app.ts의 verify 콜백이 보존한 원시 바이트로 HMAC 검증 (byte-exact)
+  const rawBody = req.rawBody?.toString("utf8") ?? JSON.stringify(req.body);
   const signature = String(req.headers["x-webhook-signature"] ?? "");
 
   if (!verifyWebhookSignature(rawBody, signature)) {

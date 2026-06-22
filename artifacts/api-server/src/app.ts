@@ -1,8 +1,17 @@
-import express, { type Express } from "express";
+import express, { type Express, type Request } from "express";
 import cors from "cors";
 import pinoHttp from "pino-http";
 import router from "./routes";
 import { logger } from "./lib/logger";
+
+// rawBody를 req에 첨부하기 위한 타입 확장
+declare global {
+  namespace Express {
+    interface Request {
+      rawBody?: Buffer;
+    }
+  }
+}
 
 const app: Express = express();
 
@@ -26,7 +35,15 @@ app.use(
   }),
 );
 app.use(cors());
-app.use(express.json());
+// express.json()의 verify 콜백으로 원시 바이트를 req.rawBody에 보존
+// 웹훅 HMAC 검증에 사용 (JSON.stringify 재직렬화 없이 byte-exact 서명 검증)
+app.use(
+  express.json({
+    verify(req: Request, _res, buf) {
+      req.rawBody = buf;
+    },
+  }),
+);
 app.use(express.urlencoded({ extended: true }));
 
 app.use("/api", router);
