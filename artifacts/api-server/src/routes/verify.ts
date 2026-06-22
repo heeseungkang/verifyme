@@ -1,10 +1,16 @@
 import { Router } from "express";
 import { z } from "zod";
+import crypto from "crypto";
 import { db, verificationSessionsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { requireApiKey, logUsage, type ApiKeyRequest } from "../middlewares/requireApiKey";
+import { buildPlaywrightProxy } from "../lib/proxy";
 
 const router = Router();
+
+function generateOtp(): string {
+  return String(crypto.randomInt(100000, 999999));
+}
 
 const CarrierRequestBody = z.object({
   phone: z.string().min(10).max(11),
@@ -27,13 +33,22 @@ const VerifyOtpBody = z.object({
   code: z.string().length(6),
 });
 
+// ---------------------------------------------------------------------------
+// Carrier
+// ---------------------------------------------------------------------------
+
 router.post("/verify/carrier/request", requireApiKey("carrier"), async (req: ApiKeyRequest, res) => {
   const parsed = CarrierRequestBody.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: "Invalid request body", details: parsed.error.flatten() });
   }
 
+  const otp = generateOtp();
   const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+
+  // NOTE: Real carrier automation will use Playwright launched with buildPlaywrightProxy().
+  // The proxy config is available here for when that integration is wired up.
+  const _proxyConfig = buildPlaywrightProxy();
 
   const [session] = await db
     .insert(verificationSessionsTable)
@@ -43,7 +58,11 @@ router.post("/verify/carrier/request", requireApiKey("carrier"), async (req: Api
       method: "carrier",
       status: "pending",
       phone: parsed.data.phone,
-      metadata: JSON.stringify({ carrier: parsed.data.carrier, name: parsed.data.name }),
+      metadata: JSON.stringify({
+        carrier: parsed.data.carrier,
+        name: parsed.data.name,
+        otp,
+      }),
       expiresAt,
     })
     .returning();
@@ -81,6 +100,12 @@ router.post("/verify/carrier/confirm", requireApiKey("carrier"), async (req: Api
     return res.status(410).json({ error: "Session expired" });
   }
 
+  const meta = session.metadata ? JSON.parse(session.metadata) : {};
+  if (!meta.otp || meta.otp !== parsed.data.code) {
+    await logUsage(req.apiUserId!, req.apiKeyId!, "carrier", "failed");
+    return res.status(422).json({ error: "Invalid OTP code" });
+  }
+
   await db
     .update(verificationSessionsTable)
     .set({ status: "verified", verifiedAt: new Date() })
@@ -95,12 +120,17 @@ router.post("/verify/carrier/confirm", requireApiKey("carrier"), async (req: Api
   });
 });
 
+// ---------------------------------------------------------------------------
+// SMS
+// ---------------------------------------------------------------------------
+
 router.post("/verify/sms/request", requireApiKey("sms"), async (req: ApiKeyRequest, res) => {
   const parsed = SmsRequestBody.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: "Invalid request body" });
   }
 
+  const otp = generateOtp();
   const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
   const [session] = await db
@@ -111,6 +141,7 @@ router.post("/verify/sms/request", requireApiKey("sms"), async (req: ApiKeyReque
       method: "sms",
       status: "pending",
       phone: parsed.data.phone,
+      metadata: JSON.stringify({ otp }),
       expiresAt,
     })
     .returning();
@@ -148,6 +179,12 @@ router.post("/verify/sms/confirm", requireApiKey("sms"), async (req: ApiKeyReque
     return res.status(410).json({ error: "Session expired" });
   }
 
+  const meta = session.metadata ? JSON.parse(session.metadata) : {};
+  if (!meta.otp || meta.otp !== parsed.data.code) {
+    await logUsage(req.apiUserId!, req.apiKeyId!, "sms", "failed");
+    return res.status(422).json({ error: "Invalid OTP code" });
+  }
+
   await db
     .update(verificationSessionsTable)
     .set({ status: "verified", verifiedAt: new Date() })
@@ -162,12 +199,17 @@ router.post("/verify/sms/confirm", requireApiKey("sms"), async (req: ApiKeyReque
   });
 });
 
+// ---------------------------------------------------------------------------
+// Email
+// ---------------------------------------------------------------------------
+
 router.post("/verify/email/request", requireApiKey("email"), async (req: ApiKeyRequest, res) => {
   const parsed = EmailRequestBody.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: "Invalid request body" });
   }
 
+  const otp = generateOtp();
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
   const [session] = await db
@@ -178,7 +220,7 @@ router.post("/verify/email/request", requireApiKey("email"), async (req: ApiKeyR
       method: "email",
       status: "pending",
       phone: parsed.data.phone,
-      metadata: JSON.stringify({ carrier: parsed.data.carrier }),
+      metadata: JSON.stringify({ carrier: parsed.data.carrier, otp }),
       expiresAt,
     })
     .returning();
@@ -214,6 +256,12 @@ router.post("/verify/email/confirm", requireApiKey("email"), async (req: ApiKeyR
       .where(eq(verificationSessionsTable.id, session.id));
     await logUsage(req.apiUserId!, req.apiKeyId!, "email", "failed");
     return res.status(410).json({ error: "Session expired" });
+  }
+
+  const meta = session.metadata ? JSON.parse(session.metadata) : {};
+  if (!meta.otp || meta.otp !== parsed.data.code) {
+    await logUsage(req.apiUserId!, req.apiKeyId!, "email", "failed");
+    return res.status(422).json({ error: "Invalid OTP code" });
   }
 
   await db

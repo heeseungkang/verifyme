@@ -53,6 +53,7 @@ router.get("/usage", requireJwt, async (req: AuthRequest, res) => {
   const rows = await db
     .select({
       method: usageLogsTable.method,
+      status: usageLogsTable.status,
       cnt: count(usageLogsTable.id),
     })
     .from(usageLogsTable)
@@ -62,28 +63,40 @@ router.get("/usage", requireJwt, async (req: AuthRequest, res) => {
         sql`${usageLogsTable.createdAt} >= ${periodStart}`,
       ),
     )
-    .groupBy(usageLogsTable.method);
+    .groupBy(usageLogsTable.method, usageLogsTable.status);
 
-  const byMethod: Record<string, number> = { carrier: 0, sms: 0, email: 0 };
+  const successByMethod: Record<string, number> = { carrier: 0, sms: 0, email: 0 };
+  const failedByMethod: Record<string, number> = { carrier: 0, sms: 0, email: 0 };
+
   for (const row of rows) {
-    byMethod[row.method] = Number(row.cnt);
+    if (row.status === "success") {
+      successByMethod[row.method] = (successByMethod[row.method] ?? 0) + Number(row.cnt);
+    } else {
+      failedByMethod[row.method] = (failedByMethod[row.method] ?? 0) + Number(row.cnt);
+    }
   }
 
-  const totalRequests = byMethod.carrier + byMethod.sms + byMethod.email;
   const plan = PLAN_MAP[user.planId] ?? PLAN_MAP["starter"];
-  const overageRequests = Math.max(0, totalRequests - plan.includedRequests);
+
+  // Billing: only carrier verifications count against the included quota.
+  // SMS and email verifications are always free (unlimited).
+  const carrierSuccessCount = successByMethod.carrier;
+  const overageRequests = Math.max(0, carrierSuccessCount - plan.includedRequests);
   const overageCostKrw = overageRequests * plan.overageRateKrw;
 
   return res.status(200).json({
     period,
     planId: user.planId,
-    totalRequests,
+    // Total successful verifications across all methods (for display)
+    totalRequests: successByMethod.carrier + successByMethod.sms + successByMethod.email,
+    // Carrier quota tracking
+    carrierVerifications: successByMethod.carrier,
     includedRequests: plan.includedRequests,
     overageRequests,
     overageCostKrw,
-    carrierVerifications: byMethod.carrier,
-    smsVerifications: byMethod.sms,
-    emailVerifications: byMethod.email,
+    // Free method counts
+    smsVerifications: successByMethod.sms,
+    emailVerifications: successByMethod.email,
   });
 });
 
@@ -101,6 +114,7 @@ router.get("/usage/history", requireJwt, async (req: AuthRequest, res) => {
     .where(
       and(
         eq(usageLogsTable.userId, req.userId!),
+        eq(usageLogsTable.status, "success"),
         sql`${usageLogsTable.createdAt} >= ${thirtyDaysAgo}`,
       ),
     )
