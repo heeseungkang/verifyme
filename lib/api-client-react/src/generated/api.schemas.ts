@@ -392,7 +392,7 @@ export interface VerificationStatusCounts {
 }
 
 /**
- * 특정 날짜(또는 시간) 버킷의 방식별 인증 건수
+ * 특정 날짜(또는 시간) 버킷의 방식별·상태별 인증 건수
  */
 export interface VerificationTrendPoint {
   /** 버킷 시작 시각 (ISO 8601) */
@@ -403,6 +403,12 @@ export interface VerificationTrendPoint {
   sms: number;
   /** 이메일 인증 건수 */
   email: number;
+  /** 인증 완료 건수 */
+  verified: number;
+  /** 실패 건수 */
+  failed: number;
+  /** 만료 건수 */
+  expired: number;
 }
 
 /**

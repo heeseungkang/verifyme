@@ -199,8 +199,11 @@ export const ListVerificationHistoryResponse = zod.object({
   "date": zod.coerce.date().describe('버킷 시작 시각 (ISO 8601)'),
   "carrier": zod.number().describe('통신사 인증 건수'),
   "sms": zod.number().describe('SMS 인증 건수'),
-  "email": zod.number().describe('이메일 인증 건수')
-}).describe('특정 날짜(또는 시간) 버킷의 방식별 인증 건수')).optional().describe('날짜 필터 적용 시 반환되는 일별\/시간별 인증 추이 데이터'),
+  "email": zod.number().describe('이메일 인증 건수'),
+  "verified": zod.number().describe('인증 완료 건수'),
+  "failed": zod.number().describe('실패 건수'),
+  "expired": zod.number().describe('만료 건수')
+}).describe('특정 날짜(또는 시간) 버킷의 방식별·상태별 인증 건수')).optional().describe('날짜 필터 적용 시 반환되는 일별\/시간별 인증 추이 데이터'),
   "granularity": zod.enum(['day', 'hour']).optional().describe('집계 단위 (24시간 이내이면 hour, 그 외 day)')
 })
 

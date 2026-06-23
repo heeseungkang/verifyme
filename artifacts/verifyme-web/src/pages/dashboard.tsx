@@ -30,6 +30,7 @@ export default function Dashboard() {
   const [activeTab, setActiveTab] = useState("overview");
   const [historyOffset, setHistoryOffset] = useState(0);
   const [jumpPageInput, setJumpPageInput] = useState("");
+  const [chartMode, setChartMode] = useState<"method" | "status">("method");
   const HISTORY_LIMIT = 50;
 
   const searchParams = new URLSearchParams(search);
@@ -569,9 +570,25 @@ export default function Dashboard() {
                     {/* Trend chart */}
                     {hasDateFilter && !historyLoading && trendData && trendData.length > 0 && (
                       <div className="rounded-lg border bg-card p-4">
-                        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">
-                          {trendGranularity === "hour" ? "시간별 인증 추이" : "일별 인증 추이"}
-                        </p>
+                        <div className="flex items-center justify-between mb-3">
+                          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                            {trendGranularity === "hour" ? "시간별 인증 추이" : "일별 인증 추이"}
+                          </p>
+                          <div className="flex items-center rounded-md border overflow-hidden text-xs">
+                            <button
+                              onClick={() => setChartMode("method")}
+                              className={`px-2.5 py-1 font-medium transition-colors ${chartMode === "method" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                            >
+                              방식별
+                            </button>
+                            <button
+                              onClick={() => setChartMode("status")}
+                              className={`px-2.5 py-1 font-medium transition-colors border-l ${chartMode === "status" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                            >
+                              상태별
+                            </button>
+                          </div>
+                        </div>
                         <div className="h-[220px] w-full">
                           <ResponsiveContainer width="100%" height="100%">
                             <BarChart data={trendData} margin={{ top: 0, right: 0, left: -20, bottom: 0 }}>
@@ -609,18 +626,43 @@ export default function Dashboard() {
                                     ? d.toLocaleString("ko-KR", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
                                     : d.toLocaleDateString("ko-KR", { year: "numeric", month: "2-digit", day: "2-digit" });
                                 }}
+                                formatter={(value: number, name: string) => {
+                                  const label =
+                                    name === "carrier" ? "통신사" :
+                                    name === "sms" ? "SMS" :
+                                    name === "email" ? "이메일" :
+                                    name === "verified" ? "인증 완료" :
+                                    name === "failed" ? "실패" :
+                                    name === "expired" ? "만료" : name;
+                                  return [value, label];
+                                }}
                               />
                               <Legend
                                 iconType="circle"
                                 iconSize={8}
                                 formatter={(value: string) =>
-                                  value === "carrier" ? "통신사" : value === "sms" ? "SMS" : "이메일"
+                                  value === "carrier" ? "통신사" :
+                                  value === "sms" ? "SMS" :
+                                  value === "email" ? "이메일" :
+                                  value === "verified" ? "인증 완료" :
+                                  value === "failed" ? "실패" :
+                                  value === "expired" ? "만료" : value
                                 }
                                 wrapperStyle={{ fontSize: "12px" }}
                               />
-                              <Bar dataKey="carrier" fill="#9333ea" radius={[3, 3, 0, 0]} maxBarSize={32} />
-                              <Bar dataKey="sms" fill="#3b82f6" radius={[3, 3, 0, 0]} maxBarSize={32} />
-                              <Bar dataKey="email" fill="#f97316" radius={[3, 3, 0, 0]} maxBarSize={32} />
+                              {chartMode === "method" ? (
+                                <>
+                                  <Bar dataKey="carrier" fill="#9333ea" radius={[3, 3, 0, 0]} maxBarSize={32} />
+                                  <Bar dataKey="sms" fill="#3b82f6" radius={[3, 3, 0, 0]} maxBarSize={32} />
+                                  <Bar dataKey="email" fill="#f97316" radius={[3, 3, 0, 0]} maxBarSize={32} />
+                                </>
+                              ) : (
+                                <>
+                                  <Bar dataKey="verified" fill="#22c55e" radius={[3, 3, 0, 0]} maxBarSize={32} />
+                                  <Bar dataKey="failed" fill="#ef4444" radius={[3, 3, 0, 0]} maxBarSize={32} />
+                                  <Bar dataKey="expired" fill="#94a3b8" radius={[3, 3, 0, 0]} maxBarSize={32} />
+                                </>
+                              )}
                             </BarChart>
                           </ResponsiveContainer>
                         </div>

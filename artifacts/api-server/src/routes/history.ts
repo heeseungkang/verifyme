@@ -73,7 +73,7 @@ router.get("/v1/history", requireJwt, async (req: AuthRequest, res) => {
     toDate.getTime() - fromDate.getTime() <= 24 * 60 * 60 * 1000;
   const truncUnit = isHourly ? "hour" : "day";
 
-  const [totalResult, statusRows, rows, trendRows] = await Promise.all([
+  const [totalResult, statusRows, rows, methodTrendRows, statusTrendRows] = await Promise.all([
     db
       .select({ total: count() })
       .from(verificationSessionsTable)
@@ -110,6 +110,23 @@ router.get("/v1/history", requireJwt, async (req: AuthRequest, res) => {
           .groupBy(
             sql`DATE_TRUNC(${truncUnit}, ${verificationSessionsTable.createdAt})`,
             verificationSessionsTable.method
+          )
+          .orderBy(
+            sql`DATE_TRUNC(${truncUnit}, ${verificationSessionsTable.createdAt})`
+          )
+      : Promise.resolve([]),
+    hasDateFilter
+      ? db
+          .select({
+            bucket: sql<string>`DATE_TRUNC(${truncUnit}, ${verificationSessionsTable.createdAt})`,
+            status: verificationSessionsTable.status,
+            cnt: count(),
+          })
+          .from(verificationSessionsTable)
+          .where(where)
+          .groupBy(
+            sql`DATE_TRUNC(${truncUnit}, ${verificationSessionsTable.createdAt})`,
+            verificationSessionsTable.status
           )
           .orderBy(
             sql`DATE_TRUNC(${truncUnit}, ${verificationSessionsTable.createdAt})`
@@ -157,22 +174,46 @@ router.get("/v1/history", requireJwt, async (req: AuthRequest, res) => {
     };
   });
 
-  type TrendPoint = { date: string; carrier: number; sms: number; email: number };
+  type TrendPoint = {
+    date: string;
+    carrier: number;
+    sms: number;
+    email: number;
+    verified: number;
+    failed: number;
+    expired: number;
+  };
+
   let trendData: TrendPoint[] | undefined;
-  if (hasDateFilter && trendRows.length > 0) {
+  if (hasDateFilter && (methodTrendRows.length > 0 || statusTrendRows.length > 0)) {
     const bucketMap = new Map<string, TrendPoint>();
-    for (const row of trendRows) {
-      const dateKey = new Date(row.bucket).toISOString();
+
+    const ensureBucket = (dateKey: string) => {
       if (!bucketMap.has(dateKey)) {
-        bucketMap.set(dateKey, { date: dateKey, carrier: 0, sms: 0, email: 0 });
+        bucketMap.set(dateKey, { date: dateKey, carrier: 0, sms: 0, email: 0, verified: 0, failed: 0, expired: 0 });
       }
-      const point = bucketMap.get(dateKey)!;
+      return bucketMap.get(dateKey)!;
+    };
+
+    for (const row of methodTrendRows) {
+      const point = ensureBucket(new Date(row.bucket).toISOString());
       const m = row.method as "carrier" | "sms" | "email";
       if (m === "carrier" || m === "sms" || m === "email") {
         point[m] = Number(row.cnt);
       }
     }
-    trendData = Array.from(bucketMap.values());
+
+    for (const row of statusTrendRows) {
+      const point = ensureBucket(new Date(row.bucket).toISOString());
+      const s = row.status as "verified" | "failed" | "expired";
+      if (s === "verified" || s === "failed" || s === "expired") {
+        point[s] = Number(row.cnt);
+      }
+    }
+
+    trendData = Array.from(bucketMap.values()).sort((a, b) =>
+      a.date.localeCompare(b.date)
+    );
   }
 
   return res.status(200).json({

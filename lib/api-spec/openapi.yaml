@@ -1172,8 +1172,8 @@ components:
 
     VerificationTrendPoint:
       type: object
-      required: [date, carrier, sms, email]
-      description: "특정 날짜(또는 시간) 버킷의 방식별 인증 건수"
+      required: [date, carrier, sms, email, verified, failed, expired]
+      description: "특정 날짜(또는 시간) 버킷의 방식별·상태별 인증 건수"
       properties:
         date:
           type: string
@@ -1188,6 +1188,15 @@ components:
         email:
           type: integer
           description: "이메일 인증 건수"
+        verified:
+          type: integer
+          description: "인증 완료 건수"
+        failed:
+          type: integer
+          description: "실패 건수"
+        expired:
+          type: integer
+          description: "만료 건수"
 
     VerificationHistoryPage:
       type: object
