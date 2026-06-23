@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { db, verificationSessionsTable } from "@workspace/db";
-import { eq, desc, and, gte, lte, count } from "drizzle-orm";
+import { eq, desc, and, gte, lte, count, sql } from "drizzle-orm";
 import { requireJwt, type AuthRequest } from "../middlewares/requireJwt";
 
 const router = Router();
@@ -64,7 +64,16 @@ router.get("/v1/history", requireJwt, async (req: AuthRequest, res) => {
 
   const where = and(...conditions);
 
-  const [totalResult, statusRows, rows] = await Promise.all([
+  const fromDate = dateFrom ? new Date(dateFrom) : null;
+  const toDate = dateTo ? new Date(dateTo) : null;
+  const hasDateFilter = !!(fromDate || toDate);
+  const isHourly =
+    fromDate &&
+    toDate &&
+    toDate.getTime() - fromDate.getTime() <= 24 * 60 * 60 * 1000;
+  const truncUnit = isHourly ? "hour" : "day";
+
+  const [totalResult, statusRows, rows, trendRows] = await Promise.all([
     db
       .select({ total: count() })
       .from(verificationSessionsTable)
@@ -89,6 +98,23 @@ router.get("/v1/history", requireJwt, async (req: AuthRequest, res) => {
       .orderBy(desc(verificationSessionsTable.createdAt))
       .limit(limit)
       .offset(offset),
+    hasDateFilter
+      ? db
+          .select({
+            bucket: sql<string>`DATE_TRUNC(${truncUnit}, ${verificationSessionsTable.createdAt})`,
+            method: verificationSessionsTable.method,
+            cnt: count(),
+          })
+          .from(verificationSessionsTable)
+          .where(where)
+          .groupBy(
+            sql`DATE_TRUNC(${truncUnit}, ${verificationSessionsTable.createdAt})`,
+            verificationSessionsTable.method
+          )
+          .orderBy(
+            sql`DATE_TRUNC(${truncUnit}, ${verificationSessionsTable.createdAt})`
+          )
+      : Promise.resolve([]),
   ]);
 
   const total = totalResult[0]?.total ?? 0;
@@ -131,7 +157,32 @@ router.get("/v1/history", requireJwt, async (req: AuthRequest, res) => {
     };
   });
 
-  return res.status(200).json({ items, total, limit, offset, statusCounts });
+  type TrendPoint = { date: string; carrier: number; sms: number; email: number };
+  let trendData: TrendPoint[] | undefined;
+  if (hasDateFilter && trendRows.length > 0) {
+    const bucketMap = new Map<string, TrendPoint>();
+    for (const row of trendRows) {
+      const dateKey = new Date(row.bucket).toISOString();
+      if (!bucketMap.has(dateKey)) {
+        bucketMap.set(dateKey, { date: dateKey, carrier: 0, sms: 0, email: 0 });
+      }
+      const point = bucketMap.get(dateKey)!;
+      const m = row.method as "carrier" | "sms" | "email";
+      if (m === "carrier" || m === "sms" || m === "email") {
+        point[m] = Number(row.cnt);
+      }
+    }
+    trendData = Array.from(bucketMap.values());
+  }
+
+  return res.status(200).json({
+    items,
+    total,
+    limit,
+    offset,
+    statusCounts,
+    ...(trendData !== undefined && { trendData, granularity: truncUnit }),
+  });
 });
 
 export default router;

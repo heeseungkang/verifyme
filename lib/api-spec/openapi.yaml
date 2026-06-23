@@ -1170,6 +1170,25 @@ components:
           type: integer
           description: "OTP 대기 건수"
 
+    VerificationTrendPoint:
+      type: object
+      required: [date, carrier, sms, email]
+      description: "특정 날짜(또는 시간) 버킷의 방식별 인증 건수"
+      properties:
+        date:
+          type: string
+          format: date-time
+          description: "버킷 시작 시각 (ISO 8601)"
+        carrier:
+          type: integer
+          description: "통신사 인증 건수"
+        sms:
+          type: integer
+          description: "SMS 인증 건수"
+        email:
+          type: integer
+          description: "이메일 인증 건수"
+
     VerificationHistoryPage:
       type: object
       required: [items, total, limit, offset, statusCounts]
@@ -1189,6 +1208,15 @@ components:
           description: "요청한 오프셋"
         statusCounts:
           $ref: "#/components/schemas/VerificationStatusCounts"
+        trendData:
+          type: array
+          items:
+            $ref: "#/components/schemas/VerificationTrendPoint"
+          description: "날짜 필터 적용 시 반환되는 일별/시간별 인증 추이 데이터"
+        granularity:
+          type: string
+          enum: [day, hour]
+          description: "집계 단위 (24시간 이내이면 hour, 그 외 day)"
 
     VerificationHistoryItem:
       type: object

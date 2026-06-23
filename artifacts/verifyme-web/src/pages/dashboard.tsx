@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/use-auth";
 import { useLocation, useSearch } from "wouter";
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend } from "recharts";
 import { Loader2, Key, Plus, Trash2, Shield, Activity, Settings, User as UserIcon, FlaskConical, History, CheckCircle, XCircle, Clock, AlertCircle, Filter, X, ChevronLeft, ChevronRight, ChevronsRight } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -79,6 +79,8 @@ export default function Dashboard() {
 
   const hasDateFilter = !!historyFilters.dateFrom || !!historyFilters.dateTo;
   const statusCounts = historyData?.statusCounts;
+  const trendData = historyData?.trendData;
+  const trendGranularity = historyData?.granularity;
   const successRate =
     statusCounts && historyTotal > 0
       ? Math.round((statusCounts.verified / historyTotal) * 100)
@@ -560,6 +562,67 @@ export default function Dashboard() {
                               </span>
                             </div>
                           )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Trend chart */}
+                    {hasDateFilter && !historyLoading && trendData && trendData.length > 0 && (
+                      <div className="rounded-lg border bg-card p-4">
+                        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">
+                          {trendGranularity === "hour" ? "시간별 인증 추이" : "일별 인증 추이"}
+                        </p>
+                        <div className="h-[220px] w-full">
+                          <ResponsiveContainer width="100%" height="100%">
+                            <BarChart data={trendData} margin={{ top: 0, right: 0, left: -20, bottom: 0 }}>
+                              <XAxis
+                                dataKey="date"
+                                stroke="#888888"
+                                fontSize={11}
+                                tickLine={false}
+                                axisLine={false}
+                                tickFormatter={(v: string) => {
+                                  const d = new Date(v);
+                                  return trendGranularity === "hour"
+                                    ? `${String(d.getUTCHours()).padStart(2, "0")}:00`
+                                    : `${String(d.getUTCMonth() + 1).padStart(2, "0")}/${String(d.getUTCDate()).padStart(2, "0")}`;
+                                }}
+                              />
+                              <YAxis
+                                stroke="#888888"
+                                fontSize={11}
+                                tickLine={false}
+                                axisLine={false}
+                                allowDecimals={false}
+                              />
+                              <Tooltip
+                                cursor={{ fill: "rgba(0,0,0,0.05)" }}
+                                contentStyle={{
+                                  borderRadius: "8px",
+                                  border: "1px solid var(--border)",
+                                  backgroundColor: "var(--card)",
+                                  fontSize: "12px",
+                                }}
+                                labelFormatter={(v: string) => {
+                                  const d = new Date(v);
+                                  return trendGranularity === "hour"
+                                    ? d.toLocaleString("ko-KR", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
+                                    : d.toLocaleDateString("ko-KR", { year: "numeric", month: "2-digit", day: "2-digit" });
+                                }}
+                              />
+                              <Legend
+                                iconType="circle"
+                                iconSize={8}
+                                formatter={(value: string) =>
+                                  value === "carrier" ? "통신사" : value === "sms" ? "SMS" : "이메일"
+                                }
+                                wrapperStyle={{ fontSize: "12px" }}
+                              />
+                              <Bar dataKey="carrier" fill="#9333ea" radius={[3, 3, 0, 0]} maxBarSize={32} />
+                              <Bar dataKey="sms" fill="#3b82f6" radius={[3, 3, 0, 0]} maxBarSize={32} />
+                              <Bar dataKey="email" fill="#f97316" radius={[3, 3, 0, 0]} maxBarSize={32} />
+                            </BarChart>
+                          </ResponsiveContainer>
                         </div>
                       </div>
                     )}

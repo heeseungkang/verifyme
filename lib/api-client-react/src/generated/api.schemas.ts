@@ -391,6 +391,31 @@ export interface VerificationStatusCounts {
   awaiting_otp: number;
 }
 
+/**
+ * 특정 날짜(또는 시간) 버킷의 방식별 인증 건수
+ */
+export interface VerificationTrendPoint {
+  /** 버킷 시작 시각 (ISO 8601) */
+  date: string;
+  /** 통신사 인증 건수 */
+  carrier: number;
+  /** SMS 인증 건수 */
+  sms: number;
+  /** 이메일 인증 건수 */
+  email: number;
+}
+
+/**
+ * 집계 단위 (24시간 이내이면 hour, 그 외 day)
+ */
+export type VerificationHistoryPageGranularity = typeof VerificationHistoryPageGranularity[keyof typeof VerificationHistoryPageGranularity];
+
+
+export const VerificationHistoryPageGranularity = {
+  day: 'day',
+  hour: 'hour',
+} as const;
+
 export type VerificationHistoryItemMethod = typeof VerificationHistoryItemMethod[keyof typeof VerificationHistoryItemMethod];
 
 
@@ -436,6 +461,10 @@ export interface VerificationHistoryPage {
   /** 요청한 오프셋 */
   offset: number;
   statusCounts: VerificationStatusCounts;
+  /** 날짜 필터 적용 시 반환되는 일별/시간별 인증 추이 데이터 */
+  trendData?: VerificationTrendPoint[];
+  /** 집계 단위 (24시간 이내이면 hour, 그 외 day) */
+  granularity?: VerificationHistoryPageGranularity;
 }
 
 export type ListVerificationHistoryParams = {
