@@ -48,7 +48,7 @@ import type {
   UsageRecord,
   UsageSummary,
   User,
-  VerificationHistoryItem,
+  VerificationHistoryPage,
   VerifyConfirmResponse
 } from './api.schemas';
 
@@ -835,14 +835,15 @@ export const getListVerificationHistoryUrl = (params?: ListVerificationHistoryPa
 }
 
 /**
- * 현재 사용자의 최근 인증 세션 목록을 반환합니다 (최대 50건, 최신순).
+ * 현재 사용자의 인증 세션 목록을 반환합니다 (최신순).
 전화번호는 뒤 4자리만 표시됩니다.
+limit/offset 파라미터로 페이지네이션을 지원합니다.
 
  * @summary 인증 이력 조회
  */
-export const listVerificationHistory = async (params?: ListVerificationHistoryParams, options?: RequestInit): Promise<VerificationHistoryItem[]> => {
+export const listVerificationHistory = async (params?: ListVerificationHistoryParams, options?: RequestInit): Promise<VerificationHistoryPage> => {
 
-  return customFetch<VerificationHistoryItem[]>(getListVerificationHistoryUrl(params),
+  return customFetch<VerificationHistoryPage>(getListVerificationHistoryUrl(params),
   {
     ...options,
     method: 'GET'

@@ -411,6 +411,16 @@ export interface VerificationHistoryItem {
   verifiedAt?: string | null;
 }
 
+export interface VerificationHistoryPage {
+  items: VerificationHistoryItem[];
+  /** 필터 조건에 해당하는 전체 항목 수 */
+  total: number;
+  /** 요청한 페이지 크기 */
+  limit: number;
+  /** 요청한 오프셋 */
+  offset: number;
+}
+
 export type ListVerificationHistoryParams = {
 /**
  * 인증 방식 필터 (sms, email, carrier)
@@ -428,6 +438,17 @@ dateFrom?: string;
  * 종료 날짜 (ISO 8601, 포함)
  */
 dateTo?: string;
+/**
+ * 페이지당 항목 수 (기본값 50, 최대 200)
+ * @minimum 1
+ * @maximum 200
+ */
+limit?: number;
+/**
+ * 건너뛸 항목 수 (기본값 0)
+ * @minimum 0
+ */
+offset?: number;
 };
 
 export type ListVerificationHistoryMethod = typeof ListVerificationHistoryMethod[keyof typeof ListVerificationHistoryMethod];

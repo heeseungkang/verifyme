@@ -152,19 +152,31 @@ export const ListPlansResponse = zod.array(ListPlansResponseItem)
 
 
 /**
- * 현재 사용자의 최근 인증 세션 목록을 반환합니다 (최대 50건, 최신순).
+ * 현재 사용자의 인증 세션 목록을 반환합니다 (최신순).
 전화번호는 뒤 4자리만 표시됩니다.
+limit/offset 파라미터로 페이지네이션을 지원합니다.
 
  * @summary 인증 이력 조회
  */
+export const listVerificationHistoryQueryLimitDefault = 50;
+export const listVerificationHistoryQueryLimitMax = 200;
+
+export const listVerificationHistoryQueryOffsetDefault = 0;
+export const listVerificationHistoryQueryOffsetMin = 0;
+
+
+
 export const ListVerificationHistoryQueryParams = zod.object({
   "method": zod.enum(['sms', 'email', 'carrier']).optional().describe('인증 방식 필터 (sms, email, carrier)'),
   "status": zod.enum(['pending', 'awaiting_otp', 'verified', 'failed', 'expired']).optional().describe('상태 필터 (pending, awaiting_otp, verified, failed, expired)'),
   "dateFrom": zod.date().optional().describe('시작 날짜 (ISO 8601, 포함)'),
-  "dateTo": zod.date().optional().describe('종료 날짜 (ISO 8601, 포함)')
+  "dateTo": zod.date().optional().describe('종료 날짜 (ISO 8601, 포함)'),
+  "limit": zod.coerce.number().min(1).max(listVerificationHistoryQueryLimitMax).default(listVerificationHistoryQueryLimitDefault).describe('페이지당 항목 수 (기본값 50, 최대 200)'),
+  "offset": zod.coerce.number().min(listVerificationHistoryQueryOffsetMin).default(listVerificationHistoryQueryOffsetDefault).describe('건너뛸 항목 수 (기본값 0)')
 })
 
-export const ListVerificationHistoryResponseItem = zod.object({
+export const ListVerificationHistoryResponse = zod.object({
+  "items": zod.array(zod.object({
   "id": zod.string().uuid(),
   "createdAt": zod.coerce.date(),
   "method": zod.enum(['carrier', 'sms', 'email']),
@@ -172,8 +184,11 @@ export const ListVerificationHistoryResponseItem = zod.object({
   "carrier": zod.string().nullish().describe('통신사 코드 (KT\/SKT\/LGU+ 등, 없을 수 있음)'),
   "status": zod.enum(['pending', 'awaiting_otp', 'verified', 'failed', 'expired']),
   "verifiedAt": zod.coerce.date().nullish()
+})),
+  "total": zod.number().describe('필터 조건에 해당하는 전체 항목 수'),
+  "limit": zod.number().describe('요청한 페이지 크기'),
+  "offset": zod.number().describe('요청한 오프셋')
 })
-export const ListVerificationHistoryResponse = zod.array(ListVerificationHistoryResponseItem)
 
 
 /**

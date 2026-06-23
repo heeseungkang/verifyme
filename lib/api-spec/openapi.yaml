@@ -229,8 +229,9 @@ paths:
       tags: [verify]
       summary: 인증 이력 조회
       description: |
-        현재 사용자의 최근 인증 세션 목록을 반환합니다 (최대 50건, 최신순).
+        현재 사용자의 인증 세션 목록을 반환합니다 (최신순).
         전화번호는 뒤 4자리만 표시됩니다.
+        limit/offset 파라미터로 페이지네이션을 지원합니다.
       security:
         - bearerAuth: []
       parameters:
@@ -262,15 +263,30 @@ paths:
           schema:
             type: string
             format: date-time
+        - name: limit
+          in: query
+          required: false
+          description: 페이지당 항목 수 (기본값 50, 최대 200)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          required: false
+          description: 건너뛸 항목 수 (기본값 0)
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
       responses:
         "200":
           description: OK
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/VerificationHistoryItem"
+                $ref: "#/components/schemas/VerificationHistoryPage"
         "401":
           description: Unauthorized
           content:
@@ -1132,6 +1148,24 @@ components:
         reason:
           type: string
           description: "미매칭 사유 (no_session_match, invalid_sender_format, already_verified)"
+
+    VerificationHistoryPage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/VerificationHistoryItem"
+        total:
+          type: integer
+          description: "필터 조건에 해당하는 전체 항목 수"
+        limit:
+          type: integer
+          description: "요청한 페이지 크기"
+        offset:
+          type: integer
+          description: "요청한 오프셋"
 
     VerificationHistoryItem:
       type: object

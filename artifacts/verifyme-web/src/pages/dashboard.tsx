@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/use-auth";
 import { useLocation } from "wouter";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
-import { Loader2, Key, Plus, Trash2, Shield, Activity, Settings, User as UserIcon, FlaskConical, History, CheckCircle, XCircle, Clock, AlertCircle, Filter, X } from "lucide-react";
+import { Loader2, Key, Plus, Trash2, Shield, Activity, Settings, User as UserIcon, FlaskConical, History, CheckCircle, XCircle, Clock, AlertCircle, Filter, X, ChevronLeft, ChevronRight } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import {
   useGetMe,
@@ -28,6 +28,8 @@ export default function Dashboard() {
   const [newKeyName, setNewKeyName] = useState("");
   const [activeTab, setActiveTab] = useState("overview");
   const [historyFilters, setHistoryFilters] = useState<ListVerificationHistoryParams>({});
+  const [historyOffset, setHistoryOffset] = useState(0);
+  const HISTORY_LIMIT = 50;
 
   if (!isAuthenticated) {
     setLocation("/login");
@@ -36,7 +38,16 @@ export default function Dashboard() {
 
   const { data: user, isLoading: userLoading } = useGetMe();
   const { data: apiKeys, isLoading: keysLoading } = useListApiKeys();
-  const { data: historyItems, isLoading: historyLoading } = useListVerificationHistory(historyFilters);
+  const { data: historyData, isLoading: historyLoading } = useListVerificationHistory({
+    ...historyFilters,
+    limit: HISTORY_LIMIT,
+    offset: historyOffset,
+  });
+
+  const historyItems = historyData?.items;
+  const historyTotal = historyData?.total ?? 0;
+  const historyPage = Math.floor(historyOffset / HISTORY_LIMIT) + 1;
+  const historyTotalPages = Math.max(1, Math.ceil(historyTotal / HISTORY_LIMIT));
 
   const hasActiveFilters =
     !!historyFilters.method ||
@@ -44,7 +55,10 @@ export default function Dashboard() {
     !!historyFilters.dateFrom ||
     !!historyFilters.dateTo;
 
-  const clearFilters = () => setHistoryFilters({});
+  const clearFilters = () => {
+    setHistoryFilters({});
+    setHistoryOffset(0);
+  };
 
   const createKeyMutation = useCreateApiKey({
     mutation: {
@@ -347,7 +361,7 @@ export default function Dashboard() {
                     <div className="flex items-center justify-between">
                       <div>
                         <CardTitle>인증 이력</CardTitle>
-                        <CardDescription className="mt-1">최근 50건의 인증 세션 결과를 확인합니다.</CardDescription>
+                        <CardDescription className="mt-1">인증 세션 결과를 확인합니다. 페이지당 {HISTORY_LIMIT}건씩 표시됩니다.</CardDescription>
                       </div>
                       {hasActiveFilters && (
                         <Button variant="ghost" size="sm" onClick={clearFilters} className="gap-1.5 text-muted-foreground hover:text-foreground">
@@ -367,14 +381,15 @@ export default function Dashboard() {
                       {/* Method filter */}
                       <select
                         value={historyFilters.method ?? ""}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          setHistoryOffset(0);
                           setHistoryFilters((prev) => ({
                             ...prev,
                             method: e.target.value
                               ? (e.target.value as ListVerificationHistoryParams["method"])
                               : undefined,
-                          }))
-                        }
+                          }));
+                        }}
                         className="h-8 rounded-md border border-input bg-background px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
                       >
                         <option value="">방식 전체</option>
@@ -385,14 +400,15 @@ export default function Dashboard() {
                       {/* Status filter */}
                       <select
                         value={historyFilters.status ?? ""}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          setHistoryOffset(0);
                           setHistoryFilters((prev) => ({
                             ...prev,
                             status: e.target.value
                               ? (e.target.value as ListVerificationHistoryParams["status"])
                               : undefined,
-                          }))
-                        }
+                          }));
+                        }}
                         className="h-8 rounded-md border border-input bg-background px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
                       >
                         <option value="">상태 전체</option>
@@ -408,12 +424,13 @@ export default function Dashboard() {
                         <input
                           type="date"
                           value={historyFilters.dateFrom ? historyFilters.dateFrom.slice(0, 10) : ""}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            setHistoryOffset(0);
                             setHistoryFilters((prev) => ({
                               ...prev,
                               dateFrom: e.target.value ? `${e.target.value}T00:00:00.000Z` : undefined,
-                            }))
-                          }
+                            }));
+                          }}
                           className="h-8 rounded-md border border-input bg-background px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
                         />
                       </div>
@@ -423,12 +440,13 @@ export default function Dashboard() {
                         <input
                           type="date"
                           value={historyFilters.dateTo ? historyFilters.dateTo.slice(0, 10) : ""}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            setHistoryOffset(0);
                             setHistoryFilters((prev) => ({
                               ...prev,
                               dateTo: e.target.value ? `${e.target.value}T23:59:59.999Z` : undefined,
-                            }))
-                          }
+                            }));
+                          }}
                           className="h-8 rounded-md border border-input bg-background px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
                         />
                       </div>
@@ -441,7 +459,7 @@ export default function Dashboard() {
                           <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-xs font-medium">
                             방식: {historyFilters.method === "sms" ? "SMS" : historyFilters.method === "email" ? "이메일" : "통신사"}
                             <button
-                              onClick={() => setHistoryFilters((prev) => ({ ...prev, method: undefined }))}
+                              onClick={() => { setHistoryOffset(0); setHistoryFilters((prev) => ({ ...prev, method: undefined })); }}
                               className="ml-0.5 hover:opacity-70"
                             >
                               <X className="h-3 w-3" />
@@ -452,7 +470,7 @@ export default function Dashboard() {
                           <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-xs font-medium">
                             상태: {historyFilters.status === "verified" ? "인증 완료" : historyFilters.status === "failed" ? "실패" : historyFilters.status === "expired" ? "만료" : historyFilters.status === "awaiting_otp" ? "OTP 대기" : "대기 중"}
                             <button
-                              onClick={() => setHistoryFilters((prev) => ({ ...prev, status: undefined }))}
+                              onClick={() => { setHistoryOffset(0); setHistoryFilters((prev) => ({ ...prev, status: undefined })); }}
                               className="ml-0.5 hover:opacity-70"
                             >
                               <X className="h-3 w-3" />
@@ -463,7 +481,7 @@ export default function Dashboard() {
                           <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-xs font-medium">
                             시작: {historyFilters.dateFrom.slice(0, 10)}
                             <button
-                              onClick={() => setHistoryFilters((prev) => ({ ...prev, dateFrom: undefined }))}
+                              onClick={() => { setHistoryOffset(0); setHistoryFilters((prev) => ({ ...prev, dateFrom: undefined })); }}
                               className="ml-0.5 hover:opacity-70"
                             >
                               <X className="h-3 w-3" />
@@ -474,7 +492,7 @@ export default function Dashboard() {
                           <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-xs font-medium">
                             종료: {historyFilters.dateTo.slice(0, 10)}
                             <button
-                              onClick={() => setHistoryFilters((prev) => ({ ...prev, dateTo: undefined }))}
+                              onClick={() => { setHistoryOffset(0); setHistoryFilters((prev) => ({ ...prev, dateTo: undefined })); }}
                               className="ml-0.5 hover:opacity-70"
                             >
                               <X className="h-3 w-3" />
@@ -498,6 +516,7 @@ export default function Dashboard() {
                         </p>
                       </div>
                     ) : (
+                      <>
                       <div className="border rounded-lg overflow-hidden">
                         <table className="w-full text-sm text-left">
                           <thead className="bg-muted/50 text-muted-foreground">
@@ -562,6 +581,39 @@ export default function Dashboard() {
                           </tbody>
                         </table>
                       </div>
+                      {/* Pagination controls */}
+                      <div className="flex items-center justify-between pt-2">
+                        <p className="text-xs text-muted-foreground">
+                          전체 <span className="font-medium text-foreground">{historyTotal.toLocaleString()}</span>건 중{" "}
+                          {historyOffset + 1}–{Math.min(historyOffset + HISTORY_LIMIT, historyTotal)}건 표시
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setHistoryOffset((o) => Math.max(0, o - HISTORY_LIMIT))}
+                            disabled={historyOffset === 0 || historyLoading}
+                            className="h-8 gap-1"
+                          >
+                            <ChevronLeft className="h-3.5 w-3.5" />
+                            이전
+                          </Button>
+                          <span className="text-xs text-muted-foreground px-1">
+                            {historyPage} / {historyTotalPages}
+                          </span>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setHistoryOffset((o) => o + HISTORY_LIMIT)}
+                            disabled={historyOffset + HISTORY_LIMIT >= historyTotal || historyLoading}
+                            className="h-8 gap-1"
+                          >
+                            다음
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                      </>
                     )}
                   </CardContent>
                 </Card>

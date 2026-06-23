@@ -1,17 +1,22 @@
 import { Router } from "express";
 import { db, verificationSessionsTable } from "@workspace/db";
-import { eq, desc, and, gte, lte } from "drizzle-orm";
+import { eq, desc, and, gte, lte, count } from "drizzle-orm";
 import { requireJwt, type AuthRequest } from "../middlewares/requireJwt";
 
 const router = Router();
 
 router.get("/v1/history", requireJwt, async (req: AuthRequest, res) => {
-  const { method, status, dateFrom, dateTo } = req.query as {
+  const { method, status, dateFrom, dateTo, limit: limitRaw, offset: offsetRaw } = req.query as {
     method?: string;
     status?: string;
     dateFrom?: string;
     dateTo?: string;
+    limit?: string;
+    offset?: string;
   };
+
+  const limit = Math.min(Math.max(parseInt(limitRaw ?? "50", 10) || 50, 1), 200);
+  const offset = Math.max(parseInt(offsetRaw ?? "0", 10) || 0, 0);
 
   const conditions = [eq(verificationSessionsTable.userId, req.userId!)];
 
@@ -57,20 +62,31 @@ router.get("/v1/history", requireJwt, async (req: AuthRequest, res) => {
     }
   }
 
-  const rows = await db
-    .select({
-      id: verificationSessionsTable.id,
-      method: verificationSessionsTable.method,
-      status: verificationSessionsTable.status,
-      phone: verificationSessionsTable.phone,
-      metadata: verificationSessionsTable.metadata,
-      createdAt: verificationSessionsTable.createdAt,
-      verifiedAt: verificationSessionsTable.verifiedAt,
-    })
-    .from(verificationSessionsTable)
-    .where(and(...conditions))
-    .orderBy(desc(verificationSessionsTable.createdAt))
-    .limit(50);
+  const where = and(...conditions);
+
+  const [totalResult, rows] = await Promise.all([
+    db
+      .select({ total: count() })
+      .from(verificationSessionsTable)
+      .where(where),
+    db
+      .select({
+        id: verificationSessionsTable.id,
+        method: verificationSessionsTable.method,
+        status: verificationSessionsTable.status,
+        phone: verificationSessionsTable.phone,
+        metadata: verificationSessionsTable.metadata,
+        createdAt: verificationSessionsTable.createdAt,
+        verifiedAt: verificationSessionsTable.verifiedAt,
+      })
+      .from(verificationSessionsTable)
+      .where(where)
+      .orderBy(desc(verificationSessionsTable.createdAt))
+      .limit(limit)
+      .offset(offset),
+  ]);
+
+  const total = totalResult[0]?.total ?? 0;
 
   const items = rows.map((row) => {
     let carrier: string | null = null;
@@ -96,7 +112,7 @@ router.get("/v1/history", requireJwt, async (req: AuthRequest, res) => {
     };
   });
 
-  return res.status(200).json(items);
+  return res.status(200).json({ items, total, limit, offset });
 });
 
 export default router;
