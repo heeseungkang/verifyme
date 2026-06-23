@@ -47,6 +47,7 @@ import type {
   UsageRecord,
   UsageSummary,
   User,
+  VerificationHistoryItem,
   VerifyConfirmResponse
 } from './api.schemas';
 
@@ -805,6 +806,86 @@ export function useListPlans<TData = Awaited<ReturnType<typeof listPlans>>, TErr
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
   const queryOptions = getListPlansQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getListVerificationHistoryUrl = () => {
+
+
+
+
+  return `/api/v1/history`
+}
+
+/**
+ * 현재 사용자의 최근 인증 세션 목록을 반환합니다 (최대 50건, 최신순).
+전화번호는 뒤 4자리만 표시됩니다.
+
+ * @summary 인증 이력 조회
+ */
+export const listVerificationHistory = async ( options?: RequestInit): Promise<VerificationHistoryItem[]> => {
+
+  return customFetch<VerificationHistoryItem[]>(getListVerificationHistoryUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListVerificationHistoryQueryKey = () => {
+    return [
+    `/api/v1/history`
+    ] as const;
+    }
+
+
+export const getListVerificationHistoryQueryOptions = <TData = Awaited<ReturnType<typeof listVerificationHistory>>, TError = ErrorType<ErrorResponse>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listVerificationHistory>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListVerificationHistoryQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listVerificationHistory>>> = ({ signal }) => listVerificationHistory({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listVerificationHistory>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type ListVerificationHistoryQueryResult = NonNullable<Awaited<ReturnType<typeof listVerificationHistory>>>
+export type ListVerificationHistoryQueryError = ErrorType<ErrorResponse>
+
+
+/**
+ * @summary 인증 이력 조회
+ */
+
+export function useListVerificationHistory<TData = Awaited<ReturnType<typeof listVerificationHistory>>, TError = ErrorType<ErrorResponse>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listVerificationHistory>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getListVerificationHistoryQueryOptions(options)
 
   const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
 

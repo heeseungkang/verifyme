@@ -152,6 +152,24 @@ export const ListPlansResponse = zod.array(ListPlansResponseItem)
 
 
 /**
+ * 현재 사용자의 최근 인증 세션 목록을 반환합니다 (최대 50건, 최신순).
+전화번호는 뒤 4자리만 표시됩니다.
+
+ * @summary 인증 이력 조회
+ */
+export const ListVerificationHistoryResponseItem = zod.object({
+  "id": zod.string().uuid(),
+  "createdAt": zod.coerce.date(),
+  "method": zod.enum(['carrier', 'sms', 'email']),
+  "phone": zod.string().describe('전화번호 (뒤 4자리만 표시, 예: \*\*\*\*5678)'),
+  "carrier": zod.string().nullish().describe('통신사 코드 (KT\/SKT\/LGU+ 등, 없을 수 있음)'),
+  "status": zod.enum(['pending', 'awaiting_otp', 'verified', 'failed', 'expired']),
+  "verifiedAt": zod.coerce.date().nullish()
+})
+export const ListVerificationHistoryResponse = zod.array(ListVerificationHistoryResponseItem)
+
+
+/**
  * 6자리 OTP를 생성하고 세션을 시작합니다. 고객 앱은 사용자에게 OTP를 보여주고,
 사용자는 01038239113 으로 해당 OTP를 문자 발송합니다.
 Android 수신 앱이 SMS를 감지하면 자동으로 세션이 verified 처리됩니다.

@@ -7,6 +7,7 @@ import verifyRouter from "./verify";
 import carrierRouter from "./carrier";
 import smsRouter from "./sms";
 import emailRouter from "./email";
+import historyRouter from "./history";
 
 const router: IRouter = Router();
 
@@ -18,5 +19,6 @@ router.use(verifyRouter);
 router.use(carrierRouter);
 router.use(smsRouter);
 router.use(emailRouter);
+router.use(historyRouter);
 
 export default router;

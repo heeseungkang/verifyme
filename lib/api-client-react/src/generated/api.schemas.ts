@@ -375,3 +375,39 @@ export interface EmailInboundResponse {
   reason?: string;
 }
 
+export type VerificationHistoryItemMethod = typeof VerificationHistoryItemMethod[keyof typeof VerificationHistoryItemMethod];
+
+
+export const VerificationHistoryItemMethod = {
+  carrier: 'carrier',
+  sms: 'sms',
+  email: 'email',
+} as const;
+
+export type VerificationHistoryItemStatus = typeof VerificationHistoryItemStatus[keyof typeof VerificationHistoryItemStatus];
+
+
+export const VerificationHistoryItemStatus = {
+  pending: 'pending',
+  awaiting_otp: 'awaiting_otp',
+  verified: 'verified',
+  failed: 'failed',
+  expired: 'expired',
+} as const;
+
+export interface VerificationHistoryItem {
+  id: string;
+  createdAt: string;
+  method: VerificationHistoryItemMethod;
+  /** 전화번호 (뒤 4자리만 표시, 예: ****5678) */
+  phone: string;
+  /**
+     * 통신사 코드 (KT/SKT/LGU+ 등, 없을 수 있음)
+     * @nullable
+     */
+  carrier?: string | null;
+  status: VerificationHistoryItemStatus;
+  /** @nullable */
+  verifiedAt?: string | null;
+}
+

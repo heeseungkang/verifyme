@@ -223,6 +223,32 @@ paths:
                 items:
                   $ref: "#/components/schemas/BillingPlan"
 
+  /v1/history:
+    get:
+      operationId: listVerificationHistory
+      tags: [verify]
+      summary: 인증 이력 조회
+      description: |
+        현재 사용자의 최근 인증 세션 목록을 반환합니다 (최대 50건, 최신순).
+        전화번호는 뒤 4자리만 표시됩니다.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/VerificationHistoryItem"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /v1/verify/sms/request:
     post:
       operationId: smsVerifyRequest
@@ -1077,3 +1103,29 @@ components:
         reason:
           type: string
           description: "미매칭 사유 (no_session_match, invalid_sender_format, already_verified)"
+
+    VerificationHistoryItem:
+      type: object
+      required: [id, createdAt, method, phone, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        method:
+          type: string
+          enum: [carrier, sms, email]
+        phone:
+          type: string
+          description: "전화번호 (뒤 4자리만 표시, 예: ****5678)"
+        carrier:
+          type: ["string", "null"]
+          description: "통신사 코드 (KT/SKT/LGU+ 등, 없을 수 있음)"
+        status:
+          type: string
+          enum: [pending, awaiting_otp, verified, failed, expired]
+        verifiedAt:
+          type: ["string", "null"]
+          format: date-time
