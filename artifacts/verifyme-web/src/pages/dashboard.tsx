@@ -59,8 +59,16 @@ export default function Dashboard() {
     return null;
   }
 
+  const overviewDateTo = new Date().toISOString().split("T")[0];
+  const overviewDateFrom = new Date(Date.now() - 29 * 86400000).toISOString().split("T")[0];
+
   const { data: user, isLoading: userLoading } = useGetMe();
   const { data: apiKeys, isLoading: keysLoading } = useListApiKeys();
+  const { data: overviewData, isLoading: overviewLoading } = useListVerificationHistory({
+    dateFrom: `${overviewDateFrom}T00:00:00.000Z`,
+    dateTo: `${overviewDateTo}T23:59:59.999Z`,
+    limit: 1,
+  });
   const { data: historyData, isLoading: historyLoading } = useListVerificationHistory({
     ...historyFilters,
     limit: HISTORY_LIMIT,
@@ -139,10 +147,7 @@ export default function Dashboard() {
     overageCostKrw: 36000,
   };
 
-  const mockUsageHistory = Array.from({ length: 30 }).map((_, i) => ({
-    date: new Date(Date.now() - (29 - i) * 86400000).toISOString().split("T")[0],
-    count: Math.floor(Math.random() * 100) + 10,
-  }));
+  const overviewTrendData = overviewData?.trendData ?? [];
 
   if (userLoading) {
     return (
@@ -255,37 +260,66 @@ export default function Dashboard() {
                 <Card>
                   <CardHeader>
                     <CardTitle>최근 30일 사용량</CardTitle>
-                    <CardDescription>일별 인증 요청 건수</CardDescription>
+                    <CardDescription>일별 인증 요청 건수 ({overviewDateFrom} ~ {overviewDateTo})</CardDescription>
                   </CardHeader>
                   <CardContent className="pl-0">
                     <div className="h-[300px] w-full mt-4">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={mockUsageHistory}>
-                          <XAxis
-                            dataKey="date"
-                            stroke="#888888"
-                            fontSize={12}
-                            tickLine={false}
-                            axisLine={false}
-                            tickFormatter={(value) => value.slice(5)}
-                          />
-                          <YAxis
-                            stroke="#888888"
-                            fontSize={12}
-                            tickLine={false}
-                            axisLine={false}
-                          />
-                          <Tooltip
-                            cursor={{ fill: "rgba(0,0,0,0.1)" }}
-                            contentStyle={{
-                              borderRadius: "8px",
-                              border: "1px solid var(--border)",
-                              backgroundColor: "var(--card)",
-                            }}
-                          />
-                          <Bar dataKey="count" fill="hsl(var(--primary))" radius={[4, 4, 0, 0]} />
-                        </BarChart>
-                      </ResponsiveContainer>
+                      {overviewLoading ? (
+                        <div className="flex h-full items-center justify-center">
+                          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                        </div>
+                      ) : overviewTrendData.length === 0 ? (
+                        <div className="flex h-full items-center justify-center">
+                          <p className="text-sm text-muted-foreground">최근 30일간 인증 데이터가 없습니다.</p>
+                        </div>
+                      ) : (
+                        <ResponsiveContainer width="100%" height="100%">
+                          <BarChart data={overviewTrendData} margin={{ top: 0, right: 0, left: -20, bottom: 0 }}>
+                            <XAxis
+                              dataKey="date"
+                              stroke="#888888"
+                              fontSize={12}
+                              tickLine={false}
+                              axisLine={false}
+                              tickFormatter={(v: string) => {
+                                const d = new Date(v);
+                                return `${String(d.getUTCMonth() + 1).padStart(2, "0")}/${String(d.getUTCDate()).padStart(2, "0")}`;
+                              }}
+                            />
+                            <YAxis
+                              stroke="#888888"
+                              fontSize={12}
+                              tickLine={false}
+                              axisLine={false}
+                              allowDecimals={false}
+                            />
+                            <Tooltip
+                              cursor={{ fill: "rgba(0,0,0,0.05)" }}
+                              contentStyle={{
+                                borderRadius: "8px",
+                                border: "1px solid var(--border)",
+                                backgroundColor: "var(--card)",
+                                fontSize: "12px",
+                              }}
+                              labelFormatter={(v: string) => {
+                                const d = new Date(v);
+                                return d.toLocaleDateString("ko-KR", { year: "numeric", month: "2-digit", day: "2-digit" });
+                              }}
+                            />
+                            <Legend
+                              iconType="circle"
+                              iconSize={8}
+                              formatter={(value: string) =>
+                                value === "carrier" ? "통신사" : value === "sms" ? "SMS" : "이메일"
+                              }
+                              wrapperStyle={{ fontSize: "12px" }}
+                            />
+                            <Bar dataKey="carrier" fill="#9333ea" radius={[3, 3, 0, 0]} maxBarSize={32} />
+                            <Bar dataKey="sms" fill="#3b82f6" radius={[3, 3, 0, 0]} maxBarSize={32} />
+                            <Bar dataKey="email" fill="#f97316" radius={[3, 3, 0, 0]} maxBarSize={32} />
+                          </BarChart>
+                        </ResponsiveContainer>
+                      )}
                     </div>
                   </CardContent>
                 </Card>
