@@ -631,64 +631,110 @@ export default function Dashboard() {
                         </table>
                       </div>
                       {/* Pagination controls */}
-                      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pt-2">
-                        <p className="text-xs text-muted-foreground">
-                          전체 <span className="font-medium text-foreground">{historyTotal.toLocaleString()}</span>건 중{" "}
-                          {historyOffset + 1}–{Math.min(historyOffset + HISTORY_LIMIT, historyTotal)}건 표시
-                        </p>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setHistoryOffset((o) => Math.max(0, o - HISTORY_LIMIT))}
-                            disabled={historyOffset === 0 || historyLoading}
-                            className="h-8 gap-1"
-                          >
-                            <ChevronLeft className="h-3.5 w-3.5" />
-                            이전
-                          </Button>
-                          <span className="text-xs text-muted-foreground px-1">
-                            {historyPage} / {historyTotalPages}
-                          </span>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setHistoryOffset((o) => o + HISTORY_LIMIT)}
-                            disabled={historyOffset + HISTORY_LIMIT >= historyTotal || historyLoading}
-                            className="h-8 gap-1"
-                          >
-                            다음
-                            <ChevronRight className="h-3.5 w-3.5" />
-                          </Button>
-                          <div className="flex items-center gap-1.5 border-l pl-2 ml-1">
-                            <span className="text-xs text-muted-foreground whitespace-nowrap">페이지 이동</span>
-                            <input
-                              type="number"
-                              min={1}
-                              max={historyTotalPages}
-                              value={jumpPageInput}
-                              onChange={(e) => setJumpPageInput(e.target.value)}
-                              onKeyDown={(e) => { if (e.key === "Enter") handleJumpToPage(); }}
-                              placeholder={String(historyTotalPages)}
-                              className="h-8 w-16 rounded-md border border-input bg-background px-2 py-1 text-xs text-center focus:outline-none focus:ring-1 focus:ring-ring [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                            />
+                      <div className="flex flex-col gap-3 pt-2">
+                        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                          <p className="text-xs text-muted-foreground">
+                            전체 <span className="font-medium text-foreground">{historyTotal.toLocaleString()}</span>건 중{" "}
+                            {historyOffset + 1}–{Math.min(historyOffset + HISTORY_LIMIT, historyTotal)}건 표시
+                          </p>
+                          <div className="flex items-center gap-2 flex-wrap">
                             <Button
                               variant="outline"
                               size="sm"
-                              onClick={handleJumpToPage}
-                              disabled={
-                                historyLoading ||
-                                !jumpPageInput ||
-                                isNaN(parseInt(jumpPageInput, 10)) ||
-                                parseInt(jumpPageInput, 10) < 1 ||
-                                parseInt(jumpPageInput, 10) > historyTotalPages
-                              }
-                              className="h-8 px-2"
+                              onClick={() => setHistoryOffset((o) => Math.max(0, o - HISTORY_LIMIT))}
+                              disabled={historyOffset === 0 || historyLoading}
+                              className="h-8 gap-1"
                             >
-                              <ChevronsRight className="h-3.5 w-3.5" />
+                              <ChevronLeft className="h-3.5 w-3.5" />
+                              이전
                             </Button>
+                            <span className="text-xs text-muted-foreground px-1">
+                              {historyPage} / {historyTotalPages}
+                            </span>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setHistoryOffset((o) => o + HISTORY_LIMIT)}
+                              disabled={historyOffset + HISTORY_LIMIT >= historyTotal || historyLoading}
+                              className="h-8 gap-1"
+                            >
+                              다음
+                              <ChevronRight className="h-3.5 w-3.5" />
+                            </Button>
+                            <div className="flex items-center gap-1.5 border-l pl-2 ml-1">
+                              <span className="text-xs text-muted-foreground whitespace-nowrap">페이지 이동</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={historyTotalPages}
+                                value={jumpPageInput}
+                                onChange={(e) => setJumpPageInput(e.target.value)}
+                                onKeyDown={(e) => { if (e.key === "Enter") handleJumpToPage(); }}
+                                placeholder={String(historyTotalPages)}
+                                className="h-8 w-16 rounded-md border border-input bg-background px-2 py-1 text-xs text-center focus:outline-none focus:ring-1 focus:ring-ring [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                              />
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={handleJumpToPage}
+                                disabled={
+                                  historyLoading ||
+                                  !jumpPageInput ||
+                                  isNaN(parseInt(jumpPageInput, 10)) ||
+                                  parseInt(jumpPageInput, 10) < 1 ||
+                                  parseInt(jumpPageInput, 10) > historyTotalPages
+                                }
+                                className="h-8 px-2"
+                              >
+                                <ChevronsRight className="h-3.5 w-3.5" />
+                              </Button>
+                            </div>
                           </div>
                         </div>
+                        {/* Page number buttons */}
+                        {historyTotalPages > 1 && (
+                          <div className="flex items-center gap-1 flex-wrap">
+                            {(() => {
+                              const pages: (number | "ellipsis-start" | "ellipsis-end")[] = [];
+                              if (historyTotalPages <= 10) {
+                                for (let i = 1; i <= historyTotalPages; i++) pages.push(i);
+                              } else {
+                                const delta = 2;
+                                const rangeStart = Math.max(2, historyPage - delta);
+                                const rangeEnd = Math.min(historyTotalPages - 1, historyPage + delta);
+                                pages.push(1);
+                                if (rangeStart > 2) pages.push("ellipsis-start");
+                                for (let i = rangeStart; i <= rangeEnd; i++) pages.push(i);
+                                if (rangeEnd < historyTotalPages - 1) pages.push("ellipsis-end");
+                                pages.push(historyTotalPages);
+                              }
+                              return pages.map((p, idx) => {
+                                if (p === "ellipsis-start" || p === "ellipsis-end") {
+                                  return (
+                                    <span key={p} className="flex h-8 w-8 items-center justify-center text-xs text-muted-foreground select-none">
+                                      …
+                                    </span>
+                                  );
+                                }
+                                const isActive = p === historyPage;
+                                return (
+                                  <button
+                                    key={p}
+                                    onClick={() => setHistoryOffset((p - 1) * HISTORY_LIMIT)}
+                                    disabled={historyLoading}
+                                    className={`flex h-8 w-8 items-center justify-center rounded-md text-xs font-medium transition-colors border ${
+                                      isActive
+                                        ? "bg-primary text-primary-foreground border-primary"
+                                        : "bg-background border-input hover:bg-muted text-foreground"
+                                    }`}
+                                  >
+                                    {p}
+                                  </button>
+                                );
+                              });
+                            })()}
+                          </div>
+                        )}
                       </div>
                       </>
                     )}
