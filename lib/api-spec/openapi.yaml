@@ -233,6 +233,35 @@ paths:
         전화번호는 뒤 4자리만 표시됩니다.
       security:
         - bearerAuth: []
+      parameters:
+        - name: method
+          in: query
+          required: false
+          description: 인증 방식 필터 (sms, email, carrier)
+          schema:
+            type: string
+            enum: [sms, email, carrier]
+        - name: status
+          in: query
+          required: false
+          description: 상태 필터 (pending, awaiting_otp, verified, failed, expired)
+          schema:
+            type: string
+            enum: [pending, awaiting_otp, verified, failed, expired]
+        - name: dateFrom
+          in: query
+          required: false
+          description: 시작 날짜 (ISO 8601, 포함)
+          schema:
+            type: string
+            format: date-time
+        - name: dateTo
+          in: query
+          required: false
+          description: 종료 날짜 (ISO 8601, 포함)
+          schema:
+            type: string
+            format: date-time
       responses:
         "200":
           description: OK

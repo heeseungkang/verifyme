@@ -36,6 +36,7 @@ import type {
   EmailVerifyRequestResponse,
   ErrorResponse,
   HealthStatus,
+  ListVerificationHistoryParams,
   LoginInput,
   SignupInput,
   SmsSessionStatus,
@@ -818,12 +819,19 @@ export function useListPlans<TData = Awaited<ReturnType<typeof listPlans>>, TErr
 
 
 
-export const getListVerificationHistoryUrl = () => {
+export const getListVerificationHistoryUrl = (params?: ListVerificationHistoryParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : value.toString())
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/v1/history`
+  return stringifiedParams.length > 0 ? `/api/v1/history?${stringifiedParams}` : `/api/v1/history`
 }
 
 /**
@@ -832,9 +840,9 @@ export const getListVerificationHistoryUrl = () => {
 
  * @summary 인증 이력 조회
  */
-export const listVerificationHistory = async ( options?: RequestInit): Promise<VerificationHistoryItem[]> => {
+export const listVerificationHistory = async (params?: ListVerificationHistoryParams, options?: RequestInit): Promise<VerificationHistoryItem[]> => {
 
-  return customFetch<VerificationHistoryItem[]>(getListVerificationHistoryUrl(),
+  return customFetch<VerificationHistoryItem[]>(getListVerificationHistoryUrl(params),
   {
     ...options,
     method: 'GET'
@@ -847,23 +855,23 @@ export const listVerificationHistory = async ( options?: RequestInit): Promise<V
 
 
 
-export const getListVerificationHistoryQueryKey = () => {
+export const getListVerificationHistoryQueryKey = (params?: ListVerificationHistoryParams,) => {
     return [
-    `/api/v1/history`
+    `/api/v1/history`, ...(params ? [params] : [])
     ] as const;
     }
 
 
-export const getListVerificationHistoryQueryOptions = <TData = Awaited<ReturnType<typeof listVerificationHistory>>, TError = ErrorType<ErrorResponse>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listVerificationHistory>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getListVerificationHistoryQueryOptions = <TData = Awaited<ReturnType<typeof listVerificationHistory>>, TError = ErrorType<ErrorResponse>>(params?: ListVerificationHistoryParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listVerificationHistory>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getListVerificationHistoryQueryKey();
+  const queryKey =  queryOptions?.queryKey ?? getListVerificationHistoryQueryKey(params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listVerificationHistory>>> = ({ signal }) => listVerificationHistory({ signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listVerificationHistory>>> = ({ signal }) => listVerificationHistory(params, { signal, ...requestOptions });
 
 
 
@@ -881,11 +889,11 @@ export type ListVerificationHistoryQueryError = ErrorType<ErrorResponse>
  */
 
 export function useListVerificationHistory<TData = Awaited<ReturnType<typeof listVerificationHistory>>, TError = ErrorType<ErrorResponse>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listVerificationHistory>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+ params?: ListVerificationHistoryParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listVerificationHistory>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
-  const queryOptions = getListVerificationHistoryQueryOptions(options)
+  const queryOptions = getListVerificationHistoryQueryOptions(params,options)
 
   const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
 

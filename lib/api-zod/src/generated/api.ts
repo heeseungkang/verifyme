@@ -157,6 +157,13 @@ export const ListPlansResponse = zod.array(ListPlansResponseItem)
 
  * @summary 인증 이력 조회
  */
+export const ListVerificationHistoryQueryParams = zod.object({
+  "method": zod.enum(['sms', 'email', 'carrier']).optional().describe('인증 방식 필터 (sms, email, carrier)'),
+  "status": zod.enum(['pending', 'awaiting_otp', 'verified', 'failed', 'expired']).optional().describe('상태 필터 (pending, awaiting_otp, verified, failed, expired)'),
+  "dateFrom": zod.date().optional().describe('시작 날짜 (ISO 8601, 포함)'),
+  "dateTo": zod.date().optional().describe('종료 날짜 (ISO 8601, 포함)')
+})
+
 export const ListVerificationHistoryResponseItem = zod.object({
   "id": zod.string().uuid(),
   "createdAt": zod.coerce.date(),

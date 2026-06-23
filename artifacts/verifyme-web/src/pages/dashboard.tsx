@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/use-auth";
 import { useLocation } from "wouter";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
-import { Loader2, Key, Plus, Trash2, Shield, Activity, Settings, User as UserIcon, FlaskConical, History, CheckCircle, XCircle, Clock, AlertCircle } from "lucide-react";
+import { Loader2, Key, Plus, Trash2, Shield, Activity, Settings, User as UserIcon, FlaskConical, History, CheckCircle, XCircle, Clock, AlertCircle, Filter, X } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import {
   useGetMe,
@@ -15,6 +15,7 @@ import {
   useRevokeApiKey,
   getListApiKeysQueryKey,
   useListVerificationHistory,
+  type ListVerificationHistoryParams,
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { VerifyTestSection } from "@/components/verify-test-panel";
@@ -26,6 +27,7 @@ export default function Dashboard() {
   const queryClient = useQueryClient();
   const [newKeyName, setNewKeyName] = useState("");
   const [activeTab, setActiveTab] = useState("overview");
+  const [historyFilters, setHistoryFilters] = useState<ListVerificationHistoryParams>({});
 
   if (!isAuthenticated) {
     setLocation("/login");
@@ -34,7 +36,15 @@ export default function Dashboard() {
 
   const { data: user, isLoading: userLoading } = useGetMe();
   const { data: apiKeys, isLoading: keysLoading } = useListApiKeys();
-  const { data: historyItems, isLoading: historyLoading } = useListVerificationHistory();
+  const { data: historyItems, isLoading: historyLoading } = useListVerificationHistory(historyFilters);
+
+  const hasActiveFilters =
+    !!historyFilters.method ||
+    !!historyFilters.status ||
+    !!historyFilters.dateFrom ||
+    !!historyFilters.dateTo;
+
+  const clearFilters = () => setHistoryFilters({});
 
   const createKeyMutation = useCreateApiKey({
     mutation: {
@@ -334,10 +344,146 @@ export default function Dashboard() {
               <div className="space-y-6">
                 <Card>
                   <CardHeader>
-                    <CardTitle>인증 이력</CardTitle>
-                    <CardDescription>최근 50건의 인증 세션 결과를 확인합니다.</CardDescription>
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <CardTitle>인증 이력</CardTitle>
+                        <CardDescription className="mt-1">최근 50건의 인증 세션 결과를 확인합니다.</CardDescription>
+                      </div>
+                      {hasActiveFilters && (
+                        <Button variant="ghost" size="sm" onClick={clearFilters} className="gap-1.5 text-muted-foreground hover:text-foreground">
+                          <X className="h-3.5 w-3.5" />
+                          필터 초기화
+                        </Button>
+                      )}
+                    </div>
                   </CardHeader>
-                  <CardContent>
+                  <CardContent className="space-y-4">
+                    {/* Filter controls */}
+                    <div className="flex flex-wrap gap-3 p-3 bg-muted/30 rounded-lg border">
+                      <div className="flex items-center gap-2">
+                        <Filter className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                        <span className="text-xs font-medium text-muted-foreground">필터</span>
+                      </div>
+                      {/* Method filter */}
+                      <select
+                        value={historyFilters.method ?? ""}
+                        onChange={(e) =>
+                          setHistoryFilters((prev) => ({
+                            ...prev,
+                            method: e.target.value
+                              ? (e.target.value as ListVerificationHistoryParams["method"])
+                              : undefined,
+                          }))
+                        }
+                        className="h-8 rounded-md border border-input bg-background px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
+                      >
+                        <option value="">방식 전체</option>
+                        <option value="sms">SMS</option>
+                        <option value="email">이메일</option>
+                        <option value="carrier">통신사</option>
+                      </select>
+                      {/* Status filter */}
+                      <select
+                        value={historyFilters.status ?? ""}
+                        onChange={(e) =>
+                          setHistoryFilters((prev) => ({
+                            ...prev,
+                            status: e.target.value
+                              ? (e.target.value as ListVerificationHistoryParams["status"])
+                              : undefined,
+                          }))
+                        }
+                        className="h-8 rounded-md border border-input bg-background px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
+                      >
+                        <option value="">상태 전체</option>
+                        <option value="verified">인증 완료</option>
+                        <option value="failed">실패</option>
+                        <option value="expired">만료</option>
+                        <option value="awaiting_otp">OTP 대기</option>
+                        <option value="pending">대기 중</option>
+                      </select>
+                      {/* Date from */}
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs text-muted-foreground">시작</span>
+                        <input
+                          type="date"
+                          value={historyFilters.dateFrom ? historyFilters.dateFrom.slice(0, 10) : ""}
+                          onChange={(e) =>
+                            setHistoryFilters((prev) => ({
+                              ...prev,
+                              dateFrom: e.target.value ? `${e.target.value}T00:00:00.000Z` : undefined,
+                            }))
+                          }
+                          className="h-8 rounded-md border border-input bg-background px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
+                        />
+                      </div>
+                      {/* Date to */}
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs text-muted-foreground">종료</span>
+                        <input
+                          type="date"
+                          value={historyFilters.dateTo ? historyFilters.dateTo.slice(0, 10) : ""}
+                          onChange={(e) =>
+                            setHistoryFilters((prev) => ({
+                              ...prev,
+                              dateTo: e.target.value ? `${e.target.value}T23:59:59.999Z` : undefined,
+                            }))
+                          }
+                          className="h-8 rounded-md border border-input bg-background px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Active filter badges */}
+                    {hasActiveFilters && (
+                      <div className="flex flex-wrap gap-2">
+                        {historyFilters.method && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-xs font-medium">
+                            방식: {historyFilters.method === "sms" ? "SMS" : historyFilters.method === "email" ? "이메일" : "통신사"}
+                            <button
+                              onClick={() => setHistoryFilters((prev) => ({ ...prev, method: undefined }))}
+                              className="ml-0.5 hover:opacity-70"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </span>
+                        )}
+                        {historyFilters.status && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-xs font-medium">
+                            상태: {historyFilters.status === "verified" ? "인증 완료" : historyFilters.status === "failed" ? "실패" : historyFilters.status === "expired" ? "만료" : historyFilters.status === "awaiting_otp" ? "OTP 대기" : "대기 중"}
+                            <button
+                              onClick={() => setHistoryFilters((prev) => ({ ...prev, status: undefined }))}
+                              className="ml-0.5 hover:opacity-70"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </span>
+                        )}
+                        {historyFilters.dateFrom && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-xs font-medium">
+                            시작: {historyFilters.dateFrom.slice(0, 10)}
+                            <button
+                              onClick={() => setHistoryFilters((prev) => ({ ...prev, dateFrom: undefined }))}
+                              className="ml-0.5 hover:opacity-70"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </span>
+                        )}
+                        {historyFilters.dateTo && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-xs font-medium">
+                            종료: {historyFilters.dateTo.slice(0, 10)}
+                            <button
+                              onClick={() => setHistoryFilters((prev) => ({ ...prev, dateTo: undefined }))}
+                              className="ml-0.5 hover:opacity-70"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </span>
+                        )}
+                      </div>
+                    )}
+
                     {historyLoading ? (
                       <div className="flex justify-center p-8">
                         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
@@ -345,7 +491,11 @@ export default function Dashboard() {
                     ) : !historyItems || historyItems.length === 0 ? (
                       <div className="text-center p-8 border border-dashed rounded-lg bg-muted/20">
                         <History className="h-8 w-8 text-muted-foreground mx-auto mb-3" />
-                        <p className="text-muted-foreground">인증 이력이 없습니다. 인증 테스트 탭에서 인증을 시작해 보세요.</p>
+                        <p className="text-muted-foreground">
+                          {hasActiveFilters
+                            ? "조건에 맞는 인증 이력이 없습니다."
+                            : "인증 이력이 없습니다. 인증 테스트 탭에서 인증을 시작해 보세요."}
+                        </p>
                       </div>
                     ) : (
                       <div className="border rounded-lg overflow-hidden">

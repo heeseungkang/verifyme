@@ -411,3 +411,42 @@ export interface VerificationHistoryItem {
   verifiedAt?: string | null;
 }
 
+export type ListVerificationHistoryParams = {
+/**
+ * 인증 방식 필터 (sms, email, carrier)
+ */
+method?: ListVerificationHistoryMethod;
+/**
+ * 상태 필터 (pending, awaiting_otp, verified, failed, expired)
+ */
+status?: ListVerificationHistoryStatus;
+/**
+ * 시작 날짜 (ISO 8601, 포함)
+ */
+dateFrom?: string;
+/**
+ * 종료 날짜 (ISO 8601, 포함)
+ */
+dateTo?: string;
+};
+
+export type ListVerificationHistoryMethod = typeof ListVerificationHistoryMethod[keyof typeof ListVerificationHistoryMethod];
+
+
+export const ListVerificationHistoryMethod = {
+  sms: 'sms',
+  email: 'email',
+  carrier: 'carrier',
+} as const;
+
+export type ListVerificationHistoryStatus = typeof ListVerificationHistoryStatus[keyof typeof ListVerificationHistoryStatus];
+
+
+export const ListVerificationHistoryStatus = {
+  pending: 'pending',
+  awaiting_otp: 'awaiting_otp',
+  verified: 'verified',
+  failed: 'failed',
+  expired: 'expired',
+} as const;
+

@@ -1,11 +1,62 @@
 import { Router } from "express";
 import { db, verificationSessionsTable } from "@workspace/db";
-import { eq, desc } from "drizzle-orm";
+import { eq, desc, and, gte, lte } from "drizzle-orm";
 import { requireJwt, type AuthRequest } from "../middlewares/requireJwt";
 
 const router = Router();
 
 router.get("/v1/history", requireJwt, async (req: AuthRequest, res) => {
+  const { method, status, dateFrom, dateTo } = req.query as {
+    method?: string;
+    status?: string;
+    dateFrom?: string;
+    dateTo?: string;
+  };
+
+  const conditions = [eq(verificationSessionsTable.userId, req.userId!)];
+
+  if (method && ["sms", "email", "carrier"].includes(method)) {
+    conditions.push(
+      eq(
+        verificationSessionsTable.method,
+        method as "sms" | "email" | "carrier"
+      )
+    );
+  }
+
+  if (
+    status &&
+    ["pending", "awaiting_otp", "verified", "failed", "expired"].includes(
+      status
+    )
+  ) {
+    conditions.push(
+      eq(
+        verificationSessionsTable.status,
+        status as
+          | "pending"
+          | "awaiting_otp"
+          | "verified"
+          | "failed"
+          | "expired"
+      )
+    );
+  }
+
+  if (dateFrom) {
+    const from = new Date(dateFrom);
+    if (!isNaN(from.getTime())) {
+      conditions.push(gte(verificationSessionsTable.createdAt, from));
+    }
+  }
+
+  if (dateTo) {
+    const to = new Date(dateTo);
+    if (!isNaN(to.getTime())) {
+      conditions.push(lte(verificationSessionsTable.createdAt, to));
+    }
+  }
+
   const rows = await db
     .select({
       id: verificationSessionsTable.id,
@@ -17,7 +68,7 @@ router.get("/v1/history", requireJwt, async (req: AuthRequest, res) => {
       verifiedAt: verificationSessionsTable.verifiedAt,
     })
     .from(verificationSessionsTable)
-    .where(eq(verificationSessionsTable.userId, req.userId!))
+    .where(and(...conditions))
     .orderBy(desc(verificationSessionsTable.createdAt))
     .limit(50);
 
