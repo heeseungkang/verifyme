@@ -4,7 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/use-auth";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
 import { Loader2, Key, Plus, Trash2, Shield, Activity, Settings, User as UserIcon, FlaskConical, History, CheckCircle, XCircle, Clock, AlertCircle, Filter, X, ChevronLeft, ChevronRight, ChevronsRight } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
@@ -22,15 +22,36 @@ import { VerifyTestSection } from "@/components/verify-test-panel";
 
 export default function Dashboard() {
   const { isAuthenticated } = useAuth();
-  const [, setLocation] = useLocation();
+  const [currentPath, setLocation] = useLocation();
+  const search = useSearch();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [newKeyName, setNewKeyName] = useState("");
   const [activeTab, setActiveTab] = useState("overview");
-  const [historyFilters, setHistoryFilters] = useState<ListVerificationHistoryParams>({});
   const [historyOffset, setHistoryOffset] = useState(0);
   const [jumpPageInput, setJumpPageInput] = useState("");
   const HISTORY_LIMIT = 50;
+
+  const searchParams = new URLSearchParams(search);
+  const historyFilters: ListVerificationHistoryParams = {
+    method: (searchParams.get("method") as ListVerificationHistoryParams["method"]) || undefined,
+    status: (searchParams.get("status") as ListVerificationHistoryParams["status"]) || undefined,
+    dateFrom: searchParams.get("dateFrom") ? `${searchParams.get("dateFrom")}T00:00:00.000Z` : undefined,
+    dateTo: searchParams.get("dateTo") ? `${searchParams.get("dateTo")}T23:59:59.999Z` : undefined,
+  };
+
+  const pushFilterParams = (updates: Partial<ListVerificationHistoryParams>) => {
+    const merged = { ...historyFilters, ...updates };
+    const params = new URLSearchParams();
+    if (merged.method) params.set("method", merged.method);
+    if (merged.status) params.set("status", merged.status);
+    if (merged.dateFrom) params.set("dateFrom", merged.dateFrom.slice(0, 10));
+    if (merged.dateTo) params.set("dateTo", merged.dateTo.slice(0, 10));
+    const qs = params.toString();
+    setLocation(qs ? `${currentPath}?${qs}` : currentPath);
+    setHistoryOffset(0);
+    setJumpPageInput("");
+  };
 
   if (!isAuthenticated) {
     setLocation("/login");
@@ -64,7 +85,7 @@ export default function Dashboard() {
       : null;
 
   const clearFilters = () => {
-    setHistoryFilters({});
+    setLocation(currentPath);
     setHistoryOffset(0);
     setJumpPageInput("");
   };
@@ -399,13 +420,11 @@ export default function Dashboard() {
                       <select
                         value={historyFilters.method ?? ""}
                         onChange={(e) => {
-                          setHistoryOffset(0);
-                          setHistoryFilters((prev) => ({
-                            ...prev,
+                          pushFilterParams({
                             method: e.target.value
                               ? (e.target.value as ListVerificationHistoryParams["method"])
                               : undefined,
-                          }));
+                          });
                         }}
                         className="h-8 rounded-md border border-input bg-background px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
                       >
@@ -418,13 +437,11 @@ export default function Dashboard() {
                       <select
                         value={historyFilters.status ?? ""}
                         onChange={(e) => {
-                          setHistoryOffset(0);
-                          setHistoryFilters((prev) => ({
-                            ...prev,
+                          pushFilterParams({
                             status: e.target.value
                               ? (e.target.value as ListVerificationHistoryParams["status"])
                               : undefined,
-                          }));
+                          });
                         }}
                         className="h-8 rounded-md border border-input bg-background px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
                       >
@@ -442,11 +459,9 @@ export default function Dashboard() {
                           type="date"
                           value={historyFilters.dateFrom ? historyFilters.dateFrom.slice(0, 10) : ""}
                           onChange={(e) => {
-                            setHistoryOffset(0);
-                            setHistoryFilters((prev) => ({
-                              ...prev,
+                            pushFilterParams({
                               dateFrom: e.target.value ? `${e.target.value}T00:00:00.000Z` : undefined,
-                            }));
+                            });
                           }}
                           className="h-8 rounded-md border border-input bg-background px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
                         />
@@ -458,11 +473,9 @@ export default function Dashboard() {
                           type="date"
                           value={historyFilters.dateTo ? historyFilters.dateTo.slice(0, 10) : ""}
                           onChange={(e) => {
-                            setHistoryOffset(0);
-                            setHistoryFilters((prev) => ({
-                              ...prev,
+                            pushFilterParams({
                               dateTo: e.target.value ? `${e.target.value}T23:59:59.999Z` : undefined,
-                            }));
+                            });
                           }}
                           className="h-8 rounded-md border border-input bg-background px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
                         />
@@ -476,7 +489,7 @@ export default function Dashboard() {
                           <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-xs font-medium">
                             방식: {historyFilters.method === "sms" ? "SMS" : historyFilters.method === "email" ? "이메일" : "통신사"}
                             <button
-                              onClick={() => { setHistoryOffset(0); setHistoryFilters((prev) => ({ ...prev, method: undefined })); }}
+                              onClick={() => pushFilterParams({ method: undefined })}
                               className="ml-0.5 hover:opacity-70"
                             >
                               <X className="h-3 w-3" />
@@ -487,7 +500,7 @@ export default function Dashboard() {
                           <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-xs font-medium">
                             상태: {historyFilters.status === "verified" ? "인증 완료" : historyFilters.status === "failed" ? "실패" : historyFilters.status === "expired" ? "만료" : historyFilters.status === "awaiting_otp" ? "OTP 대기" : "대기 중"}
                             <button
-                              onClick={() => { setHistoryOffset(0); setHistoryFilters((prev) => ({ ...prev, status: undefined })); }}
+                              onClick={() => pushFilterParams({ status: undefined })}
                               className="ml-0.5 hover:opacity-70"
                             >
                               <X className="h-3 w-3" />
@@ -498,7 +511,7 @@ export default function Dashboard() {
                           <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-xs font-medium">
                             시작: {historyFilters.dateFrom.slice(0, 10)}
                             <button
-                              onClick={() => { setHistoryOffset(0); setHistoryFilters((prev) => ({ ...prev, dateFrom: undefined })); }}
+                              onClick={() => pushFilterParams({ dateFrom: undefined })}
                               className="ml-0.5 hover:opacity-70"
                             >
                               <X className="h-3 w-3" />
@@ -509,7 +522,7 @@ export default function Dashboard() {
                           <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-xs font-medium">
                             종료: {historyFilters.dateTo.slice(0, 10)}
                             <button
-                              onClick={() => { setHistoryOffset(0); setHistoryFilters((prev) => ({ ...prev, dateTo: undefined })); }}
+                              onClick={() => pushFilterParams({ dateTo: undefined })}
                               className="ml-0.5 hover:opacity-70"
                             >
                               <X className="h-3 w-3" />
