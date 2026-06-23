@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/use-auth";
 import { useLocation } from "wouter";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
-import { Loader2, Key, Plus, Trash2, Shield, Activity, Settings, User as UserIcon, FlaskConical, History, CheckCircle, XCircle, Clock, AlertCircle, Filter, X, ChevronLeft, ChevronRight } from "lucide-react";
+import { Loader2, Key, Plus, Trash2, Shield, Activity, Settings, User as UserIcon, FlaskConical, History, CheckCircle, XCircle, Clock, AlertCircle, Filter, X, ChevronLeft, ChevronRight, ChevronsRight } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import {
   useGetMe,
@@ -29,6 +29,7 @@ export default function Dashboard() {
   const [activeTab, setActiveTab] = useState("overview");
   const [historyFilters, setHistoryFilters] = useState<ListVerificationHistoryParams>({});
   const [historyOffset, setHistoryOffset] = useState(0);
+  const [jumpPageInput, setJumpPageInput] = useState("");
   const HISTORY_LIMIT = 50;
 
   if (!isAuthenticated) {
@@ -58,6 +59,15 @@ export default function Dashboard() {
   const clearFilters = () => {
     setHistoryFilters({});
     setHistoryOffset(0);
+    setJumpPageInput("");
+  };
+
+  const handleJumpToPage = () => {
+    const page = parseInt(jumpPageInput, 10);
+    if (!isNaN(page) && page >= 1 && page <= historyTotalPages) {
+      setHistoryOffset((page - 1) * HISTORY_LIMIT);
+      setJumpPageInput("");
+    }
   };
 
   const createKeyMutation = useCreateApiKey({
@@ -582,12 +592,12 @@ export default function Dashboard() {
                         </table>
                       </div>
                       {/* Pagination controls */}
-                      <div className="flex items-center justify-between pt-2">
+                      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pt-2">
                         <p className="text-xs text-muted-foreground">
                           전체 <span className="font-medium text-foreground">{historyTotal.toLocaleString()}</span>건 중{" "}
                           {historyOffset + 1}–{Math.min(historyOffset + HISTORY_LIMIT, historyTotal)}건 표시
                         </p>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <Button
                             variant="outline"
                             size="sm"
@@ -611,6 +621,34 @@ export default function Dashboard() {
                             다음
                             <ChevronRight className="h-3.5 w-3.5" />
                           </Button>
+                          <div className="flex items-center gap-1.5 border-l pl-2 ml-1">
+                            <span className="text-xs text-muted-foreground whitespace-nowrap">페이지 이동</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={historyTotalPages}
+                              value={jumpPageInput}
+                              onChange={(e) => setJumpPageInput(e.target.value)}
+                              onKeyDown={(e) => { if (e.key === "Enter") handleJumpToPage(); }}
+                              placeholder={String(historyTotalPages)}
+                              className="h-8 w-16 rounded-md border border-input bg-background px-2 py-1 text-xs text-center focus:outline-none focus:ring-1 focus:ring-ring [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                            />
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={handleJumpToPage}
+                              disabled={
+                                historyLoading ||
+                                !jumpPageInput ||
+                                isNaN(parseInt(jumpPageInput, 10)) ||
+                                parseInt(jumpPageInput, 10) < 1 ||
+                                parseInt(jumpPageInput, 10) > historyTotalPages
+                              }
+                              className="h-8 px-2"
+                            >
+                              <ChevronsRight className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
                         </div>
                       </div>
                       </>
