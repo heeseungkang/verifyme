@@ -64,11 +64,16 @@ router.get("/v1/history", requireJwt, async (req: AuthRequest, res) => {
 
   const where = and(...conditions);
 
-  const [totalResult, rows] = await Promise.all([
+  const [totalResult, statusRows, rows] = await Promise.all([
     db
       .select({ total: count() })
       .from(verificationSessionsTable)
       .where(where),
+    db
+      .select({ status: verificationSessionsTable.status, cnt: count() })
+      .from(verificationSessionsTable)
+      .where(where)
+      .groupBy(verificationSessionsTable.status),
     db
       .select({
         id: verificationSessionsTable.id,
@@ -87,6 +92,20 @@ router.get("/v1/history", requireJwt, async (req: AuthRequest, res) => {
   ]);
 
   const total = totalResult[0]?.total ?? 0;
+
+  const statusCounts = {
+    verified: 0,
+    failed: 0,
+    expired: 0,
+    pending: 0,
+    awaiting_otp: 0,
+  };
+  for (const row of statusRows) {
+    const s = row.status as keyof typeof statusCounts;
+    if (s in statusCounts) {
+      statusCounts[s] = row.cnt;
+    }
+  }
 
   const items = rows.map((row) => {
     let carrier: string | null = null;
@@ -112,7 +131,7 @@ router.get("/v1/history", requireJwt, async (req: AuthRequest, res) => {
     };
   });
 
-  return res.status(200).json({ items, total, limit, offset });
+  return res.status(200).json({ items, total, limit, offset, statusCounts });
 });
 
 export default router;

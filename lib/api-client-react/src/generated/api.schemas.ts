@@ -375,6 +375,22 @@ export interface EmailInboundResponse {
   reason?: string;
 }
 
+/**
+ * 필터 조건에 해당하는 상태별 건수
+ */
+export interface VerificationStatusCounts {
+  /** 인증 완료 건수 */
+  verified: number;
+  /** 실패 건수 */
+  failed: number;
+  /** 만료 건수 */
+  expired: number;
+  /** 대기 중 건수 */
+  pending: number;
+  /** OTP 대기 건수 */
+  awaiting_otp: number;
+}
+
 export type VerificationHistoryItemMethod = typeof VerificationHistoryItemMethod[keyof typeof VerificationHistoryItemMethod];
 
 
@@ -419,6 +435,7 @@ export interface VerificationHistoryPage {
   limit: number;
   /** 요청한 오프셋 */
   offset: number;
+  statusCounts: VerificationStatusCounts;
 }
 
 export type ListVerificationHistoryParams = {

@@ -1149,9 +1149,30 @@ components:
           type: string
           description: "미매칭 사유 (no_session_match, invalid_sender_format, already_verified)"
 
+    VerificationStatusCounts:
+      type: object
+      required: [verified, failed, expired, pending, awaiting_otp]
+      description: "필터 조건에 해당하는 상태별 건수"
+      properties:
+        verified:
+          type: integer
+          description: "인증 완료 건수"
+        failed:
+          type: integer
+          description: "실패 건수"
+        expired:
+          type: integer
+          description: "만료 건수"
+        pending:
+          type: integer
+          description: "대기 중 건수"
+        awaiting_otp:
+          type: integer
+          description: "OTP 대기 건수"
+
     VerificationHistoryPage:
       type: object
-      required: [items, total, limit, offset]
+      required: [items, total, limit, offset, statusCounts]
       properties:
         items:
           type: array
@@ -1166,6 +1187,8 @@ components:
         offset:
           type: integer
           description: "요청한 오프셋"
+        statusCounts:
+          $ref: "#/components/schemas/VerificationStatusCounts"
 
     VerificationHistoryItem:
       type: object

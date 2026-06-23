@@ -56,6 +56,13 @@ export default function Dashboard() {
     !!historyFilters.dateFrom ||
     !!historyFilters.dateTo;
 
+  const hasDateFilter = !!historyFilters.dateFrom || !!historyFilters.dateTo;
+  const statusCounts = historyData?.statusCounts;
+  const successRate =
+    statusCounts && historyTotal > 0
+      ? Math.round((statusCounts.verified / historyTotal) * 100)
+      : null;
+
   const clearFilters = () => {
     setHistoryFilters({});
     setHistoryOffset(0);
@@ -509,6 +516,38 @@ export default function Dashboard() {
                             </button>
                           </span>
                         )}
+                      </div>
+                    )}
+
+                    {/* Date filter summary bar */}
+                    {hasDateFilter && statusCounts && !historyLoading && (
+                      <div className="rounded-lg border bg-muted/20 px-4 py-3">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mr-1">기간 요약</span>
+                          <div className="flex items-center gap-1.5 rounded-md bg-green-100 dark:bg-green-900/30 px-3 py-1.5">
+                            <CheckCircle className="h-3.5 w-3.5 text-green-600 dark:text-green-400 shrink-0" />
+                            <span className="text-xs font-medium text-green-700 dark:text-green-300">인증 완료</span>
+                            <span className="text-sm font-bold text-green-700 dark:text-green-300 ml-0.5">{statusCounts.verified.toLocaleString()}</span>
+                          </div>
+                          <div className="flex items-center gap-1.5 rounded-md bg-red-100 dark:bg-red-900/30 px-3 py-1.5">
+                            <XCircle className="h-3.5 w-3.5 text-red-600 dark:text-red-400 shrink-0" />
+                            <span className="text-xs font-medium text-red-700 dark:text-red-300">실패</span>
+                            <span className="text-sm font-bold text-red-700 dark:text-red-300 ml-0.5">{statusCounts.failed.toLocaleString()}</span>
+                          </div>
+                          <div className="flex items-center gap-1.5 rounded-md bg-muted px-3 py-1.5">
+                            <Clock className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                            <span className="text-xs font-medium text-muted-foreground">만료</span>
+                            <span className="text-sm font-bold text-foreground ml-0.5">{statusCounts.expired.toLocaleString()}</span>
+                          </div>
+                          {successRate !== null && (
+                            <div className="ml-auto flex items-center gap-2">
+                              <span className="text-xs text-muted-foreground">성공률</span>
+                              <span className={`text-lg font-bold ${successRate >= 80 ? "text-green-600 dark:text-green-400" : successRate >= 50 ? "text-yellow-600 dark:text-yellow-400" : "text-red-600 dark:text-red-400"}`}>
+                                {successRate}%
+                              </span>
+                            </div>
+                          )}
+                        </div>
                       </div>
                     )}
 

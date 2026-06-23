@@ -187,7 +187,14 @@ export const ListVerificationHistoryResponse = zod.object({
 })),
   "total": zod.number().describe('필터 조건에 해당하는 전체 항목 수'),
   "limit": zod.number().describe('요청한 페이지 크기'),
-  "offset": zod.number().describe('요청한 오프셋')
+  "offset": zod.number().describe('요청한 오프셋'),
+  "statusCounts": zod.object({
+  "verified": zod.number().describe('인증 완료 건수'),
+  "failed": zod.number().describe('실패 건수'),
+  "expired": zod.number().describe('만료 건수'),
+  "pending": zod.number().describe('대기 중 건수'),
+  "awaiting_otp": zod.number().describe('OTP 대기 건수')
+}).describe('필터 조건에 해당하는 상태별 건수')
 })
 
 
