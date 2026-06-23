@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/use-auth";
 import { useLocation } from "wouter";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
-import { Loader2, Key, Plus, Trash2, Shield, Activity, Settings, User as UserIcon } from "lucide-react";
+import { Loader2, Key, Plus, Trash2, Shield, Activity, Settings, User as UserIcon, FlaskConical } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import {
   useGetMe,
@@ -16,6 +16,7 @@ import {
   getListApiKeysQueryKey,
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
+import { VerifyTestSection } from "@/components/verify-test-panel";
 
 export default function Dashboard() {
   const { isAuthenticated } = useAuth();
@@ -103,6 +104,12 @@ export default function Dashboard() {
               className={`flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${activeTab === "apikeys" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground hover:text-foreground"}`}
             >
               <Key className="h-4 w-4" /> API 키
+            </button>
+            <button
+              onClick={() => setActiveTab("verify")}
+              className={`flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${activeTab === "verify" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground hover:text-foreground"}`}
+            >
+              <FlaskConical className="h-4 w-4" /> 인증 테스트
             </button>
             <button
               onClick={() => setActiveTab("settings")}
@@ -299,6 +306,20 @@ export default function Dashboard() {
                   </CardContent>
                 </Card>
               </div>
+            )}
+
+            {activeTab === "verify" && (
+              <Card>
+                <CardHeader>
+                  <CardTitle>인증 방식 테스트</CardTitle>
+                  <CardDescription>
+                    SMS 및 이메일 인증 플로우를 실제 API로 직접 테스트합니다. API 키를 입력하고 전화번호를 입력하면 인증 세션이 시작됩니다.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <VerifyTestSection apiKeys={apiKeys ?? []} />
+                </CardContent>
+              </Card>
             )}
 
             {activeTab === "settings" && (
