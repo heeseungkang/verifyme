@@ -22,6 +22,16 @@ export const verificationSessionsTable = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
     expiresAt: timestamp("expires_at").notNull(),
     verifiedAt: timestamp("verified_at"),
+
+    // Identity info — populated at request time, exposed only on success
+    verifiedName: text("verified_name"),
+    verifiedCarrier: text("verified_carrier"),
+    verifiedBirthdate: text("verified_birthdate"),
+    verifiedGender: text("verified_gender").$type<"male" | "female" | "unknown">(),
+
+    // Post-verification routing
+    redirectUrl: text("redirect_url"),
+    webhookUrl: text("webhook_url"),
   },
   (table) => [
     index("vs_user_created_idx").on(table.userId, table.createdAt),

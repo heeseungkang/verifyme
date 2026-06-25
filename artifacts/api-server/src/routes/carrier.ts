@@ -21,6 +21,7 @@ import {
   getLiveSession,
 } from "../lib/carriers/index";
 import { getLatestShot, stopCapture } from "../lib/carrier-shots";
+import { fireWebhook } from "../lib/webhook";
 import { logger } from "../lib/logger";
 
 const router = Router();
@@ -326,10 +327,38 @@ router.post(
       return;
     }
 
+    const verifiedAt = new Date().toISOString();
+
+    // Build redirect URL if configured on this session
+    let builtRedirectUrl: string | null = null;
+    if (dbSession.redirectUrl) {
+      const url = new URL(dbSession.redirectUrl);
+      url.searchParams.set("verification_id", sessionId);
+      url.searchParams.set("status", "verified");
+      builtRedirectUrl = url.toString();
+    }
+
+    // Fire webhook if configured (fire-and-forget)
+    if (dbSession.webhookUrl) {
+      fireWebhook(dbSession.webhookUrl, {
+        event: "identity_verification.verified",
+        verification_id: sessionId,
+        verified_at: verifiedAt,
+        identity: {
+          name:      dbSession.verifiedName      ?? null,
+          phone:     dbSession.phone,
+          carrier:   dbSession.verifiedCarrier   ?? null,
+          birthdate: dbSession.verifiedBirthdate ?? null,
+          gender:    dbSession.verifiedGender    ?? null,
+        },
+      }).catch(() => {});
+    }
+
     res.json({
       sessionId,
       verified: true,
-      verifiedAt: new Date().toISOString(),
+      verifiedAt,
+      ...(builtRedirectUrl ? { redirectUrl: builtRedirectUrl } : {}),
     });
   },
 );
