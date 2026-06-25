@@ -260,7 +260,7 @@ function CarrierTestPanel({ getKeySecret }: { getKeySecret: () => string | undef
 
     try {
       const res = await apiFetch<{ sessionId: string; expiresAt: string }>(
-        "/v1/verify/carrier/request",
+        "/api/v1/verify/carrier/request",
         {
           method: "POST",
           headers: { "X-API-Key": secret, "Content-Type": "application/json" },
@@ -281,7 +281,7 @@ function CarrierTestPanel({ getKeySecret }: { getKeySecret: () => string | undef
       pollRef.current = setInterval(async () => {
         try {
           const status = await apiFetch<{ status: string }>(
-            `/v1/verify/carrier/status/${res.sessionId}`,
+            `/api/v1/verify/carrier/status/${res.sessionId}`,
             { headers: { "X-API-Key": secret } },
           );
 
@@ -314,7 +314,7 @@ function CarrierTestPanel({ getKeySecret }: { getKeySecret: () => string | undef
 
     try {
       const res = await apiFetch<{ verified: boolean; verifiedAt?: string }>(
-        "/v1/verify/carrier/confirm",
+        "/api/v1/verify/carrier/confirm",
         {
           method: "POST",
           headers: { "X-API-Key": secret, "Content-Type": "application/json" },
