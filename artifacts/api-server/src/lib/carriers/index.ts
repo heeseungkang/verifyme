@@ -123,13 +123,29 @@ export async function startCarrierVerification(
     );
   } catch (primaryErr) {
     const primaryMsg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+    const primaryCode = (primaryErr as { code?: string })?.code;
 
-    if (!ENABLE_CARRIER_FALLBACK) {
+    // LGU+ anti-bot rejection (reCAPTCHA v3 score-based 401) cannot be recovered
+    // by retrying the carrier-specific page — it hits the same reCAPTCHA wall and
+    // wastes ~60s. Skip the fallback and surface the real cause immediately.
+    // Scoped to LGU: KT/SKT also use "CAPTCHA" but for a widget-detected condition
+    // where the carrier-specific fallback page may still succeed.
+    const isAntiBot =
+      primaryCode === "CAPTCHA" &&
+      (params.carrier === "lgu" || params.carrier === "lgu_mvno");
+
+    if (!ENABLE_CARRIER_FALLBACK || isAntiBot) {
       logger.warn(
-        { sessionId, carrier: params.carrier, err: primaryMsg },
-        "Primary automation failed — fallback disabled",
+        {
+          sessionId,
+          carrier: params.carrier,
+          err: primaryMsg,
+          code: primaryCode,
+          reason: isAntiBot ? "anti-bot rejection — fallback cannot help" : "fallback disabled",
+        },
+        "Primary automation failed — not attempting fallback",
       );
-      stopCapture(sessionId, "인증 요청 실패");
+      stopCapture(sessionId, isAntiBot ? "인증 차단됨 (anti-bot)" : "인증 요청 실패");
       throw primaryErr;
     }
 

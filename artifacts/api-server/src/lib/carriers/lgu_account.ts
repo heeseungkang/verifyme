@@ -182,6 +182,25 @@ export const lguAccountAutomation: CarrierAutomation = {
     const { page, context } = await browserPool.newPage(undefined, undefined, MOBILE_CONTEXT_OPTIONS);
     hooks?.onPage?.(page);
 
+    // Capture the SMS dispatch request/response. The carrier authorises the
+    // SMS send purely via the reCaptchaToken in the POST body (no cookie/bearer).
+    // When reCAPTCHA v3 Enterprise scores the session too low the server returns
+    // 401, which the page surfaces as "세션이 만료되었습니다". Capturing the raw
+    // status + token length lets us distinguish anti-bot rejection from a real
+    // stale session.
+    let smsStatus: number | null = null;
+    let smsTokenLen = 0;
+    page.on("request", (req) => {
+      if (req.url().includes("/v1/identification/sms")) {
+        try {
+          smsTokenLen = (JSON.parse(req.postData() || "{}").reCaptchaToken || "").length;
+        } catch { /* ignore parse errors */ }
+      }
+    });
+    page.on("response", (res) => {
+      if (res.url().includes("/v1/identification/sms")) smsStatus = res.status();
+    });
+
     const genderId   = resolveGender(params.genderDigit);
     const birthdate8 = expandBirthdate(params.birthdate);
     const targetCarrierTexts = CARRIER_OPTION_TEXTS[params.carrier] ?? CARRIER_OPTION_TEXTS["lgu"];
@@ -403,7 +422,27 @@ export const lguAccountAutomation: CarrierAutomation = {
       // ── 10. OTP 발송 확인 ─────────────────────────────────────────────
       const outcome = await waitForOtpOrRedirect(page, urlBefore, 25_000);
 
+      // Anti-bot rejection: groot-gw /v1/identification/sms returns 401 when
+      // reCAPTCHA v3 Enterprise scores the automated session too low. The page
+      // shows "세션이 만료되었습니다", but the real cause is anti-bot scoring —
+      // not a stale session. A retry or carrier-specific fallback page CANNOT
+      // recover from this; surfacing CAPTCHA prevents wasted fallback attempts.
+      if (smsStatus === 401) {
+        logger.error(
+          { carrier: params.carrier, smsStatus, reCaptchaTokenLen: smsTokenLen },
+          "LGU+ SMS rejected with 401 — reCAPTCHA v3 anti-bot score too low (token issued but server rejected)",
+        );
+        throw new LguAccountError(
+          "LGU+ SMS 발송 거부 (401) — reCAPTCHA v3 안티봇 차단으로 추정됩니다 (토큰은 정상 발급됨)",
+          "CAPTCHA",
+        );
+      }
+
       if (outcome.kind === "session_expired") {
+        logger.warn(
+          { carrier: params.carrier, smsStatus, reCaptchaTokenLen: smsTokenLen },
+          "LGU+ session-expired popup without a 401 SMS response",
+        );
         throw new LguAccountError(
           "LGU+ 세션이 만료되었습니다 — 페이지를 새로 불러와야 합니다",
           "SESSION_EXPIRED",

@@ -47,5 +47,5 @@ If the primary button isn't available, fall back to individual `(필수)` button
 
 ## Confirmed end-to-end
 
-Real SMS arrived at test number (01044309113 / 강희승 / LG U+ 알뜰폰) after the fix.
+Real SMS arrived at the test number (LG U+ MVNO/알뜰폰) after the fix.
 OTP field appeared (`outcome: "otp_field_appeared"`) under proxy=auto on accounts.kt.com.
