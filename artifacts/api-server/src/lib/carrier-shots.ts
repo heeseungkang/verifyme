@@ -64,7 +64,7 @@ export function startCapture(sessionId: string, page: Page): void {
     const p = pages.get(sessionId);
     if (!p || p.isClosed()) return;
     try {
-      const buf = await p.screenshot({ type: "jpeg", quality: 50, fullPage: false });
+      const buf = await p.screenshot({ type: "jpeg", quality: 50, fullPage: true });
       const entry = store.get(sessionId);
       if (entry) {
         entry.dataUrl = `data:image/jpeg;base64,${buf.toString("base64")}`;

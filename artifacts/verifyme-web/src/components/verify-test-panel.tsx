@@ -165,9 +165,9 @@ function LiveShot({ image, step }: { image: string | null; step: string | null }
         </span>
         {step && <span className="text-xs text-muted-foreground truncate">{step}</span>}
       </div>
-      <div className="aspect-[16/10] flex items-center justify-center bg-black">
+      <div className="flex items-center justify-center bg-black max-h-[700px] overflow-y-auto">
         {image ? (
-          <img src={image} alt="자동화 진행 화면" className="w-full h-full object-contain" />
+          <img src={image} alt="자동화 진행 화면" className="w-full h-auto object-contain" />
         ) : (
           <div className="flex flex-col items-center gap-2 text-muted-foreground">
             <Loader2 className="h-5 w-5 animate-spin" />
