@@ -24,7 +24,8 @@ const LAUNCH_ARGS = [
   "--disable-background-networking",
   "--no-first-run",
   "--no-default-browser-check",
-  "--single-process",
+  // NOTE: --single-process is intentionally omitted — it disables the V8 Proxy
+  // resolver which breaks SOCKS5 proxy support entirely.
   "--disable-web-security",
 ];
 
@@ -61,14 +62,19 @@ class BrowserPool {
    *               proxy is selected from the SOCKS5_PROXY_URL* pool.
    *               Pass `null` explicitly to force a direct (no-proxy) connection.
    */
-  async newContext(proxy?: { server: string } | null): Promise<BrowserContext> {
+  async newContext(proxy?: { server: string; username?: string; password?: string } | null): Promise<BrowserContext> {
     const browser = await this.getBrowser();
 
     // undefined = auto-pick; null = force direct; explicit object = use that proxy
     const proxyConfig = proxy === undefined ? getRandomPlaywrightProxy() : proxy ?? undefined;
 
     if (proxyConfig) {
-      logger.debug({ server: proxyConfig.server }, "Using proxy for new browser context");
+      logger.info(
+        { server: proxyConfig.server, hasCredentials: !!(proxyConfig.username) },
+        "Using SOCKS5 proxy for new browser context",
+      );
+    } else {
+      logger.warn("No SOCKS5 proxy configured — browser will use direct connection");
     }
 
     return browser.newContext({
@@ -87,7 +93,7 @@ class BrowserPool {
    *
    * @param proxy  Forwarded to newContext(). See that method's jsdoc.
    */
-  async newPage(proxy?: { server: string } | null): Promise<{ page: Page; context: BrowserContext }> {
+  async newPage(proxy?: { server: string; username?: string; password?: string } | null): Promise<{ page: Page; context: BrowserContext }> {
     const context = await this.newContext(proxy);
     const page = await context.newPage();
     return { page, context };

@@ -31,11 +31,13 @@ export function getAllProxyUrls(): string[] {
  * Returns a randomly selected Playwright proxy config from the pool.
  * Returns undefined if no proxies are configured.
  *
- * NOTE: Chromium does not support authenticated SOCKS5 proxies in the
- * server string. Credentials are stripped. For production deployments
- * requiring auth, put an HTTP tunnel (e.g. Privoxy) in front.
+ * Playwright supports SOCKS5 proxy credentials via the `username` / `password`
+ * fields — they must NOT be embedded in the server string. We split them out
+ * here so authenticated proxies work correctly.
  */
-export function getRandomPlaywrightProxy(): { server: string } | undefined {
+export function getRandomPlaywrightProxy():
+  | { server: string; username?: string; password?: string }
+  | undefined {
   const urls = getAllProxyUrls();
   if (urls.length === 0) {
     console.warn("[proxy] No SOCKS5 proxy configured — using direct connection");
@@ -45,7 +47,12 @@ export function getRandomPlaywrightProxy(): { server: string } | undefined {
   const url = urls[Math.floor(Math.random() * urls.length)]!;
   try {
     const parsed = new URL(url);
-    return { server: `socks5://${parsed.hostname}:${parsed.port}` };
+    const config: { server: string; username?: string; password?: string } = {
+      server: `socks5://${parsed.hostname}:${parsed.port}`,
+    };
+    if (parsed.username) config.username = decodeURIComponent(parsed.username);
+    if (parsed.password) config.password = decodeURIComponent(parsed.password);
+    return config;
   } catch {
     console.error("[proxy] Failed to parse proxy URL:", url);
     return undefined;
