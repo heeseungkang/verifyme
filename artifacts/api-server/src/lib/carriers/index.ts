@@ -37,9 +37,17 @@ import { startCapture, setStep, stopCapture } from "../carrier-shots";
 const PRIMARY_AUTOMATION: CarrierAutomation = ktAccountsAutomation;
 
 /**
- * Fallback automations for each carrier-specific page.
- * Used when the primary fails (e.g. unified portal is unreachable).
+ * Carrier-specific fallback pages, kept for later (SKT/LGU+ rollout).
+ *
+ * DISABLED for now: the unified KT portal is the only supported path. When the
+ * primary fails we want the real KT error to surface ("인증번호 요청 중 오류",
+ * "한국모바일인증 차단", etc.) instead of silently navigating to the broken
+ * carrier-specific LGU+/SKT sites — which confused users into thinking the flow
+ * had jumped to a different carrier. Flip ENABLE_CARRIER_FALLBACK to re-enable
+ * once those pages are fixed.
  */
+const ENABLE_CARRIER_FALLBACK = false;
+
 const FALLBACK_AUTOMATIONS: Record<CarrierCode, CarrierAutomation> = {
   kt:       ktAutomation,
   skt:      sktAutomation,
@@ -103,6 +111,19 @@ export async function startCarrierVerification(
     logger.info({ sessionId, carrier: params.carrier }, "OTP dispatched via primary automation");
   } catch (primaryErr) {
     const primaryMsg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+
+    // KT-only mode: do NOT fall back to the carrier-specific pages. Surface the
+    // real KT portal error so the user sees what actually happened instead of
+    // the flow silently jumping to the broken LGU+/SKT sites.
+    if (!ENABLE_CARRIER_FALLBACK) {
+      logger.warn(
+        { sessionId, carrier: params.carrier, err: primaryMsg },
+        "Primary (KT portal) automation failed — fallback disabled, surfacing KT error",
+      );
+      stopCapture(sessionId, "인증 요청 실패");
+      throw primaryErr;
+    }
+
     logger.warn(
       { sessionId, carrier: params.carrier, err: primaryMsg },
       "Primary automation failed — falling back to carrier-specific page",

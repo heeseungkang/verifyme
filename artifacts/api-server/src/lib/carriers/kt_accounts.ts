@@ -74,6 +74,75 @@ async function waitForAny(page: Page, selectors: string[], timeout = ACT_TIMEOUT
   });
 }
 
+/** Known KT error-modal substrings → surfaced as PORTAL_ERROR with the real text. */
+const KT_ERROR_PATTERNS = [
+  "오류가 발생",
+  "차단된 상태",
+  "차단되었",
+  "일치하지 않",
+  "정보가 올바르지",
+  "다시 시도",
+  "초과",
+  "인증에 실패",
+  "본인인증이 차단",
+];
+
+type OtpOutcome =
+  | { kind: "otp"; selector: string }
+  | { kind: "error"; message: string }
+  | { kind: "timeout" };
+
+/**
+ * Poll for either the OTP input field OR a KT error modal, whichever appears
+ * first. Returns the actual on-screen Korean error text when KT surfaces one
+ * (e.g. reCAPTCHA failure, "한국모바일인증 차단", RRN mismatch) so the caller
+ * can show a meaningful message instead of a generic timeout.
+ */
+async function waitForOtpOrError(
+  page: Page,
+  otpSelectors: string[],
+  timeout: number,
+): Promise<OtpOutcome> {
+  const deadline = Date.now() + timeout;
+  const joined = otpSelectors.join(",");
+
+  while (Date.now() < deadline) {
+    const result = await page
+      .evaluate(
+        ({ sel, patterns }) => {
+          // OTP field present & visible?
+          const otp = Array.from(document.querySelectorAll<HTMLElement>(sel)).find(
+            (el) => el.offsetParent !== null || el.getClientRects().length > 0,
+          );
+          if (otp) return { kind: "otp" as const };
+
+          // Visible error text anywhere on the page (modals included)?
+          const text = (document.body?.innerText || "").replace(/\s+/g, " ");
+          const hit = patterns.find((p: string) => text.includes(p));
+          if (hit) {
+            // Pull the sentence around the matched keyword for a clean message.
+            const idx = text.indexOf(hit);
+            const start = Math.max(0, idx - 40);
+            const snippet = text.slice(start, idx + 60).trim();
+            return { kind: "error" as const, message: snippet };
+          }
+          return { kind: "none" as const };
+        },
+        { sel: joined, patterns: KT_ERROR_PATTERNS },
+      )
+      .catch(() => ({ kind: "none" as const }));
+
+    if (result.kind === "otp") {
+      return { kind: "otp", selector: joined };
+    }
+    if (result.kind === "error") {
+      return { kind: "error", message: result.message };
+    }
+    await page.waitForTimeout(400);
+  }
+  return { kind: "timeout" };
+}
+
 /** Fill a field using a prioritised selector list. */
 async function fillField(
   page: Page,
@@ -381,7 +450,12 @@ export const ktAccountsAutomation: CarrierAutomation = {
       // ------------------------------------------------------------------
       // 7. OTP 입력란 대기
       // ------------------------------------------------------------------
-      const otpSelector = await waitForAny(page, [
+      // Race the OTP field appearing against a KT error modal. The real OTP
+      // field placeholder is "6자리 숫자를 입력해주세요"; KT also surfaces
+      // errors in a modal (e.g. "인증번호 요청 중 오류가 발생했습니다",
+      // "한국모바일인증 본인인증이 차단된 상태입니다"). Detecting the modal
+      // lets us throw the actual Korean message instead of a generic timeout.
+      const otpSelectors = [
         "input[name='authNum']",
         "input[name='certNum']",
         "input[name='otp']",
@@ -390,17 +464,27 @@ export const ktAccountsAutomation: CarrierAutomation = {
         "input[id='certNum']",
         "input[placeholder*='인증번호']",
         "input[placeholder*='인증 번호']",
+        "input[placeholder*='6자리']",
         "[class*='otp'] input",
         "[class*='auth'] input[type='number']",
         "[class*='cert'] input",
-      ], 20_000).catch(() => {
+      ];
+
+      const otpOutcome = await waitForOtpOrError(page, otpSelectors, 20_000);
+      if (otpOutcome.kind === "error") {
+        throw new KtAccountsError(otpOutcome.message, "PORTAL_ERROR");
+      }
+      if (otpOutcome.kind === "timeout") {
         throw new KtAccountsError(
           "OTP 입력란이 나타나지 않았습니다 — 인증번호 발송에 실패했을 수 있습니다",
           "TIMEOUT",
         );
-      });
+      }
 
-      logger.info({ carrier: params.carrier, otpSelector }, "OTP dispatched — awaiting user input");
+      logger.info(
+        { carrier: params.carrier, otpSelector: otpOutcome.selector },
+        "OTP dispatched — awaiting user input",
+      );
       hooks?.setStep?.("인증번호 발송 완료 — OTP 입력 대기");
       return { page, context };
     } catch (err) {
@@ -410,7 +494,7 @@ export const ktAccountsAutomation: CarrierAutomation = {
   },
 
   async confirmOtp(page: Page, code: string): Promise<boolean> {
-    // Fill OTP field
+    // Fill OTP field (real KT placeholder is "6자리 숫자를 입력해주세요")
     await fillField(page, [
       "input[name='authNum']",
       "input[name='certNum']",
@@ -420,6 +504,7 @@ export const ktAccountsAutomation: CarrierAutomation = {
       "input[id='certNum']",
       "input[placeholder*='인증번호']",
       "input[placeholder*='인증 번호']",
+      "input[placeholder*='6자리']",
       "[class*='otp'] input",
       "[class*='auth'] input[type='number']",
       "[class*='cert'] input",

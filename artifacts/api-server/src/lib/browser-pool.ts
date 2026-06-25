@@ -15,6 +15,27 @@ function findChromiumPath(): string {
 
 const CHROMIUM_PATH = findChromiumPath();
 
+/**
+ * Hosts that must connect DIRECTLY (not through the SOCKS5 proxy).
+ *
+ * The upstream SOCKS5 proxy returns ERR_TUNNEL_CONNECTION_FAILED for Google's
+ * reCAPTCHA endpoints, which silently breaks the invisible-reCAPTCHA token the
+ * KT/SKT/LGU+ portals require before sending an OTP. Bypassing the proxy for
+ * Google + gstatic + recaptcha.net lets reCAPTCHA load directly while all
+ * carrier traffic still flows through the Korean proxy.
+ *
+ * Playwright proxy.bypass is a comma-separated host list (leading-dot = suffix
+ * match for subdomains).
+ */
+const PROXY_BYPASS = [
+  "*.google.com",
+  "google.com",
+  "*.gstatic.com",
+  "gstatic.com",
+  "*.recaptcha.net",
+  "recaptcha.net",
+].join(",");
+
 const LAUNCH_ARGS = [
   "--no-sandbox",
   "--disable-setuid-sandbox",
@@ -77,8 +98,8 @@ class BrowserPool {
 
     if (proxyConfig) {
       logger.info(
-        { server: proxyConfig.server },
-        "Using local SOCKS5 forwarder for new browser context",
+        { server: proxyConfig.server, bypass: PROXY_BYPASS },
+        "Using local SOCKS5 forwarder for new browser context (Google/reCAPTCHA bypassed)",
       );
     } else {
       logger.warn("No SOCKS5 proxy configured — browser will use direct connection");
@@ -91,7 +112,12 @@ class BrowserPool {
       timezoneId: "Asia/Seoul",
       viewport: { width: 1280, height: 800 },
       ignoreHTTPSErrors: true,
-      ...(proxyConfig ? { proxy: proxyConfig } : {}),
+      // The upstream SOCKS5 proxy cannot tunnel Google's reCAPTCHA endpoints
+      // (ERR_TUNNEL_CONNECTION_FAILED), which breaks the invisible-reCAPTCHA
+      // token flow and makes carrier OTP requests fail. Bypass the proxy for
+      // Google/reCAPTCHA/gstatic so those load directly while the carrier
+      // (KT/SKT/LGU+) traffic still goes through the Korean proxy.
+      ...(proxyConfig ? { proxy: { ...proxyConfig, bypass: PROXY_BYPASS } } : {}),
     });
 
     // Hide automation fingerprint — runs before every page navigation
