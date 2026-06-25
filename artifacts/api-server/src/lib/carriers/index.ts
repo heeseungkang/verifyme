@@ -27,26 +27,32 @@ import { ktAccountsAutomation } from "./kt_accounts";
 import { ktAutomation } from "./kt";
 import { sktAutomation } from "./skt";
 import { lguAutomation } from "./lgu";
+import { lguAccountAutomation } from "./lgu_account";
 import { logger } from "../logger";
 import { startCapture, setStep, stopCapture } from "../carrier-shots";
 
 /**
- * Primary automation for all carriers — the unified portal
- * has a carrier dropdown that handles KT, SKT, LGU+, and all MVNO variants.
+ * Per-carrier primary automations.
+ *
+ *   kt, kt_mvno, skt, skt_mvno → ktAccountsAutomation (통합 KT 포털)
+ *   lgu, lgu_mvno              → lguAccountAutomation  (LG U+ 계정 포털)
+ *
+ * SKT 전용 포털은 추후 추가 예정.
  */
-const PRIMARY_AUTOMATION: CarrierAutomation = ktAccountsAutomation;
+const PRIMARY_AUTOMATIONS: Record<CarrierCode, CarrierAutomation> = {
+  kt:       ktAccountsAutomation,
+  kt_mvno:  ktAccountsAutomation,
+  skt:      ktAccountsAutomation,
+  skt_mvno: ktAccountsAutomation,
+  lgu:      lguAccountAutomation,
+  lgu_mvno: lguAccountAutomation,
+};
 
 /**
- * Carrier-specific fallback pages, kept for later (SKT/LGU+ rollout).
- *
- * DISABLED for now: the unified KT portal is the only supported path. When the
- * primary fails we want the real KT error to surface ("인증번호 요청 중 오류",
- * "한국모바일인증 차단", etc.) instead of silently navigating to the broken
- * carrier-specific LGU+/SKT sites — which confused users into thinking the flow
- * had jumped to a different carrier. Flip ENABLE_CARRIER_FALLBACK to re-enable
- * once those pages are fixed.
+ * Carrier-specific fallback pages.
+ * Enabled only when the primary automation fails.
  */
-const ENABLE_CARRIER_FALLBACK = false;
+const ENABLE_CARRIER_FALLBACK = true;
 
 const FALLBACK_AUTOMATIONS: Record<CarrierCode, CarrierAutomation> = {
   kt:       ktAutomation,
@@ -105,20 +111,23 @@ export async function startCarrierVerification(
   let page: import("playwright").Page;
   let context: import("playwright").BrowserContext;
 
+  // 통신사별 primary 자동화 선택
+  const primaryAutomation = PRIMARY_AUTOMATIONS[params.carrier];
+
   // Try primary automation
   try {
-    ({ page, context } = await PRIMARY_AUTOMATION.requestOtp(params, hooks));
-    logger.info({ sessionId, carrier: params.carrier }, "OTP dispatched via primary automation");
+    ({ page, context } = await primaryAutomation.requestOtp(params, hooks));
+    logger.info(
+      { sessionId, carrier: params.carrier, automation: primaryAutomation.constructor?.name ?? "primary" },
+      "OTP dispatched via primary automation",
+    );
   } catch (primaryErr) {
     const primaryMsg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
 
-    // KT-only mode: do NOT fall back to the carrier-specific pages. Surface the
-    // real KT portal error so the user sees what actually happened instead of
-    // the flow silently jumping to the broken LGU+/SKT sites.
     if (!ENABLE_CARRIER_FALLBACK) {
       logger.warn(
         { sessionId, carrier: params.carrier, err: primaryMsg },
-        "Primary (KT portal) automation failed — fallback disabled, surfacing KT error",
+        "Primary automation failed — fallback disabled",
       );
       stopCapture(sessionId, "인증 요청 실패");
       throw primaryErr;
@@ -172,9 +181,9 @@ export async function confirmCarrierVerification(
     throw new Error("SESSION_EXPIRED");
   }
 
-  // Use primary automation's confirmOtp (same page is kept alive)
-  const verified = await PRIMARY_AUTOMATION.confirmOtp(session.page as Page, code).catch(async (err) => {
-    // If primary confirm fails for some reason, try fallback's confirmOtp
+  // 통신사별 primary automation으로 OTP 확인
+  const primaryAutomation = PRIMARY_AUTOMATIONS[session.carrier];
+  const verified = await primaryAutomation.confirmOtp(session.page as Page, code).catch(async (err) => {
     logger.warn({ sessionId, err: err?.message }, "Primary confirmOtp threw — trying fallback");
     const fallback = FALLBACK_AUTOMATIONS[session.carrier];
     return fallback.confirmOtp(session.page as Page, code);

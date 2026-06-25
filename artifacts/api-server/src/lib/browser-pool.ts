@@ -85,10 +85,13 @@ class BrowserPool {
    * @param proxy  Optional Playwright proxy config. When omitted, a random
    *               proxy is selected from the SOCKS5_PROXY_URL* pool.
    *               Pass `null` explicitly to force a direct (no-proxy) connection.
+   * @param bypassOverride  Override for the proxy bypass list.
+   * @param extraContextOptions  Additional Playwright context options (e.g. viewport, userAgent for mobile).
    */
   async newContext(
     proxy?: { server: string; username?: string; password?: string } | null,
     bypassOverride?: string | null,
+    extraContextOptions?: Record<string, unknown>,
   ): Promise<BrowserContext> {
     const browser = await this.getBrowser();
 
@@ -120,6 +123,7 @@ class BrowserPool {
       viewport: { width: 1280, height: 800 },
       ignoreHTTPSErrors: true,
       ...(proxyConfig ? { proxy: { ...proxyConfig, bypass } } : {}),
+      ...extraContextOptions,
     });
 
     // Hide automation fingerprint — runs before every page navigation
@@ -137,12 +141,15 @@ class BrowserPool {
    * Create a new page inside a fresh context.
    *
    * @param proxy  Forwarded to newContext(). See that method's jsdoc.
+   * @param bypassOverride  Forwarded to newContext().
+   * @param extraContextOptions  Forwarded to newContext() (e.g. mobile viewport/UA).
    */
   async newPage(
     proxy?: { server: string; username?: string; password?: string } | null,
     bypassOverride?: string | null,
+    extraContextOptions?: Record<string, unknown>,
   ): Promise<{ page: Page; context: BrowserContext }> {
-    const context = await this.newContext(proxy, bypassOverride);
+    const context = await this.newContext(proxy, bypassOverride, extraContextOptions);
     const page = await context.newPage();
     return { page, context };
   }
