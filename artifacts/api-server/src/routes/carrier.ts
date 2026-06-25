@@ -68,7 +68,7 @@ router.post(
     await db.insert(verificationSessionsTable).values({
       id: sessionId,
       userId: req.apiUserId!,
-      apiKeyId: req.apiKeyId!,
+      apiKeyId: req.apiKeyId,
       method: "carrier",
       status: "pending",
       phone,
@@ -101,7 +101,7 @@ router.post(
         .where(eq(verificationSessionsTable.id, sessionId))
         .catch(() => {});
 
-      await logUsage(req.apiUserId!, req.apiKeyId!, "carrier", "failed").catch(() => {});
+      if (req.apiKeyId) await logUsage(req.apiUserId!, req.apiKeyId, "carrier", "failed").catch(() => {});
     });
 
     res.status(202).json({
@@ -260,7 +260,7 @@ router.post(
       })
       .where(eq(verificationSessionsTable.id, sessionId));
 
-    await logUsage(req.apiUserId!, req.apiKeyId!, "carrier", verified ? "success" : "failed");
+    if (req.apiKeyId) await logUsage(req.apiUserId!, req.apiKeyId, "carrier", verified ? "success" : "failed");
 
     if (!verified) {
       if (isAutomationError) {

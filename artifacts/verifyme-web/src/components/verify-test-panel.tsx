@@ -14,6 +14,7 @@ import {
   smsVerifyStatus,
   emailVerifyRequest,
   emailVerifyStatus,
+  useGetMe,
 } from "@workspace/api-client-react";
 import type { ApiKey } from "@workspace/api-client-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -33,6 +34,7 @@ import {
   ChevronDown,
   Eye,
   EyeOff,
+  Shield,
 } from "lucide-react";
 
 // ---------------------------------------------------------------------------
@@ -225,7 +227,7 @@ function StatusBadge({ phase, expiresAt }: { phase: PanelPhase; expiresAt?: Date
 // ---------------------------------------------------------------------------
 // CarrierTestPanel — accounts.kt.com/identify/personal 통신사 인증 테스트
 // ---------------------------------------------------------------------------
-function CarrierTestPanel({ getKeySecret }: { getKeySecret: () => string | undefined }) {
+function CarrierTestPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<string, string> | null }) {
   const [form, setForm] = useState({
     name: "",
     birthdate: "",
@@ -253,8 +255,8 @@ function CarrierTestPanel({ getKeySecret }: { getKeySecret: () => string | undef
   }, [stopPolling]);
 
   const startVerify = useCallback(async () => {
-    const secret = getKeySecret();
-    if (!secret) return;
+    const authHeaders = getAuthHeaders();
+    if (!authHeaders) return;
     stopPolling();
     setPhase({ kind: "requesting" });
 
@@ -263,7 +265,7 @@ function CarrierTestPanel({ getKeySecret }: { getKeySecret: () => string | undef
         "/api/v1/verify/carrier/request",
         {
           method: "POST",
-          headers: { "X-API-Key": secret, "Content-Type": "application/json" },
+          headers: { ...authHeaders, "Content-Type": "application/json" },
           body: JSON.stringify({
             name: form.name.trim(),
             birthdate: form.birthdate.trim(),
@@ -282,7 +284,7 @@ function CarrierTestPanel({ getKeySecret }: { getKeySecret: () => string | undef
         try {
           const status = await apiFetch<{ status: string }>(
             `/api/v1/verify/carrier/status/${res.sessionId}`,
-            { headers: { "X-API-Key": secret } },
+            { headers: authHeaders },
           );
 
           if (status.status === "awaiting_otp") {
@@ -303,12 +305,12 @@ function CarrierTestPanel({ getKeySecret }: { getKeySecret: () => string | undef
       const msg = err instanceof Error ? err.message : "알 수 없는 오류가 발생했습니다";
       setPhase({ kind: "error", message: msg });
     }
-  }, [form, getKeySecret, stopPolling]);
+  }, [form, getAuthHeaders, stopPolling]);
 
   const confirmOtp = useCallback(async () => {
     if (phase.kind !== "awaiting_otp") return;
-    const secret = getKeySecret();
-    if (!secret) return;
+    const authHeaders = getAuthHeaders();
+    if (!authHeaders) return;
 
     setPhase({ kind: "confirming", sessionId: phase.sessionId });
 
@@ -317,7 +319,7 @@ function CarrierTestPanel({ getKeySecret }: { getKeySecret: () => string | undef
         "/api/v1/verify/carrier/confirm",
         {
           method: "POST",
-          headers: { "X-API-Key": secret, "Content-Type": "application/json" },
+          headers: { ...authHeaders, "Content-Type": "application/json" },
           body: JSON.stringify({ sessionId: phase.sessionId, code: otp.trim() }),
         },
       );
@@ -331,7 +333,7 @@ function CarrierTestPanel({ getKeySecret }: { getKeySecret: () => string | undef
       const msg = err instanceof Error ? err.message : "확인 중 오류가 발생했습니다";
       setPhase({ kind: "error", message: msg });
     }
-  }, [phase, otp, getKeySecret]);
+  }, [phase, otp, getAuthHeaders]);
 
   const isBusy =
     phase.kind === "requesting" ||
@@ -450,7 +452,7 @@ function CarrierTestPanel({ getKeySecret }: { getKeySecret: () => string | undef
                     !form.name.trim() ||
                     form.birthdate.length !== 6 ||
                     form.phone.length < 10 ||
-                    !getKeySecret()
+                    !getAuthHeaders()
                   }
                 >
                   {isBusy && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
@@ -608,12 +610,12 @@ function SmsTestPanel({
   apiKeys,
   selectedKeyId,
   onKeyChange,
-  getKeySecret,
+  getAuthHeaders,
 }: {
   apiKeys: ApiKey[];
   selectedKeyId: string;
   onKeyChange: (id: string) => void;
-  getKeySecret: (id: string) => string | undefined;
+  getAuthHeaders: () => Record<string, string> | null;
 }) {
   const [phone, setPhone] = useState("");
   const [phase, setPhase] = useState<PanelPhase>({ kind: "idle" });
@@ -634,13 +636,13 @@ function SmsTestPanel({
   }, [stopPolling]);
 
   const startVerify = useCallback(async () => {
-    const secret = getKeySecret(selectedKeyId);
-    if (!secret) return;
+    const authHeaders = getAuthHeaders();
+    if (!authHeaders) return;
     stopPolling();
     setPhase({ kind: "requesting" });
 
     try {
-      const res = await smsVerifyRequest({ phone }, { headers: { "X-API-Key": secret } });
+      const res = await smsVerifyRequest({ phone }, { headers: authHeaders });
       const expiresAt = new Date(res.expiresAt);
 
       setPhase({
@@ -656,7 +658,7 @@ function SmsTestPanel({
 
       pollRef.current = setInterval(async () => {
         try {
-          const status = await smsVerifyStatus(res.sessionId, { headers: { "X-API-Key": secret } });
+          const status = await smsVerifyStatus(res.sessionId, { headers: authHeaders });
           const effectiveStatus =
             status.status === "pending" && new Date() > expiresAt ? "expired" : status.status;
 
@@ -679,7 +681,7 @@ function SmsTestPanel({
       const msg = err instanceof Error ? err.message : "알 수 없는 오류가 발생했습니다";
       setPhase({ kind: "error", message: msg });
     }
-  }, [phone, selectedKeyId, getKeySecret, stopPolling]);
+  }, [phone, selectedKeyId, getAuthHeaders, stopPolling]);
 
   const isDone =
     phase.kind === "verified" || phase.kind === "expired" || phase.kind === "error";
@@ -693,7 +695,7 @@ function SmsTestPanel({
             value={phone}
             onChange={setPhone}
             onSubmit={() => void startVerify()}
-            disabled={isBusy || apiKeys.length === 0}
+            disabled={isBusy || !getAuthHeaders()}
           />
           {phase.kind === "error" && (
             <p className="text-sm text-destructive">{phase.message}</p>
@@ -779,12 +781,12 @@ function EmailTestPanel({
   apiKeys,
   selectedKeyId,
   onKeyChange,
-  getKeySecret,
+  getAuthHeaders,
 }: {
   apiKeys: ApiKey[];
   selectedKeyId: string;
   onKeyChange: (id: string) => void;
-  getKeySecret: (id: string) => string | undefined;
+  getAuthHeaders: () => Record<string, string> | null;
 }) {
   const [phone, setPhone] = useState("");
   const [phase, setPhase] = useState<PanelPhase>({ kind: "idle" });
@@ -805,13 +807,13 @@ function EmailTestPanel({
   }, [stopPolling]);
 
   const startVerify = useCallback(async () => {
-    const secret = getKeySecret(selectedKeyId);
-    if (!secret) return;
+    const authHeaders = getAuthHeaders();
+    if (!authHeaders) return;
     stopPolling();
     setPhase({ kind: "requesting" });
 
     try {
-      const res = await emailVerifyRequest({ phone }, { headers: { "X-API-Key": secret } });
+      const res = await emailVerifyRequest({ phone }, { headers: authHeaders });
       const expiresAt = new Date(res.expiresAt);
 
       setPhase({
@@ -827,7 +829,7 @@ function EmailTestPanel({
 
       pollRef.current = setInterval(async () => {
         try {
-          const status = await emailVerifyStatus(res.sessionId, { headers: { "X-API-Key": secret } });
+          const status = await emailVerifyStatus(res.sessionId, { headers: authHeaders });
           const effectiveStatus =
             status.status === "pending" && new Date() > expiresAt ? "expired" : status.status;
 
@@ -851,7 +853,7 @@ function EmailTestPanel({
       const msg = err instanceof Error ? err.message : "알 수 없는 오류가 발생했습니다";
       setPhase({ kind: "error", message: msg });
     }
-  }, [phone, selectedKeyId, getKeySecret, stopPolling]);
+  }, [phone, selectedKeyId, getAuthHeaders, stopPolling]);
 
   const isBusy = phase.kind === "requesting" || phase.kind === "polling";
 
@@ -863,7 +865,7 @@ function EmailTestPanel({
             value={phone}
             onChange={setPhone}
             onSubmit={() => void startVerify()}
-            disabled={isBusy || apiKeys.length === 0}
+            disabled={isBusy || !getAuthHeaders()}
           />
           {phase.kind === "error" && (
             <p className="text-sm text-destructive">{phase.message}</p>
@@ -965,10 +967,19 @@ export function VerifyTestSection({ apiKeys }: { apiKeys: ApiKey[] }) {
   const [manualKey, setManualKey] = useState<string>("");
   const [showKey, setShowKey] = useState(false);
 
-  const getKeySecret = useCallback(
-    (id?: string): string | undefined => manualKey.trim() || undefined,
-    [manualKey],
-  );
+  const { data: user } = useGetMe();
+  const isAdmin = user?.isAdmin ?? false;
+
+  const getAuthHeaders = useCallback((): Record<string, string> | null => {
+    if (isAdmin) {
+      const token = localStorage.getItem("verifyme_token");
+      if (!token) return null;
+      return { "Authorization": `Bearer ${token}` };
+    }
+    const key = manualKey.trim();
+    if (!key) return null;
+    return { "X-API-Key": key };
+  }, [isAdmin, manualKey]);
 
   const TABS: { id: VerifyMethod; label: string; icon: React.ReactNode }[] = [
     { id: "carrier", label: "통신사 인증", icon: <Smartphone className="h-4 w-4" /> },
@@ -978,38 +989,53 @@ export function VerifyTestSection({ apiKeys }: { apiKeys: ApiKey[] }) {
 
   return (
     <div className="space-y-6">
-      {/* API Key 입력 안내 */}
-      <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-4">
-        <p className="text-sm text-amber-800 dark:text-amber-300 font-medium mb-1">
-          ⚠️ API 키 전체 값이 필요합니다
-        </p>
-        <p className="text-xs text-amber-700 dark:text-amber-400">
-          보안상 API 키는 생성 시에만 전체 값이 표시됩니다.{" "}
-          <strong>API 키</strong> 탭에서 키를 새로 생성하고 전체 값을 아래에 붙여넣기 하세요.
-        </p>
-      </div>
-
-      {/* API Key 입력 */}
-      <div className="space-y-2">
-        <label className="text-sm font-medium">API 키 입력</label>
-        <div className="flex gap-2 items-center">
-          <Input
-            type={showKey ? "text" : "password"}
-            placeholder="vm_live_••••••••••••••••"
-            value={manualKey}
-            onChange={(e) => setManualKey(e.target.value)}
-            className="max-w-sm font-mono text-sm"
-          />
-          <button
-            type="button"
-            onClick={() => setShowKey((v) => !v)}
-            className="p-2 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-            title={showKey ? "숨기기" : "보기"}
-          >
-            {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-          </button>
+      {isAdmin ? (
+        /* 관리자 테스트 모드 — API 키 불필요 */
+        <div className="rounded-lg border border-blue-500/30 bg-blue-500/5 p-4 flex items-center gap-3">
+          <Shield className="h-5 w-5 text-blue-500 shrink-0" />
+          <div>
+            <p className="text-sm text-blue-800 dark:text-blue-300 font-medium">관리자 테스트 모드</p>
+            <p className="text-xs text-blue-700 dark:text-blue-400 mt-0.5">
+              로그인된 관리자 계정으로 API 키 없이 바로 테스트할 수 있습니다.
+            </p>
+          </div>
         </div>
-      </div>
+      ) : (
+        <>
+          {/* API Key 입력 안내 */}
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-4">
+            <p className="text-sm text-amber-800 dark:text-amber-300 font-medium mb-1">
+              ⚠️ API 키 전체 값이 필요합니다
+            </p>
+            <p className="text-xs text-amber-700 dark:text-amber-400">
+              보안상 API 키는 생성 시에만 전체 값이 표시됩니다.{" "}
+              <strong>API 키</strong> 탭에서 키를 새로 생성하고 전체 값을 아래에 붙여넣기 하세요.
+            </p>
+          </div>
+
+          {/* API Key 입력 */}
+          <div className="space-y-2">
+            <label className="text-sm font-medium">API 키 입력</label>
+            <div className="flex gap-2 items-center">
+              <Input
+                type={showKey ? "text" : "password"}
+                placeholder="vm_live_••••••••••••••••"
+                value={manualKey}
+                onChange={(e) => setManualKey(e.target.value)}
+                className="max-w-sm font-mono text-sm"
+              />
+              <button
+                type="button"
+                onClick={() => setShowKey((v) => !v)}
+                className="p-2 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                title={showKey ? "숨기기" : "보기"}
+              >
+                {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+          </div>
+        </>
+      )}
 
       {/* 방식 탭 */}
       <div className="flex gap-1 border-b border-border">
@@ -1032,20 +1058,20 @@ export function VerifyTestSection({ apiKeys }: { apiKeys: ApiKey[] }) {
       {/* 패널 */}
       <div className="pt-2">
         {method === "carrier" ? (
-          <CarrierTestPanel getKeySecret={() => getKeySecret()} />
+          <CarrierTestPanel getAuthHeaders={getAuthHeaders} />
         ) : method === "sms" ? (
           <SmsTestPanel
             apiKeys={apiKeys}
             selectedKeyId={selectedKeyId}
             onKeyChange={setSelectedKeyId}
-            getKeySecret={getKeySecret}
+            getAuthHeaders={getAuthHeaders}
           />
         ) : (
           <EmailTestPanel
             apiKeys={apiKeys}
             selectedKeyId={selectedKeyId}
             onKeyChange={setSelectedKeyId}
-            getKeySecret={getKeySecret}
+            getAuthHeaders={getAuthHeaders}
           />
         )}
       </div>

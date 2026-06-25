@@ -101,35 +101,47 @@ router.get("/v1/history", requireJwt, async (req: AuthRequest, res) => {
     hasDateFilter
       ? db
           .select({
-            bucket: sql<string>`DATE_TRUNC(${truncUnit}, ${verificationSessionsTable.createdAt})`,
+            bucket: isHourly
+              ? sql<string>`DATE_TRUNC('hour', ${verificationSessionsTable.createdAt})`
+              : sql<string>`DATE_TRUNC('day', ${verificationSessionsTable.createdAt})`,
             method: verificationSessionsTable.method,
             cnt: count(),
           })
           .from(verificationSessionsTable)
           .where(where)
           .groupBy(
-            sql`DATE_TRUNC(${truncUnit}, ${verificationSessionsTable.createdAt})`,
+            isHourly
+              ? sql`DATE_TRUNC('hour', ${verificationSessionsTable.createdAt})`
+              : sql`DATE_TRUNC('day', ${verificationSessionsTable.createdAt})`,
             verificationSessionsTable.method
           )
           .orderBy(
-            sql`DATE_TRUNC(${truncUnit}, ${verificationSessionsTable.createdAt})`
+            isHourly
+              ? sql`DATE_TRUNC('hour', ${verificationSessionsTable.createdAt})`
+              : sql`DATE_TRUNC('day', ${verificationSessionsTable.createdAt})`
           )
       : Promise.resolve([]),
     hasDateFilter
       ? db
           .select({
-            bucket: sql<string>`DATE_TRUNC(${truncUnit}, ${verificationSessionsTable.createdAt})`,
+            bucket: isHourly
+              ? sql<string>`DATE_TRUNC('hour', ${verificationSessionsTable.createdAt})`
+              : sql<string>`DATE_TRUNC('day', ${verificationSessionsTable.createdAt})`,
             status: verificationSessionsTable.status,
             cnt: count(),
           })
           .from(verificationSessionsTable)
           .where(where)
           .groupBy(
-            sql`DATE_TRUNC(${truncUnit}, ${verificationSessionsTable.createdAt})`,
+            isHourly
+              ? sql`DATE_TRUNC('hour', ${verificationSessionsTable.createdAt})`
+              : sql`DATE_TRUNC('day', ${verificationSessionsTable.createdAt})`,
             verificationSessionsTable.status
           )
           .orderBy(
-            sql`DATE_TRUNC(${truncUnit}, ${verificationSessionsTable.createdAt})`
+            isHourly
+              ? sql`DATE_TRUNC('hour', ${verificationSessionsTable.createdAt})`
+              : sql`DATE_TRUNC('day', ${verificationSessionsTable.createdAt})`
           )
       : Promise.resolve([]),
   ]);

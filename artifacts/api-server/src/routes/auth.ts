@@ -15,6 +15,7 @@ function userToDto(user: typeof usersTable.$inferSelect) {
     name: user.name,
     company: user.company,
     plan: user.planId,
+    isAdmin: user.isAdmin ?? false,
     createdAt: user.createdAt.toISOString(),
   };
 }

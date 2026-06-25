@@ -755,6 +755,8 @@ components:
         plan:
           type: string
           enum: [free, starter, growth, scale]
+        isAdmin:
+          type: boolean
         createdAt:
           type: string
           format: date-time

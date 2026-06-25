@@ -47,6 +47,7 @@ export interface User {
   name: string;
   company: string;
   plan: UserPlan;
+  isAdmin?: boolean;
   createdAt: string;
 }
 

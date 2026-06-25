@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from "express";
 import { createHash } from "crypto";
 import { db, apiKeysTable, usersTable, usageLogsTable } from "@workspace/db";
 import { eq, and, sql, count } from "drizzle-orm";
+import { verifyToken } from "../lib/jwt";
 
 export interface ApiKeyRequest extends Request {
   apiKeyId?: string;
@@ -19,6 +20,10 @@ const BILLING_PLANS: Record<string, { includedRequests: number; overageRateKrw: 
 /**
  * API key authentication middleware.
  *
+ * Accepts:
+ *   1. X-API-Key header — standard API key auth with quota enforcement
+ *   2. Authorization: Bearer <JWT> — admin-only bypass (no quota check, no apiKeyId)
+ *
  * Quota semantics (carrier method only):
  *   - SMS and email verification are always free — no quota check applied.
  *   - For carrier: if the caller has consumed >= plan.includedRequests successful carrier
@@ -33,11 +38,42 @@ export function requireApiKey(
   return (req, res, next) => {
     void (async () => {
       const rawKey = req.headers["x-api-key"] as string | undefined;
+
+      // ── Admin JWT bypass ──────────────────────────────────────────────────
       if (!rawKey) {
-        res.status(401).json({ error: "X-API-Key header required" });
-        return;
+        const authHeader = req.headers["authorization"] as string | undefined;
+        if (!authHeader?.startsWith("Bearer ")) {
+          res.status(401).json({ error: "X-API-Key header required" });
+          return;
+        }
+
+        const token = authHeader.slice(7);
+        try {
+          const payload = verifyToken(token);
+
+          const [adminUser] = await db
+            .select({ id: usersTable.id, isAdmin: usersTable.isAdmin, planId: usersTable.planId })
+            .from(usersTable)
+            .where(eq(usersTable.id, payload.userId));
+
+          if (!adminUser?.isAdmin) {
+            res.status(401).json({ error: "X-API-Key header required" });
+            return;
+          }
+
+          // Admin bypass — no quota check, apiKeyId remains undefined
+          req.apiUserId = adminUser.id;
+          req.apiUserPlan = adminUser.planId;
+          req.verificationMethod = method;
+          next();
+          return;
+        } catch {
+          res.status(401).json({ error: "X-API-Key header required" });
+          return;
+        }
       }
 
+      // ── Standard API key auth ─────────────────────────────────────────────
       const keyHash = createHash("sha256").update(rawKey).digest("hex");
 
       const [keyRow] = await db

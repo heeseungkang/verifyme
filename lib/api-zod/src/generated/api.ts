@@ -50,6 +50,7 @@ export const LoginResponse = zod.object({
   "name": zod.string(),
   "company": zod.string(),
   "plan": zod.enum(['free', 'starter', 'growth', 'scale']),
+  "isAdmin": zod.boolean().optional(),
   "createdAt": zod.coerce.date()
 })
 })
@@ -65,6 +66,7 @@ export const GetMeResponse = zod.object({
   "name": zod.string(),
   "company": zod.string(),
   "plan": zod.enum(['free', 'starter', 'growth', 'scale']),
+  "isAdmin": zod.boolean().optional(),
   "createdAt": zod.coerce.date()
 })
 
