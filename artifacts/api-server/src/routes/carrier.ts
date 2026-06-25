@@ -37,7 +37,7 @@ const CarrierRequestBody = z.object({
    *   2 = 여자 (2000년 이전 출생)
    *   3 = 남자 (2000년 이후 출생)
    *   4 = 여자 (2000년 이후 출생)
-   * accounts.kt.com/identify/personal 인증 시 필요합니다.
+   * 통신사 본인인증 시 필요합니다.
    * 생략하면 기본값 "1"이 사용됩니다.
    */
   genderDigit: z.string().length(1).regex(/^[1-4]$/).optional(),

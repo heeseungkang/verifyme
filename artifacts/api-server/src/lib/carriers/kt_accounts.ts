@@ -1,7 +1,7 @@
 /**
  * KT 계정 포털 본인인증 자동화
  *
- * 대상: https://accounts.kt.com/identify/personal
+ * 대상: KT 통합 본인인증 포털
  *
  * 모든 통신사 지원 (통신사 드롭다운 선택):
  *   kt, skt, lgu, kt_mvno, skt_mvno, lgu_mvno
@@ -243,7 +243,7 @@ export const ktAccountsAutomation: CarrierAutomation = {
     try {
       logger.info(
         { carrier: params.carrier, phone: `****${params.phone.slice(-4)}` },
-        "Navigating to accounts.kt.com/identify/personal",
+        "Navigating to unified carrier portal",
       );
 
       await page.goto(KT_ACCOUNTS_URL, {

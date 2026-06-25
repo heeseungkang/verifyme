@@ -1,7 +1,7 @@
 /**
  * Carrier dispatcher + in-memory live-session store.
  *
- * Primary automation: ktAccountsAutomation — targets accounts.kt.com/identify/personal
+ * Primary automation: ktAccountsAutomation — unified portal for all carriers
  * which is a unified KT portal with a carrier dropdown supporting all carriers
  * (KT, SKT, LGU+, and their MVNO variants).
  *
@@ -30,14 +30,14 @@ import { lguAutomation } from "./lgu";
 import { logger } from "../logger";
 
 /**
- * Primary automation for all carriers — the accounts.kt.com unified portal
+ * Primary automation for all carriers — the unified portal
  * has a carrier dropdown that handles KT, SKT, LGU+, and all MVNO variants.
  */
 const PRIMARY_AUTOMATION: CarrierAutomation = ktAccountsAutomation;
 
 /**
  * Fallback automations for each carrier-specific page.
- * Used when the primary fails (e.g. accounts.kt.com is unreachable).
+ * Used when the primary fails (e.g. unified portal is unreachable).
  */
 const FALLBACK_AUTOMATIONS: Record<CarrierCode, CarrierAutomation> = {
   kt:       ktAutomation,
@@ -71,7 +71,7 @@ export function removeLiveSession(sessionId: string): void {
 /**
  * Launch OTP flow for a carrier and return the live session.
  *
- * Tries the primary (accounts.kt.com) automation first.
+ * Tries the primary automation first.
  * Falls back to the carrier-specific automation on failure.
  *
  * @param onOtpDispatched  Called immediately after OTP SMS is dispatched.
@@ -91,7 +91,7 @@ export async function startCarrierVerification(
   // Try primary automation
   try {
     ({ page, context } = await PRIMARY_AUTOMATION.requestOtp(params));
-    logger.info({ sessionId, carrier: params.carrier }, "OTP dispatched via primary (accounts.kt.com)");
+    logger.info({ sessionId, carrier: params.carrier }, "OTP dispatched via primary automation");
   } catch (primaryErr) {
     const primaryMsg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
     logger.warn(

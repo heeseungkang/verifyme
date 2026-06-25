@@ -17,7 +17,7 @@ export interface CarrierRequestParams {
    *   3 = 남자 (2000년 이후 출생)
    *   4 = 여자 (2000년 이후 출생)
    *
-   * accounts.kt.com/identify/personal 등 주민번호 뒷 1자리를
+   * 통합 포털 인증 등 주민번호 뒷 1자리를
    * 별도 입력란으로 요구하는 페이지에서 사용됩니다.
    * 기본값: "1" (남자, 2000년 이전)
    */

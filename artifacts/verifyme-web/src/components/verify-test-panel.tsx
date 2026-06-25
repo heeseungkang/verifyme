@@ -3,7 +3,7 @@
  *
  * SMS 패널:     전화번호 → OTP 발송 → 2초 폴링 → 상태 표시
  * 이메일 패널:  전화번호 → targetEmail 표시 → 2초 폴링 → 상태 표시
- * 통신사 패널:  이름/주민번호/통신사/번호 → accounts.kt.com 자동화 → OTP 입력 → 확인
+ * 통신사 패널:  이름/주민번호/통신사/번호 → 통신사 자동화 → OTP 입력 → 확인
  *
  * API Key 인증(X-API-Key)이 필요하므로 사용자가 대시보드에서 키를 직접 입력합니다.
  */
@@ -225,7 +225,7 @@ function StatusBadge({ phase, expiresAt }: { phase: PanelPhase; expiresAt?: Date
 }
 
 // ---------------------------------------------------------------------------
-// CarrierTestPanel — accounts.kt.com/identify/personal 통신사 인증 테스트
+// CarrierTestPanel — 통신사 인증 테스트
 // ---------------------------------------------------------------------------
 function CarrierTestPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<string, string> | null }) {
   const [form, setForm] = useState({
@@ -347,7 +347,7 @@ function CarrierTestPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<str
         <div className="space-y-4">
           {/* 안내 */}
           <div className="rounded-md bg-blue-500/5 border border-blue-500/20 px-4 py-3 text-sm text-blue-700 dark:text-blue-300">
-            accounts.kt.com/identify/personal 을 통해 본인인증을 진행합니다.
+            통신사 본인인증을 진행합니다.
             KT·SKT·LGU+ 및 알뜰폰 모두 지원합니다.
           </div>
 
@@ -479,7 +479,7 @@ function CarrierTestPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<str
             <Countdown expiresAt={phase.expiresAt} />
           </div>
           <p className="text-xs text-muted-foreground">
-            accounts.kt.com/identify/personal 에서 정보를 입력하고 인증번호를 발송하고 있습니다.
+            통신사 인증 페이지에서 정보를 입력하고 인증번호를 발송하고 있습니다.
             잠시 기다려주세요.
           </p>
         </div>
