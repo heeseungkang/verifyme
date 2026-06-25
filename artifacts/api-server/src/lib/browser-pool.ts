@@ -86,7 +86,10 @@ class BrowserPool {
    *               proxy is selected from the SOCKS5_PROXY_URL* pool.
    *               Pass `null` explicitly to force a direct (no-proxy) connection.
    */
-  async newContext(proxy?: { server: string; username?: string; password?: string } | null): Promise<BrowserContext> {
+  async newContext(
+    proxy?: { server: string; username?: string; password?: string } | null,
+    bypassOverride?: string | null,
+  ): Promise<BrowserContext> {
     const browser = await this.getBrowser();
 
     // Ensure local SOCKS5 forwarders are up before picking a proxy. Idempotent.
@@ -96,10 +99,14 @@ class BrowserPool {
     // explicit object = use that proxy as-is.
     const proxyConfig = proxy === undefined ? getRandomLocalProxy() : proxy ?? undefined;
 
+    // bypassOverride: undefined = use default PROXY_BYPASS; null = no bypass
+    // (route everything, incl. Google/reCAPTCHA, through the proxy); string = use as-is.
+    const bypass = bypassOverride === undefined ? PROXY_BYPASS : bypassOverride ?? "";
+
     if (proxyConfig) {
       logger.info(
-        { server: proxyConfig.server, bypass: PROXY_BYPASS },
-        "Using local SOCKS5 forwarder for new browser context (Google/reCAPTCHA bypassed)",
+        { server: proxyConfig.server, bypass },
+        "Using local SOCKS5 forwarder for new browser context",
       );
     } else {
       logger.warn("No SOCKS5 proxy configured — browser will use direct connection");
@@ -112,12 +119,7 @@ class BrowserPool {
       timezoneId: "Asia/Seoul",
       viewport: { width: 1280, height: 800 },
       ignoreHTTPSErrors: true,
-      // The upstream SOCKS5 proxy cannot tunnel Google's reCAPTCHA endpoints
-      // (ERR_TUNNEL_CONNECTION_FAILED), which breaks the invisible-reCAPTCHA
-      // token flow and makes carrier OTP requests fail. Bypass the proxy for
-      // Google/reCAPTCHA/gstatic so those load directly while the carrier
-      // (KT/SKT/LGU+) traffic still goes through the Korean proxy.
-      ...(proxyConfig ? { proxy: { ...proxyConfig, bypass: PROXY_BYPASS } } : {}),
+      ...(proxyConfig ? { proxy: { ...proxyConfig, bypass } } : {}),
     });
 
     // Hide automation fingerprint — runs before every page navigation
@@ -136,8 +138,11 @@ class BrowserPool {
    *
    * @param proxy  Forwarded to newContext(). See that method's jsdoc.
    */
-  async newPage(proxy?: { server: string; username?: string; password?: string } | null): Promise<{ page: Page; context: BrowserContext }> {
-    const context = await this.newContext(proxy);
+  async newPage(
+    proxy?: { server: string; username?: string; password?: string } | null,
+    bypassOverride?: string | null,
+  ): Promise<{ page: Page; context: BrowserContext }> {
+    const context = await this.newContext(proxy, bypassOverride);
     const page = await context.newPage();
     return { page, context };
   }

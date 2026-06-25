@@ -293,16 +293,84 @@ async function clickByText(page: Page, texts: string[], tags = "button,label,div
   );
 }
 
-/** Check the "모두 동의하기" checkbox (or each individual agreement). */
+/**
+ * Accept the required agreements.
+ *
+ * The KT portal renders each agreement (including "모두 동의하기") as a custom
+ * `<button>` exposing `aria-checked`, NOT a native checkbox and NOT the wrapping
+ * `<div>`. A plain text-match click lands on the outer `<div>` and does nothing,
+ * so the required consents stay unaccepted and the "인증번호 받기" submit button
+ * remains disabled (symptom: OTP field never appears → timeout). We therefore
+ * click the actual button toggle and verify aria-checked flips to "true".
+ */
 async function checkAllAgreements(page: Page): Promise<void> {
-  // Fast path: find by text content via evaluate — no timeout, instant
+  // Primary: click the real "모두 동의하기" <button> toggle (cascades to all rows).
+  // Retry with verification: under the proxy the page hydrates slowly, so an early
+  // click can land before React attaches the onClick handler (no-op). We re-click
+  // until aria-checked flips to "true".
+  const allBtn = page.locator("button").filter({ hasText: /^모두 동의하기/ }).first();
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      await allBtn.waitFor({ state: "visible", timeout: 3_000 });
+      if ((await allBtn.getAttribute("aria-checked")) === "true") {
+        logger.debug({ attempt }, "모두 동의하기 already checked");
+        return;
+      }
+      await allBtn.click({ timeout: 3_000 });
+      await page.waitForTimeout(500);
+      if ((await allBtn.getAttribute("aria-checked").catch(() => null)) === "true") {
+        logger.debug({ attempt }, "Checked 모두 동의하기 (button toggle)");
+        return;
+      }
+    } catch {
+      // element not ready / transient — wait and retry
+    }
+    await page.waitForTimeout(700);
+  }
+
+  // Fallback 1: click each required (필수) agreement <button> individually (with verify).
+  // Only returns on success — if any button is still unchecked after all attempts,
+  // fall through to the legacy fallbacks rather than proceeding to a disabled submit.
+  try {
+    const reqBtns = page.locator("button").filter({ hasText: /^\(필수\)/ });
+    const count = await reqBtns.count();
+    if (count > 0) {
+      let clickedCount = 0;
+      for (let i = 0; i < count; i++) {
+        const b = reqBtns.nth(i);
+        for (let attempt = 0; attempt < 3; attempt++) {
+          if ((await b.getAttribute("aria-checked").catch(() => null)) === "true") break;
+          await b.click({ timeout: 2_000 }).catch(() => {});
+          await page.waitForTimeout(300);
+          clickedCount++;
+        }
+      }
+      // Verify all required buttons are now checked before committing to return
+      let allChecked = true;
+      for (let i = 0; i < count; i++) {
+        if ((await reqBtns.nth(i).getAttribute("aria-checked").catch(() => null)) !== "true") {
+          allChecked = false;
+          break;
+        }
+      }
+      if (allChecked) {
+        logger.debug({ count, clickedCount }, "Checked individual (필수) agreement buttons");
+        return;
+      }
+      logger.warn({ count, clickedCount }, "Some (필수) buttons still unchecked — continuing to legacy fallback");
+    }
+  } catch {
+    // fall through to legacy fallbacks
+  }
+
+  // Fallback 2 (legacy DOM variants): text-match click via evaluate
   const clicked = await clickByText(page, ["모두 동의하기", "전체 동의하기", "모두동의", "전체동의"]);
   if (clicked) {
-    logger.debug("Clicked 모두 동의하기 via evaluate");
+    logger.debug("Clicked 모두 동의하기 via evaluate (legacy fallback)");
     return;
   }
 
-  // Fallback: hidden checkbox via input selectors (short timeout)
+  // Fallback 3 (legacy): hidden native checkbox via input selectors
   const checkboxSelectors = [
     "input[id*='allAgree']",
     "input[id*='all_agree']",
@@ -315,12 +383,12 @@ async function checkAllAgreements(page: Page): Promise<void> {
       await el.waitFor({ state: "attached", timeout: 1_500 });
       const isChecked = await el.isChecked();
       if (!isChecked) await el.click({ force: true });
-      logger.debug({ sel }, "Checked all-agree checkbox");
+      logger.debug({ sel }, "Checked all-agree checkbox (legacy fallback)");
       return;
     } catch { /* try next */ }
   }
 
-  logger.warn("Could not find all-agree checkbox — attempting to continue without it");
+  logger.warn("Could not check agreements — submit button may remain disabled");
 }
 
 export const ktAccountsAutomation: CarrierAutomation = {

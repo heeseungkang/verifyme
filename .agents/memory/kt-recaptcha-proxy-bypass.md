@@ -32,6 +32,15 @@ carrier-facing IP Korean.
 applied in `newContext`). Any new carrier automation that uses the shared
 browser pool inherits it automatically.
 
+## Agreement-button root cause (separate confirmed fix)
+
+The OTP timeout reported as "통신사 인증 자동화에 실패했습니다" was actually caused by
+**agreement toggles not being accepted**, NOT reCAPTCHA. See `kt-agreement-button.md`
+for the full analysis. Short: the portal renders agreements as `<button aria-checked>`,
+and a broad text-match click hits the outer wrapper `<div>` (no-op). Fix: click the
+actual `<button>` and verify `aria-checked=true` with a retry loop. Confirmed: real
+SMS arrived at test number after the fix.
+
 ## Related gotchas
 - KT does NOT geo-block the OTP send by requester IP — OTP sent fine even from a
   US/Replit IP. The Korean proxy is for legitimacy/consistency, not a hard gate
