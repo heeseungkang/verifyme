@@ -117,6 +117,38 @@ async function clickButton(page: Page, selectors: string[], timeout = ACT_TIMEOU
   );
 }
 
+/** Dump all visible inputs/buttons/selects to logger for debugging page structure. */
+async function dumpDom(page: Page, label: string): Promise<void> {
+  try {
+    const info = await page.evaluate(() => {
+      const toInfo = (el: Element) => ({
+        tag: el.tagName.toLowerCase(),
+        type: (el as HTMLInputElement).type ?? null,
+        name: el.getAttribute("name"),
+        id: el.getAttribute("id"),
+        placeholder: el.getAttribute("placeholder"),
+        class: el.className?.toString().slice(0, 80),
+        value: (el as HTMLInputElement).value?.slice(0, 30),
+        text: ((el as HTMLElement).innerText ?? "").trim().slice(0, 40),
+        disabled: (el as HTMLInputElement).disabled,
+        visible: (el as HTMLElement).offsetParent !== null,
+      });
+      return {
+        inputs: Array.from(document.querySelectorAll("input")).map(toInfo),
+        selects: Array.from(document.querySelectorAll("select")).map(toInfo),
+        buttons: Array.from(document.querySelectorAll("button,input[type='submit']"))
+          .filter((el) => (el as HTMLElement).offsetParent !== null)
+          .map(toInfo),
+        url: window.location.href,
+        title: document.title,
+      };
+    });
+    logger.debug({ label, ...info }, "LGU+ DOM dump");
+  } catch (e) {
+    logger.debug({ label, err: String(e) }, "LGU+ DOM dump failed");
+  }
+}
+
 /** Click a radio/button by visible text via evaluate(). Returns true if clicked. */
 async function clickByText(
   page: Page,
@@ -141,52 +173,64 @@ async function clickByText(
 
 /**
  * Select gender radio button (남성 / 여성).
- * LGU+ renders gender as custom radio buttons or <label> elements.
+ * LGU+ identification page uses id="MALE" / id="FEMALE" radio inputs.
  */
 async function selectGender(page: Page, gender: "남성" | "여성"): Promise<void> {
-  // Method 1: click <label> or visible button with matching text
-  const clicked = await clickByText(page, [gender], "label,button,span,div,li");
-  if (clicked) {
-    logger.debug({ gender }, "LGU+ gender selected via text click");
-    return;
-  }
+  const radioId = gender === "남성" ? "MALE" : "FEMALE";
+  const radioValue = gender === "남성" ? "MALE" : "FEMALE";
 
-  // Method 2: find radio input with matching value
-  const radioClicked = await page.evaluate((g) => {
-    const radios = Array.from(document.querySelectorAll<HTMLInputElement>("input[type='radio']"));
-    const target = radios.find(
-      (r) => r.value === g || r.value === (g === "남성" ? "M" : "F") ||
-             r.value === (g === "남성" ? "male" : "female") ||
-             r.nextElementSibling?.textContent?.trim() === g ||
-             r.parentElement?.textContent?.includes(g),
-    );
-    if (target) { target.click(); return true; }
+  // Method 1: direct radio click by id (confirmed from DOM analysis)
+  const idClicked = await page.evaluate((id) => {
+    const el = document.querySelector<HTMLInputElement>(`input[id='${id}']`) ||
+               document.querySelector<HTMLInputElement>(`input[value='${id}']`);
+    if (el) { el.click(); el.dispatchEvent(new Event("change", { bubbles: true })); return true; }
     return false;
-  }, gender);
+  }, radioId);
+  if (idClicked) { logger.debug({ gender, radioId }, "LGU+ gender selected via id radio"); return; }
 
-  if (radioClicked) {
-    logger.debug({ gender }, "LGU+ gender selected via radio input");
-    return;
-  }
+  // Method 2: find radio by value
+  const valueClicked = await page.evaluate((val) => {
+    const radios = Array.from(document.querySelectorAll<HTMLInputElement>("input[type='radio']"));
+    const target = radios.find((r) => r.value === val || r.value === val.slice(0, 1) || r.value.toUpperCase() === val);
+    if (target) { target.click(); target.dispatchEvent(new Event("change", { bubbles: true })); return true; }
+    return false;
+  }, radioValue);
+  if (valueClicked) { logger.debug({ gender }, "LGU+ gender selected via radio value"); return; }
+
+  // Method 3: text click fallback
+  const clicked = await clickByText(page, [gender], "label,button,span,div,li");
+  if (clicked) { logger.debug({ gender }, "LGU+ gender selected via text click"); return; }
 
   logger.warn({ gender }, "LGU+ gender radio not found — continuing");
 }
 
 /**
  * Select 내국인 (Korean national) vs 외국인 — always pick 내국인.
+ * LGU+ identification page uses id="DOMESTIC" / id="FOREIGNER" radio inputs.
  */
 async function selectNational(page: Page): Promise<void> {
+  // Method 1: direct radio click by id (confirmed from DOM analysis)
+  const idClicked = await page.evaluate(() => {
+    const el = document.querySelector<HTMLInputElement>("input[id='DOMESTIC']") ||
+               document.querySelector<HTMLInputElement>("input[value='DOMESTIC']");
+    if (el) { el.click(); el.dispatchEvent(new Event("change", { bubbles: true })); return true; }
+    return false;
+  });
+  if (idClicked) { logger.debug("LGU+ 내국인 selected via id=DOMESTIC radio"); return; }
+
+  // Method 2: text click fallback
   const clicked = await clickByText(page, ["내국인", "내국인(한국인)", "국내"], "label,button,span,div,li");
-  if (!clicked) {
-    await page.evaluate(() => {
-      const radios = Array.from(document.querySelectorAll<HTMLInputElement>("input[type='radio']"));
-      const target = radios.find(
-        (r) => r.value === "KR" || r.value === "domestic" || r.value === "Korean" ||
-               r.parentElement?.textContent?.includes("내국인"),
-      );
-      if (target) target.click();
-    });
-  }
+  if (clicked) { logger.debug("LGU+ 내국인 selected via text click"); return; }
+
+  // Method 3: radio value fallback
+  await page.evaluate(() => {
+    const radios = Array.from(document.querySelectorAll<HTMLInputElement>("input[type='radio']"));
+    const target = radios.find(
+      (r) => r.value === "KR" || r.value === "domestic" || r.value === "Korean" ||
+             r.parentElement?.textContent?.includes("내국인"),
+    );
+    if (target) { target.click(); target.dispatchEvent(new Event("change", { bubbles: true })); }
+  });
   logger.debug("LGU+ 내국인 selected");
 }
 
@@ -261,43 +305,56 @@ async function selectCarrier(page: Page, carrier: CarrierCode): Promise<void> {
 }
 
 /**
- * Check 전체동의 / 모두동의 on LGU+ signup form.
+ * Check 전체동의 on LGU+ identification form.
+ *
+ * DOM analysis confirmed: the page has 4 individual agreement buttons
+ * (class contains "e1r0tkjj4", aria-checked="false") — one per required term.
+ * There is NO single "전체동의" button; clicking each of the 4 buttons checks
+ * the corresponding agreement. After all 4 are checked the SMS button becomes enabled.
  */
 async function checkAllAgreements(page: Page): Promise<void> {
-  // Method 1: "전체동의" / "모두동의" button/label
-  for (let attempt = 0; attempt < 5; attempt++) {
-    // Try button with aria-checked
-    const allBtn = page.locator("button,label").filter({ hasText: /전체\s*동의|모두\s*동의|전체\s*약관/ }).first();
-    try {
-      await allBtn.waitFor({ state: "visible", timeout: 2_500 });
-      const checked = await allBtn.getAttribute("aria-checked").catch(() => null);
-      if (checked === "true") { logger.debug("LGU+ 전체동의 already checked"); return; }
-      await allBtn.click({ timeout: 2_500 });
-      await page.waitForTimeout(400);
-      const checkedAfter = await allBtn.getAttribute("aria-checked").catch(() => null);
-      if (checkedAfter === "true") { logger.debug({ attempt }, "LGU+ 전체동의 checked via button"); return; }
-    } catch { /* not found yet */ }
-    await page.waitForTimeout(500);
+  // Method 1: click all 4 individual agreement toggle buttons (confirmed from DOM analysis)
+  // These are the aria-checked="false" buttons with class *e1r0tkjj4
+  const clickedCount = await page.evaluate(() => {
+    const btns = Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
+      .filter((el) => {
+        if (!el.offsetParent) return false;
+        const cls = (el.className || "").toString();
+        return cls.includes("e1r0tkjj4");
+      });
+    btns.forEach((b) => b.click());
+    return btns.length;
+  });
+
+  if (clickedCount > 0) {
+    logger.debug({ clickedCount }, "LGU+ agreements checked via e1r0tkjj4 buttons");
+    await page.waitForTimeout(400);
+    return;
   }
 
-  // Method 2: native checkbox
-  const cbClicked = await page.evaluate(() => {
-    const checkboxes = Array.from(document.querySelectorAll<HTMLInputElement>("input[type='checkbox']"));
-    const all = checkboxes.find(
-      (c) => c.id?.toLowerCase().includes("all") ||
-             c.name?.toLowerCase().includes("all") ||
-             c.parentElement?.textContent?.includes("전체") ||
-             c.parentElement?.textContent?.includes("모두"),
-    );
-    if (all && !all.checked) { all.click(); return true; }
-    if (all?.checked) return true;
-    return false;
+  // Method 2: aria-checked="false" buttons (generic fallback for layout changes)
+  const ariaClicked = await page.evaluate(() => {
+    const btns = Array.from(document.querySelectorAll<HTMLButtonElement>("button[aria-checked='false']"))
+      .filter((el) => el.offsetParent !== null);
+    btns.forEach((b) => b.click());
+    return btns.length;
   });
-  if (cbClicked) { logger.debug("LGU+ 전체동의 checked via native checkbox"); return; }
+  if (ariaClicked > 0) {
+    logger.debug({ ariaClicked }, "LGU+ agreements checked via aria-checked=false buttons");
+    await page.waitForTimeout(400);
+    return;
+  }
 
-  // Method 3: text click fallback
-  await clickByText(page, ["전체동의", "모두동의", "전체 동의", "모두 동의", "약관 전체동의"], "button,label,span,div");
-  logger.debug("LGU+ 전체동의 clicked via text fallback");
+  // Method 3: "전체동의" text button
+  const textClicked = await clickByText(page, ["전체동의", "모두동의", "전체 동의", "모두 동의"], "button,label,span,div");
+  if (textClicked) { logger.debug("LGU+ 전체동의 clicked via text"); return; }
+
+  // Method 4: native checkboxes
+  await page.evaluate(() => {
+    const checkboxes = Array.from(document.querySelectorAll<HTMLInputElement>("input[type='checkbox']"));
+    checkboxes.forEach((cb) => { if (!cb.checked) cb.click(); });
+  });
+  logger.debug("LGU+ agreements: fallback — clicked all native checkboxes");
 }
 
 /** Known LGU+ error patterns */
@@ -517,41 +574,201 @@ export const lguAccountAutomation: CarrierAutomation = {
       // ------------------------------------------------------------------
       hooks?.setStep?.("통신사 선택 중");
       await selectCarrier(page, params.carrier);
-      await page.waitForTimeout(400);
+      await page.waitForTimeout(800);
+
+      // ------------------------------------------------------------------
+      // 6-B. 통신사 선택 후 "다음" 버튼이 있으면 클릭 (multi-step 폼 대응)
+      //      통신사 선택 → 다음 페이지로 이동하는 경우
+      // ------------------------------------------------------------------
+      hooks?.setStep?.("다음 단계 이동 중");
+      const urlAfterCarrier = page.url();
+
+      // 다음/계속 버튼 시도 (실패해도 계속)
+      await clickButton(page, [
+        "button:has-text('다음')",
+        "button:has-text('계속')",
+        "button:has-text('Next')",
+        "button[class*='next']",
+        "[class*='btn-next']",
+        ".btn-next",
+      ]).catch(() => {});
+
+      await page.waitForTimeout(1_000);
+
+      // URL이 바뀌었으면 새 페이지, 아니면 same-page
+      const urlAfterNext = page.url();
+      logger.debug({ urlAfterCarrier, urlAfterNext }, "LGU+ carrier→next transition");
+
+      // 페이지 스크롤 다운 (아래에 더 있을 수 있음)
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight / 2));
+      await page.waitForTimeout(500);
+
+      // 현재 페이지 DOM 구조 덤프 (디버깅용)
+      await dumpDom(page, "after-carrier-selection");
 
       // ------------------------------------------------------------------
       // 7. 휴대폰 번호 입력
+      //    DOM analysis confirmed: input[name='phoneNumber'], type=tel, maxLen=13
+      //    Placeholder: "010-0000-0000" (dash format, 13 chars)
+      //    React native setter: fill with raw 11 digits → auto-formats to 010-XXXX-XXXX
       // ------------------------------------------------------------------
       hooks?.setStep?.("휴대폰 번호 입력 중");
-      await fillField(page, [
-        "input[name='mblNum']",
-        "input[name='phoneNum']",
-        "input[name='phoneNumber']",
-        "input[name='mobileNo']",
-        "input[name='mobile']",
-        "input[name='phone']",
-        "input[id='mblNum']",
-        "input[id='phoneNum']",
-        "input[placeholder*='휴대폰 번호']",
-        "input[placeholder*='전화번호']",
-        "input[placeholder*='숫자만']",
-        "input[placeholder*='번호를 입력']",
-        "[class*='phone'] input",
-        "[class*='mobile'] input",
-      ], params.phone, FILL_TIMEOUT);
+
+      // React native input value setter — required for React-controlled inputs
+      const reactFill = async (selector: string, value: string): Promise<boolean> => {
+        return page.evaluate(({ sel, val }) => {
+          const el = document.querySelector<HTMLInputElement>(sel);
+          if (!el) return false;
+          el.focus();
+          const nativeSet = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+          if (nativeSet) nativeSet.call(el, val);
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+          return true;
+        }, { sel: selector, val: value });
+      };
+
+      // Method 1: confirmed selector from DOM analysis — input[name='phoneNumber']
+      const phonePrimaryFilled = await reactFill("input[name='phoneNumber']", params.phone);
+      if (phonePrimaryFilled) {
+        logger.debug("LGU+ phone filled via input[name='phoneNumber'] (React native setter)");
+      }
+
+      // Method 2 (fallback): try other common single-field selectors
+      const phoneSingleFilled = phonePrimaryFilled || await (async () => {
+        const singleSelectors = [
+          "input[name='mblNum']",
+          "input[name='phoneNum']",
+          "input[name='mobileNo']",
+          "input[name='mobile']",
+          "input[name='phone']",
+          "input[name='tel']",
+          "input[name='telNo']",
+          "input[name='hpNo']",
+          "input[id='mblNum']",
+          "input[id='phoneNum']",
+          "input[id='hpNo']",
+          "input[placeholder*='010-0000-0000']",
+          "input[placeholder*='휴대폰 번호']",
+          "input[placeholder*='전화번호']",
+          "input[placeholder*='숫자만']",
+          "input[placeholder*='번호를 입력']",
+          "input[placeholder*='휴대폰번호']",
+          "input[placeholder*='- 없이']",
+          "input[type='tel']",
+          "[class*='phone'] input",
+          "[class*='mobile'] input",
+        ];
+        for (const sel of singleSelectors) {
+          try {
+            const el = page.locator(sel).first();
+            await el.waitFor({ state: "visible", timeout: 1_500 });
+            await el.click();
+            await el.fill("");
+            await el.type(params.phone, { delay: 50 });
+            logger.debug({ sel }, "LGU+ phone filled (single fallback)");
+            return true;
+          } catch { /* try next */ }
+        }
+        return false;
+      })();
+
+      if (!phoneSingleFilled) {
+        // 3-분리 필드 시도 (010 | 4430 | 9113)
+        const p1 = params.phone.slice(0, 3);   // 010
+        const p2 = params.phone.slice(3, 7);   // 4430
+        const p3 = params.phone.slice(7);      // 9113
+
+        const splitFilled = await page.evaluate(({ p1, p2, p3 }) => {
+          const inputs = Array.from(document.querySelectorAll<HTMLInputElement>("input[type='tel'], input[type='number'], input[type='text']"))
+            .filter((el) => el.offsetParent !== null);
+          // Look for 3 consecutive phone-like inputs
+          const phoneInputs = inputs.filter((el) =>
+            (el.maxLength <= 4 || el.maxLength === -1) &&
+            (el.placeholder?.includes("010") || el.placeholder?.includes("xxxx") ||
+             el.placeholder === "" || el.placeholder?.match(/^0+$/))
+          );
+          if (phoneInputs.length >= 3) {
+            const setVal = (el: HTMLInputElement, v: string) => {
+              el.focus();
+              Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")
+                ?.set?.call(el, v);
+              el.dispatchEvent(new Event("input", { bubbles: true }));
+              el.dispatchEvent(new Event("change", { bubbles: true }));
+            };
+            setVal(phoneInputs[phoneInputs.length - 3], p1);
+            setVal(phoneInputs[phoneInputs.length - 2], p2);
+            setVal(phoneInputs[phoneInputs.length - 1], p3);
+            return true;
+          }
+          return false;
+        }, { p1, p2, p3 });
+
+        if (splitFilled) {
+          logger.debug("LGU+ phone filled via split-3 fields");
+        } else {
+          // 마지막 수단: 보이는 모든 text/tel input 중 비어있는 마지막 것에 입력
+          const fallbackFilled = await page.evaluate((phone) => {
+            const inputs = Array.from(document.querySelectorAll<HTMLInputElement>(
+              "input[type='tel'], input[type='text']"
+            )).filter((el) => el.offsetParent !== null && !el.readOnly && !el.disabled && el.value === "");
+            if (inputs.length === 0) return false;
+            const target = inputs[inputs.length - 1];
+            target.focus();
+            Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")
+              ?.set?.call(target, phone);
+            target.dispatchEvent(new Event("input", { bubbles: true }));
+            target.dispatchEvent(new Event("change", { bubbles: true }));
+            return true;
+          }, params.phone);
+
+          if (!fallbackFilled) {
+            logger.warn("LGU+ phone: no suitable input found — continuing anyway");
+          } else {
+            logger.debug("LGU+ phone filled via empty-input fallback");
+          }
+        }
+      }
+
+      await page.waitForTimeout(600);
+
+      await dumpDom(page, "after-phone-fill");
 
       // ------------------------------------------------------------------
       // 8. 전체동의 체크
+      //    스크롤 후 체크박스 클릭
       // ------------------------------------------------------------------
       hooks?.setStep?.("동의 항목 선택 중");
+      // 전체동의가 화면 아래에 있을 수 있으므로 스크롤
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      await page.waitForTimeout(600);
       await checkAllAgreements(page);
-      await page.waitForTimeout(400);
+      await page.waitForTimeout(600);
 
       // ------------------------------------------------------------------
       // 9. SMS 인증하기 클릭
+      //    버튼이 disabled → enabled 될 때까지 최대 3초 대기
       // ------------------------------------------------------------------
       hooks?.setStep?.("SMS 인증 요청 중");
       const urlBefore = page.url();
+
+      // 버튼이 enabled 될 때까지 대기 (전체동의 후 활성화되는 경우)
+      for (let i = 0; i < 6; i++) {
+        const enabled = await page.evaluate(() => {
+          const btns = Array.from(document.querySelectorAll<HTMLButtonElement>(
+            "button,input[type='submit'],input[type='button']"
+          ));
+          return btns.some((b) =>
+            (b.textContent?.includes("SMS 인증하기") ||
+             b.textContent?.includes("인증번호 발송") ||
+             b.textContent?.includes("인증하기") ||
+             b.value?.includes("SMS 인증")) &&
+            !b.disabled
+          );
+        });
+        if (enabled) break;
+        await page.waitForTimeout(500);
+      }
 
       const smsBtnClicked = await clickByText(
         page,
