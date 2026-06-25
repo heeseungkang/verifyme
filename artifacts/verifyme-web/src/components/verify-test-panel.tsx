@@ -1,10 +1,11 @@
 /**
  * 인증 방식별 인터랙티브 테스트 패널
  *
- * SMS 패널:  전화번호 입력 → OTP + 발송 대상 번호 표시 → 2초 폴링 → 상태 표시
- * 이메일 패널: 전화번호 입력 → targetEmail 표시 → 2초 폴링 → 상태 표시
+ * SMS 패널:     전화번호 → OTP 발송 → 2초 폴링 → 상태 표시
+ * 이메일 패널:  전화번호 → targetEmail 표시 → 2초 폴링 → 상태 표시
+ * 통신사 패널:  이름/주민번호/통신사/번호 → accounts.kt.com 자동화 → OTP 입력 → 확인
  *
- * API Key 인증(X-API-Key)이 필요하므로 사용자가 대시보드에서 키를 선택합니다.
+ * API Key 인증(X-API-Key)이 필요하므로 사용자가 대시보드에서 키를 직접 입력합니다.
  */
 
 import { useState, useEffect, useRef, useCallback } from "react";
@@ -26,15 +27,18 @@ import {
   Clock,
   MessageSquare,
   Mail,
+  Smartphone,
   Copy,
   RefreshCw,
   ChevronDown,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
-type VerifyMethod = "sms" | "email";
+type VerifyMethod = "carrier" | "sms" | "email";
 
 type PanelPhase =
   | { kind: "idle" }
@@ -50,6 +54,31 @@ type PanelPhase =
   | { kind: "expired" }
   | { kind: "error"; message: string };
 
+type CarrierCode = "kt" | "skt" | "lgu" | "kt_mvno" | "skt_mvno" | "lgu_mvno";
+
+type CarrierPhase =
+  | { kind: "idle" }
+  | { kind: "requesting" }
+  | { kind: "waiting_automation"; sessionId: string; expiresAt: Date }
+  | { kind: "awaiting_otp"; sessionId: string; expiresAt: Date }
+  | { kind: "confirming"; sessionId: string }
+  | { kind: "verified"; verifiedAt: string }
+  | { kind: "failed"; reason: string }
+  | { kind: "expired" }
+  | { kind: "error"; message: string };
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+const CARRIER_OPTIONS: { value: CarrierCode; label: string }[] = [
+  { value: "kt",       label: "KT" },
+  { value: "skt",      label: "SK텔레콤 (SKT)" },
+  { value: "lgu",      label: "LG U+" },
+  { value: "kt_mvno",  label: "KT알뜰폰" },
+  { value: "skt_mvno", label: "SKT알뜰폰" },
+  { value: "lgu_mvno", label: "LG U+알뜰폰" },
+];
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -62,12 +91,64 @@ function formatCountdown(expiresAt: Date): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
-function apiKeyHeaders(key: string): RequestInit {
-  return { headers: { "X-API-Key": key } };
+function apiHeaders(key: string): RequestInit {
+  return {
+    headers: {
+      "X-API-Key": key,
+      "Content-Type": "application/json",
+    },
+  };
+}
+
+async function apiFetch<T>(path: string, options: RequestInit): Promise<T> {
+  const res = await fetch(path, options);
+  const data = (await res.json()) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error((data as { error?: string }).error ?? `HTTP ${res.status}`);
+  }
+  return data;
 }
 
 // ---------------------------------------------------------------------------
-// PhoneInput — shared input area
+// CopyButton
+// ---------------------------------------------------------------------------
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        void navigator.clipboard.writeText(text).then(() => {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        });
+      }}
+      className="ml-1.5 inline-flex items-center text-muted-foreground hover:text-foreground transition-colors"
+      title="클립보드에 복사"
+    >
+      {copied ? (
+        <CheckCircle2 className="h-3.5 w-3.5 text-green-500" />
+      ) : (
+        <Copy className="h-3.5 w-3.5" />
+      )}
+    </button>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Countdown
+// ---------------------------------------------------------------------------
+function Countdown({ expiresAt }: { expiresAt: Date }) {
+  const [text, setText] = useState(formatCountdown(expiresAt));
+  useEffect(() => {
+    const t = setInterval(() => setText(formatCountdown(expiresAt)), 500);
+    return () => clearInterval(t);
+  }, [expiresAt]);
+  return <span className="font-mono text-xs opacity-70">({text})</span>;
+}
+
+// ---------------------------------------------------------------------------
+// PhoneInput — shared input area for SMS/email
 // ---------------------------------------------------------------------------
 function PhoneInput({
   value,
@@ -101,53 +182,15 @@ function PhoneInput({
 }
 
 // ---------------------------------------------------------------------------
-// CopyButton
-// ---------------------------------------------------------------------------
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      type="button"
-      onClick={() => {
-        void navigator.clipboard.writeText(text).then(() => {
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        });
-      }}
-      className="ml-1.5 inline-flex items-center text-muted-foreground hover:text-foreground transition-colors"
-      title="클립보드에 복사"
-    >
-      {copied ? (
-        <CheckCircle2 className="h-3.5 w-3.5 text-green-500" />
-      ) : (
-        <Copy className="h-3.5 w-3.5" />
-      )}
-    </button>
-  );
-}
-
-// ---------------------------------------------------------------------------
 // StatusBadge
 // ---------------------------------------------------------------------------
 function StatusBadge({ phase, expiresAt }: { phase: PanelPhase; expiresAt?: Date }) {
-  const [countdown, setCountdown] = useState(expiresAt ? formatCountdown(expiresAt) : "");
-
-  useEffect(() => {
-    if (!expiresAt) return;
-    const interval = setInterval(() => {
-      setCountdown(formatCountdown(expiresAt));
-    }, 500);
-    return () => clearInterval(interval);
-  }, [expiresAt]);
-
   if (phase.kind === "polling") {
     return (
       <Badge variant="secondary" className="gap-1.5 px-3 py-1">
         <Loader2 className="h-3.5 w-3.5 animate-spin" />
         대기 중
-        {expiresAt && (
-          <span className="ml-1 font-mono text-xs opacity-70">({countdown})</span>
-        )}
+        {expiresAt && <Countdown expiresAt={expiresAt} />}
       </Badge>
     );
   }
@@ -163,7 +206,7 @@ function StatusBadge({ phase, expiresAt }: { phase: PanelPhase; expiresAt?: Date
   if (phase.kind === "expired") {
     return (
       <Badge variant="destructive" className="gap-1.5 px-3 py-1">
-        <XCircle className="h-3.5 w-3.5" />
+        <Clock className="h-3.5 w-3.5" />
         만료됨
       </Badge>
     );
@@ -180,41 +223,380 @@ function StatusBadge({ phase, expiresAt }: { phase: PanelPhase; expiresAt?: Date
 }
 
 // ---------------------------------------------------------------------------
-// ApiKeySelector
+// CarrierTestPanel — accounts.kt.com/identify/personal 통신사 인증 테스트
 // ---------------------------------------------------------------------------
-function ApiKeySelector({
-  apiKeys,
-  selected,
-  onChange,
-}: {
-  apiKeys: ApiKey[];
-  selected: string;
-  onChange: (v: string) => void;
-}) {
-  if (apiKeys.length === 0) {
-    return (
-      <p className="text-sm text-destructive">
-        API 키가 없습니다. 먼저 <strong>API 키</strong> 탭에서 키를 생성하세요.
-      </p>
-    );
-  }
+function CarrierTestPanel({ getKeySecret }: { getKeySecret: () => string | undefined }) {
+  const [form, setForm] = useState({
+    name: "",
+    birthdate: "",
+    genderDigit: "1",
+    carrier: "lgu_mvno" as CarrierCode,
+    phone: "",
+  });
+  const [otp, setOtp] = useState("");
+  const [phase, setPhase] = useState<CarrierPhase>({ kind: "idle" });
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const stopPolling = useCallback(() => {
+    if (pollRef.current) {
+      clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => stopPolling(), [stopPolling]);
+
+  const handleReset = useCallback(() => {
+    stopPolling();
+    setPhase({ kind: "idle" });
+    setOtp("");
+  }, [stopPolling]);
+
+  const startVerify = useCallback(async () => {
+    const secret = getKeySecret();
+    if (!secret) return;
+    stopPolling();
+    setPhase({ kind: "requesting" });
+
+    try {
+      const res = await apiFetch<{ sessionId: string; expiresAt: string }>(
+        "/v1/verify/carrier/request",
+        {
+          method: "POST",
+          headers: { "X-API-Key": secret, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: form.name.trim(),
+            birthdate: form.birthdate.trim(),
+            genderDigit: form.genderDigit,
+            carrier: form.carrier,
+            phone: form.phone.trim(),
+          }),
+        },
+      );
+
+      const expiresAt = new Date(res.expiresAt);
+      setPhase({ kind: "waiting_automation", sessionId: res.sessionId, expiresAt });
+
+      // Poll until automation reaches awaiting_otp
+      pollRef.current = setInterval(async () => {
+        try {
+          const status = await apiFetch<{ status: string }>(
+            `/v1/verify/carrier/status/${res.sessionId}`,
+            { headers: { "X-API-Key": secret } },
+          );
+
+          if (status.status === "awaiting_otp") {
+            stopPolling();
+            setPhase({ kind: "awaiting_otp", sessionId: res.sessionId, expiresAt });
+          } else if (status.status === "failed") {
+            stopPolling();
+            setPhase({ kind: "failed", reason: "통신사 인증 자동화에 실패했습니다. 다시 시도해주세요." });
+          } else if (status.status === "expired" || new Date() > expiresAt) {
+            stopPolling();
+            setPhase({ kind: "expired" });
+          }
+        } catch {
+          // transient — keep polling
+        }
+      }, 2000);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "알 수 없는 오류가 발생했습니다";
+      setPhase({ kind: "error", message: msg });
+    }
+  }, [form, getKeySecret, stopPolling]);
+
+  const confirmOtp = useCallback(async () => {
+    if (phase.kind !== "awaiting_otp") return;
+    const secret = getKeySecret();
+    if (!secret) return;
+
+    setPhase({ kind: "confirming", sessionId: phase.sessionId });
+
+    try {
+      const res = await apiFetch<{ verified: boolean; verifiedAt?: string }>(
+        "/v1/verify/carrier/confirm",
+        {
+          method: "POST",
+          headers: { "X-API-Key": secret, "Content-Type": "application/json" },
+          body: JSON.stringify({ sessionId: phase.sessionId, code: otp.trim() }),
+        },
+      );
+
+      if (res.verified) {
+        setPhase({ kind: "verified", verifiedAt: res.verifiedAt ?? new Date().toISOString() });
+      } else {
+        setPhase({ kind: "failed", reason: "인증번호가 올바르지 않습니다. 다시 확인해주세요." });
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "확인 중 오류가 발생했습니다";
+      setPhase({ kind: "error", message: msg });
+    }
+  }, [phase, otp, getKeySecret]);
+
+  const isBusy =
+    phase.kind === "requesting" ||
+    phase.kind === "waiting_automation" ||
+    phase.kind === "confirming";
+
   return (
-    <div className="flex items-center gap-2">
-      <label className="text-sm font-medium text-muted-foreground whitespace-nowrap">API 키</label>
-      <div className="relative max-w-xs">
-        <select
-          value={selected}
-          onChange={(e) => onChange(e.target.value)}
-          className="w-full appearance-none rounded-md border border-input bg-background px-3 py-1.5 text-sm pr-8 focus:outline-none focus:ring-2 focus:ring-ring"
-        >
-          {apiKeys.map((k) => (
-            <option key={k.id} value={k.id}>
-              {k.name} ({k.prefix}••••)
-            </option>
-          ))}
-        </select>
-        <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-      </div>
+    <div className="space-y-5">
+      {/* ── 입력 폼 (idle / error) ── */}
+      {(phase.kind === "idle" || phase.kind === "error") && (
+        <div className="space-y-4">
+          {/* 안내 */}
+          <div className="rounded-md bg-blue-500/5 border border-blue-500/20 px-4 py-3 text-sm text-blue-700 dark:text-blue-300">
+            accounts.kt.com/identify/personal 을 통해 본인인증을 진행합니다.
+            KT·SKT·LGU+ 및 알뜰폰 모두 지원합니다.
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {/* 이름 */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">이름</label>
+              <Input
+                placeholder="홍길동"
+                value={form.name}
+                onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+                disabled={isBusy}
+              />
+            </div>
+
+            {/* 주민번호 */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">
+                주민번호 앞 6자리
+              </label>
+              <Input
+                placeholder="760201 (YYMMDD)"
+                value={form.birthdate}
+                onChange={(e) =>
+                  setForm((f) => ({
+                    ...f,
+                    birthdate: e.target.value.replace(/[^0-9]/g, "").slice(0, 6),
+                  }))
+                }
+                maxLength={6}
+                className="font-mono"
+                disabled={isBusy}
+              />
+            </div>
+
+            {/* 성별코드 */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">
+                주민번호 뒷 1자리 (성별코드)
+              </label>
+              <div className="relative">
+                <select
+                  value={form.genderDigit}
+                  onChange={(e) => setForm((f) => ({ ...f, genderDigit: e.target.value }))}
+                  disabled={isBusy}
+                  className="w-full appearance-none rounded-md border border-input bg-background px-3 py-2 text-sm pr-8 focus:outline-none focus:ring-2 focus:ring-ring"
+                >
+                  <option value="1">1 — 남자 (2000년 이전)</option>
+                  <option value="2">2 — 여자 (2000년 이전)</option>
+                  <option value="3">3 — 남자 (2000년 이후)</option>
+                  <option value="4">4 — 여자 (2000년 이후)</option>
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              </div>
+            </div>
+
+            {/* 통신사 */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">통신사</label>
+              <div className="relative">
+                <select
+                  value={form.carrier}
+                  onChange={(e) => setForm((f) => ({ ...f, carrier: e.target.value as CarrierCode }))}
+                  disabled={isBusy}
+                  className="w-full appearance-none rounded-md border border-input bg-background px-3 py-2 text-sm pr-8 focus:outline-none focus:ring-2 focus:ring-ring"
+                >
+                  {CARRIER_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              </div>
+            </div>
+
+            {/* 휴대폰 번호 */}
+            <div className="space-y-1.5 sm:col-span-2">
+              <label className="text-xs font-medium text-muted-foreground">휴대폰 번호</label>
+              <div className="flex gap-2">
+                <Input
+                  type="tel"
+                  placeholder="01012345678"
+                  value={form.phone}
+                  onChange={(e) =>
+                    setForm((f) => ({
+                      ...f,
+                      phone: e.target.value.replace(/[^0-9]/g, "").slice(0, 11),
+                    }))
+                  }
+                  maxLength={11}
+                  className="max-w-xs font-mono"
+                  disabled={isBusy}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !isBusy) void startVerify();
+                  }}
+                />
+                <Button
+                  onClick={() => void startVerify()}
+                  disabled={
+                    isBusy ||
+                    !form.name.trim() ||
+                    form.birthdate.length !== 6 ||
+                    form.phone.length < 10 ||
+                    !getKeySecret()
+                  }
+                >
+                  {isBusy && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
+                  인증번호 받기
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          {phase.kind === "error" && (
+            <div className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+              {phase.message}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── 자동화 진행 중 ── */}
+      {phase.kind === "waiting_automation" && (
+        <div className="rounded-lg border border-border bg-muted/30 p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <Loader2 className="h-4 w-4 animate-spin text-primary" />
+            <span className="text-sm font-medium">KT 포털에서 인증번호 발송 중…</span>
+            <Countdown expiresAt={phase.expiresAt} />
+          </div>
+          <p className="text-xs text-muted-foreground">
+            accounts.kt.com/identify/personal 에서 정보를 입력하고 인증번호를 발송하고 있습니다.
+            잠시 기다려주세요.
+          </p>
+        </div>
+      )}
+
+      {/* ── OTP 입력 대기 ── */}
+      {phase.kind === "awaiting_otp" && (
+        <div className="rounded-lg border border-primary/30 bg-primary/5 p-4 space-y-4">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 text-primary" />
+            <span className="text-sm font-medium text-primary">인증번호가 발송되었습니다</span>
+            <Countdown expiresAt={phase.expiresAt} />
+          </div>
+          <p className="text-sm text-muted-foreground">
+            <span className="font-mono font-semibold text-foreground">{form.phone}</span> 으로
+            받은 인증번호를 아래에 입력하세요.
+          </p>
+          <div className="flex gap-2">
+            <Input
+              type="text"
+              inputMode="numeric"
+              placeholder="인증번호 6자리"
+              value={otp}
+              onChange={(e) => setOtp(e.target.value.replace(/[^0-9]/g, "").slice(0, 8))}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && otp.length >= 4) void confirmOtp();
+              }}
+              className="max-w-[160px] font-mono text-lg tracking-widest text-center"
+              maxLength={8}
+              autoFocus
+            />
+            <Button
+              onClick={() => void confirmOtp()}
+              disabled={otp.length < 4}
+            >
+              인증 확인
+            </Button>
+            <Button variant="ghost" size="sm" onClick={handleReset}>
+              취소
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* ── 확인 중 ── */}
+      {phase.kind === "confirming" && (
+        <div className="rounded-lg border border-border bg-muted/30 p-4 flex items-center gap-2">
+          <Loader2 className="h-4 w-4 animate-spin text-primary" />
+          <span className="text-sm">인증번호 확인 중…</span>
+        </div>
+      )}
+
+      {/* ── 인증 완료 ── */}
+      {phase.kind === "verified" && (
+        <div className="rounded-lg border border-green-500/30 bg-green-500/5 p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-5 w-5 text-green-500" />
+            <span className="font-medium text-green-700 dark:text-green-400">본인인증 완료</span>
+          </div>
+          <div className="space-y-1 text-sm">
+            <p>
+              <span className="text-muted-foreground">이름:</span>{" "}
+              <span className="font-medium">{form.name}</span>
+            </p>
+            <p>
+              <span className="text-muted-foreground">전화번호:</span>{" "}
+              <span className="font-mono font-medium">{form.phone}</span>
+            </p>
+            <p>
+              <span className="text-muted-foreground">통신사:</span>{" "}
+              <span className="font-medium">
+                {CARRIER_OPTIONS.find((o) => o.value === form.carrier)?.label ?? form.carrier}
+              </span>
+            </p>
+            <p>
+              <span className="text-muted-foreground">인증 시각:</span>{" "}
+              <span className="font-mono">
+                {new Date(phase.verifiedAt).toLocaleTimeString("ko-KR")}
+              </span>
+            </p>
+          </div>
+          <Button variant="outline" size="sm" onClick={handleReset} className="gap-1.5">
+            <RefreshCw className="h-3.5 w-3.5" />
+            다시 테스트
+          </Button>
+        </div>
+      )}
+
+      {/* ── 실패 ── */}
+      {phase.kind === "failed" && (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <XCircle className="h-4 w-4 text-destructive" />
+            <span className="font-medium text-destructive">인증 실패</span>
+          </div>
+          <p className="text-sm text-muted-foreground">{phase.reason}</p>
+          <Button variant="outline" size="sm" onClick={handleReset} className="gap-1.5">
+            <RefreshCw className="h-3.5 w-3.5" />
+            다시 시도
+          </Button>
+        </div>
+      )}
+
+      {/* ── 만료 ── */}
+      {phase.kind === "expired" && (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <Clock className="h-4 w-4 text-destructive" />
+            <span className="font-medium text-destructive">세션 만료</span>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            5분이 경과하여 세션이 만료되었습니다.
+          </p>
+          <Button variant="outline" size="sm" onClick={handleReset} className="gap-1.5">
+            <RefreshCw className="h-3.5 w-3.5" />
+            다시 시도
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -258,7 +640,7 @@ function SmsTestPanel({
     setPhase({ kind: "requesting" });
 
     try {
-      const res = await smsVerifyRequest({ phone }, apiKeyHeaders(secret));
+      const res = await smsVerifyRequest({ phone }, { headers: { "X-API-Key": secret } });
       const expiresAt = new Date(res.expiresAt);
 
       setPhase({
@@ -274,7 +656,7 @@ function SmsTestPanel({
 
       pollRef.current = setInterval(async () => {
         try {
-          const status = await smsVerifyStatus(res.sessionId, apiKeyHeaders(secret));
+          const status = await smsVerifyStatus(res.sessionId, { headers: { "X-API-Key": secret } });
           const effectiveStatus =
             status.status === "pending" && new Date() > expiresAt ? "expired" : status.status;
 
@@ -290,12 +672,11 @@ function SmsTestPanel({
             setPhase({ kind: "expired" });
           }
         } catch {
-          // transient network error — keep polling
+          // transient
         }
       }, 2000);
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : "알 수 없는 오류가 발생했습니다";
+      const msg = err instanceof Error ? err.message : "알 수 없는 오류가 발생했습니다";
       setPhase({ kind: "error", message: msg });
     }
   }, [phone, selectedKeyId, getKeySecret, stopPolling]);
@@ -306,12 +687,6 @@ function SmsTestPanel({
 
   return (
     <div className="space-y-5">
-      <ApiKeySelector
-        apiKeys={apiKeys}
-        selected={selectedKeyId}
-        onChange={onKeyChange}
-      />
-
       {(phase.kind === "idle" || phase.kind === "error") && (
         <div className="space-y-3">
           <PhoneInput
@@ -331,8 +706,6 @@ function SmsTestPanel({
           <div className="flex items-center justify-between">
             <StatusBadge phase={phase} expiresAt={phase.expiresAt} />
           </div>
-
-          {/* OTP 표시 */}
           <div className="space-y-1">
             <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
               인증번호 (사용자에게 표시)
@@ -344,23 +717,16 @@ function SmsTestPanel({
               <CopyButton text={phase.smsInfo.otp} />
             </div>
           </div>
-
-          {/* 발송 안내 */}
           <div className="rounded-md bg-background border border-border p-3 space-y-1.5">
             <p className="text-xs text-muted-foreground font-medium">발송 방법</p>
             <p className="text-sm">
-              <span className="font-mono font-semibold text-foreground">
-                {phase.smsInfo.otp}
-              </span>
+              <span className="font-mono font-semibold text-foreground">{phase.smsInfo.otp}</span>
               {" "}을 문자로{" "}
-              <span className="font-mono font-semibold text-primary">
-                {phase.smsInfo.targetPhone}
-              </span>
+              <span className="font-mono font-semibold text-primary">{phase.smsInfo.targetPhone}</span>
               <CopyButton text={phase.smsInfo.targetPhone} />
               {" "}으로 발송하세요.
             </p>
           </div>
-
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <Loader2 className="h-3 w-3 animate-spin flex-shrink-0" />
             SMS 수신을 2초 간격으로 확인 중입니다...
@@ -393,9 +759,7 @@ function SmsTestPanel({
       {phase.kind === "expired" && (
         <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 space-y-3">
           <StatusBadge phase={phase} />
-          <p className="text-sm text-muted-foreground">
-            세션이 만료되었습니다. 다시 시도하려면 아래 버튼을 클릭하세요.
-          </p>
+          <p className="text-sm text-muted-foreground">세션이 만료되었습니다.</p>
           <Button variant="outline" size="sm" onClick={handleReset} className="gap-1.5">
             <RefreshCw className="h-3.5 w-3.5" />
             다시 시도
@@ -403,7 +767,7 @@ function SmsTestPanel({
         </div>
       )}
 
-      {isDone && phase.kind !== "verified" && phase.kind !== "expired" && phase.kind !== "error" ? null : null}
+      {isDone ? null : null}
     </div>
   );
 }
@@ -447,7 +811,7 @@ function EmailTestPanel({
     setPhase({ kind: "requesting" });
 
     try {
-      const res = await emailVerifyRequest({ phone }, apiKeyHeaders(secret));
+      const res = await emailVerifyRequest({ phone }, { headers: { "X-API-Key": secret } });
       const expiresAt = new Date(res.expiresAt);
 
       setPhase({
@@ -463,7 +827,7 @@ function EmailTestPanel({
 
       pollRef.current = setInterval(async () => {
         try {
-          const status = await emailVerifyStatus(res.sessionId, apiKeyHeaders(secret));
+          const status = await emailVerifyStatus(res.sessionId, { headers: { "X-API-Key": secret } });
           const effectiveStatus =
             status.status === "pending" && new Date() > expiresAt ? "expired" : status.status;
 
@@ -480,12 +844,11 @@ function EmailTestPanel({
             setPhase({ kind: "expired" });
           }
         } catch {
-          // transient — keep polling
+          // transient
         }
       }, 2000);
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : "알 수 없는 오류가 발생했습니다";
+      const msg = err instanceof Error ? err.message : "알 수 없는 오류가 발생했습니다";
       setPhase({ kind: "error", message: msg });
     }
   }, [phone, selectedKeyId, getKeySecret, stopPolling]);
@@ -494,12 +857,6 @@ function EmailTestPanel({
 
   return (
     <div className="space-y-5">
-      <ApiKeySelector
-        apiKeys={apiKeys}
-        selected={selectedKeyId}
-        onChange={onKeyChange}
-      />
-
       {(phase.kind === "idle" || phase.kind === "error") && (
         <div className="space-y-3">
           <PhoneInput
@@ -516,11 +873,7 @@ function EmailTestPanel({
 
       {phase.kind === "polling" && phase.emailInfo && (
         <div className="rounded-lg border border-border bg-muted/30 p-4 space-y-4">
-          <div className="flex items-center justify-between">
-            <StatusBadge phase={phase} expiresAt={phase.expiresAt} />
-          </div>
-
-          {/* 수신 이메일 주소 */}
+          <StatusBadge phase={phase} expiresAt={phase.expiresAt} />
           <div className="space-y-1">
             <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
               이메일 수신 주소
@@ -532,35 +885,28 @@ function EmailTestPanel({
               <CopyButton text={phase.emailInfo.targetEmail} />
             </div>
           </div>
-
-          {/* 통신사별 발신 주소 예시 */}
           {phase.emailInfo.carrierEmailExamples.length > 0 && (
             <div className="rounded-md bg-background border border-border p-3 space-y-2">
               <p className="text-xs text-muted-foreground font-medium">통신사별 발신 주소 예시</p>
-              <div className="space-y-1">
-                {[
-                  { label: "SK", example: phone + "@7.co.kr" },
-                  { label: "LG", example: phone + "@mmsmail.uplus.co.kr" },
-                  { label: "KT", example: phone + "@ktfmms.magicn.com" },
-                ].map(({ label, example }) => (
-                  <div key={label} className="flex items-center gap-2 text-sm">
-                    <span className="w-8 text-xs font-bold text-muted-foreground">{label}</span>
-                    <span className="font-mono text-xs text-foreground">{example}</span>
-                  </div>
-                ))}
-              </div>
+              {[
+                { label: "SK", example: phone + "@7.co.kr" },
+                { label: "LG", example: phone + "@mmsmail.uplus.co.kr" },
+                { label: "KT", example: phone + "@ktfmms.magicn.com" },
+              ].map(({ label, example }) => (
+                <div key={label} className="flex items-center gap-2 text-sm">
+                  <span className="w-8 text-xs font-bold text-muted-foreground">{label}</span>
+                  <span className="font-mono text-xs text-foreground">{example}</span>
+                </div>
+              ))}
               <p className="text-xs text-muted-foreground mt-2">
-                위 발신 주소는 통신사 이메일 앱에서 자동으로 설정됩니다.
-                <br />
                 수신자를{" "}
                 <span className="font-mono font-medium text-foreground">
                   {phase.emailInfo.targetEmail}
                 </span>
-                로 설정하고 빈 이메일을 발송하세요.
+                으로 설정하고 빈 이메일을 발송하세요.
               </p>
             </div>
           )}
-
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <Loader2 className="h-3 w-3 animate-spin flex-shrink-0" />
             이메일 수신을 2초 간격으로 확인 중입니다...
@@ -599,9 +945,7 @@ function EmailTestPanel({
       {phase.kind === "expired" && (
         <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 space-y-3">
           <StatusBadge phase={phase} />
-          <p className="text-sm text-muted-foreground">
-            세션이 만료되었습니다. 다시 시도하려면 아래 버튼을 클릭하세요.
-          </p>
+          <p className="text-sm text-muted-foreground">세션이 만료되었습니다.</p>
           <Button variant="outline" size="sm" onClick={handleReset} className="gap-1.5">
             <RefreshCw className="h-3.5 w-3.5" />
             다시 시도
@@ -613,29 +957,28 @@ function EmailTestPanel({
 }
 
 // ---------------------------------------------------------------------------
-// VerifyTestSection — SMS + 이메일 패널을 탭으로 묶은 섹션
+// VerifyTestSection — 통신사 + SMS + 이메일 탭
 // ---------------------------------------------------------------------------
 export function VerifyTestSection({ apiKeys }: { apiKeys: ApiKey[] }) {
-  const [method, setMethod] = useState<VerifyMethod>("sms");
+  const [method, setMethod] = useState<VerifyMethod>("carrier");
   const [selectedKeyId, setSelectedKeyId] = useState<string>(apiKeys[0]?.id ?? "");
-
-  // API Key 선택 시 실제 전체 key를 UI에 노출할 수 없음 (prefix만 저장됨)
-  // 대신 apiKeys 배열에서 id로 찾아 "키 없음" 처리
-  // 실제 secret은 API key 생성 시에만 반환되므로 여기서 사용 불가.
-  // → 사용자가 직접 키 값을 입력하는 필드를 제공
   const [manualKey, setManualKey] = useState<string>("");
-  const [showManualInput, setShowManualInput] = useState(false);
+  const [showKey, setShowKey] = useState(false);
 
   const getKeySecret = useCallback(
-    (_id: string): string | undefined => {
-      return manualKey.trim() || undefined;
-    },
+    (id?: string): string | undefined => manualKey.trim() || undefined,
     [manualKey],
   );
 
+  const TABS: { id: VerifyMethod; label: string; icon: React.ReactNode }[] = [
+    { id: "carrier", label: "통신사 인증", icon: <Smartphone className="h-4 w-4" /> },
+    { id: "sms",     label: "SMS 인증",    icon: <MessageSquare className="h-4 w-4" /> },
+    { id: "email",   label: "이메일 인증", icon: <Mail className="h-4 w-4" /> },
+  ];
+
   return (
     <div className="space-y-6">
-      {/* 안내 */}
+      {/* API Key 입력 안내 */}
       <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-4">
         <p className="text-sm text-amber-800 dark:text-amber-300 font-medium mb-1">
           ⚠️ API 키 전체 값이 필요합니다
@@ -651,7 +994,7 @@ export function VerifyTestSection({ apiKeys }: { apiKeys: ApiKey[] }) {
         <label className="text-sm font-medium">API 키 입력</label>
         <div className="flex gap-2 items-center">
           <Input
-            type={showManualInput ? "text" : "password"}
+            type={showKey ? "text" : "password"}
             placeholder="vm_live_••••••••••••••••"
             value={manualKey}
             onChange={(e) => setManualKey(e.target.value)}
@@ -659,39 +1002,38 @@ export function VerifyTestSection({ apiKeys }: { apiKeys: ApiKey[] }) {
           />
           <button
             type="button"
-            onClick={() => setShowManualInput((v) => !v)}
-            className="text-xs text-muted-foreground hover:text-foreground underline"
+            onClick={() => setShowKey((v) => !v)}
+            className="p-2 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+            title={showKey ? "숨기기" : "보기"}
           >
-            {showManualInput ? "숨기기" : "보기"}
+            {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
           </button>
         </div>
       </div>
 
       {/* 방식 탭 */}
-      <div className="flex gap-1 border-b border-border pb-0">
-        {(["sms", "email"] as const).map((m) => (
+      <div className="flex gap-1 border-b border-border">
+        {TABS.map((t) => (
           <button
-            key={m}
-            onClick={() => setMethod(m)}
+            key={t.id}
+            onClick={() => setMethod(t.id)}
             className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors -mb-px ${
-              method === m
+              method === t.id
                 ? "border-primary text-primary"
                 : "border-transparent text-muted-foreground hover:text-foreground"
             }`}
           >
-            {m === "sms" ? (
-              <MessageSquare className="h-4 w-4" />
-            ) : (
-              <Mail className="h-4 w-4" />
-            )}
-            {m === "sms" ? "SMS 인증" : "이메일 인증"}
+            {t.icon}
+            {t.label}
           </button>
         ))}
       </div>
 
       {/* 패널 */}
       <div className="pt-2">
-        {method === "sms" ? (
+        {method === "carrier" ? (
+          <CarrierTestPanel getKeySecret={() => getKeySecret()} />
+        ) : method === "sms" ? (
           <SmsTestPanel
             apiKeys={apiKeys}
             selectedKeyId={selectedKeyId}
@@ -708,10 +1050,9 @@ export function VerifyTestSection({ apiKeys }: { apiKeys: ApiKey[] }) {
         )}
       </div>
 
-      {/* 구분선 + 안내 */}
       <div className="border-t border-border pt-4">
         <p className="text-xs text-muted-foreground">
-          SMS/이메일 인증은 쿼터에서 차감되지 않습니다. 자유롭게 테스트하세요.
+          통신사 인증은 쿼터에서 차감됩니다. SMS·이메일 인증은 차감되지 않습니다.
         </p>
       </div>
     </div>
