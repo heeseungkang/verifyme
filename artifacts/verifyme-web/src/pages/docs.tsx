@@ -279,13 +279,13 @@ export default function Docs() {
                     field="phone"
                     type="string"
                     required
-                    desc="하이픈 없는 휴대폰 번호 (예: \"01012345678\")"
+                    desc={'하이픈 없는 휴대폰 번호 (예: "01012345678")'}
                   />
                   <ParamRow
                     field="carrier"
                     type="string"
                     required
-                    desc="\"kt\" | \"skt\" | \"lgu\" | \"kt_mvno\" | \"skt_mvno\" | \"lgu_mvno\""
+                    desc={'"kt" | "skt" | "lgu" | "kt_mvno" | "skt_mvno" | "lgu_mvno"'}
                   />
                   <ParamRow field="name" type="string" required desc="한국어 법적 이름" />
                   <ParamRow
