@@ -6,10 +6,22 @@ export type CarrierCode = "kt" | "skt" | "lgu" | "kt_mvno" | "skt_mvno" | "lgu_m
 export type BaseCarrierCode = "kt" | "skt" | "lgu";
 
 export interface CarrierRequestParams {
-  phone: string;      // e.g. "01012345678"
-  name: string;       // e.g. "홍길동"
-  birthdate: string;  // YYMMDD, e.g. "900101"
+  phone: string;        // e.g. "01012345678"
+  name: string;         // e.g. "홍길동"
+  birthdate: string;    // YYMMDD, e.g. "900101"
   carrier: CarrierCode;
+  /**
+   * 주민번호 뒷 첫 번째 자리 (성별 코드).
+   *   1 = 남자 (2000년 이전 출생)
+   *   2 = 여자 (2000년 이전 출생)
+   *   3 = 남자 (2000년 이후 출생)
+   *   4 = 여자 (2000년 이후 출생)
+   *
+   * accounts.kt.com/identify/personal 등 주민번호 뒷 1자리를
+   * 별도 입력란으로 요구하는 페이지에서 사용됩니다.
+   * 기본값: "1" (남자, 2000년 이전)
+   */
+  genderDigit?: string;
 }
 
 export interface CarrierAutomation {

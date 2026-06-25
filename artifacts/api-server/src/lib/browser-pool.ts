@@ -1,7 +1,7 @@
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { execSync } from "child_process";
 import { logger } from "./logger";
-import { buildPlaywrightProxy } from "./proxy";
+import { getRandomPlaywrightProxy } from "./proxy";
 
 function findChromiumPath(): string {
   const envPath = process.env.CHROMIUM_PATH || process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
@@ -36,14 +36,14 @@ class BrowserPool {
       return this.browser;
     }
 
-    const proxy = buildPlaywrightProxy();
-    logger.info({ chromiumPath: CHROMIUM_PATH, proxy: !!proxy }, "Launching Chromium");
+    // Launch WITHOUT a proxy — proxy is applied per-context so each
+    // verification request can pick a different proxy from the pool.
+    logger.info({ chromiumPath: CHROMIUM_PATH }, "Launching Chromium (no-proxy at launch)");
 
     this.browser = await chromium.launch({
       executablePath: CHROMIUM_PATH,
       headless: true,
       args: LAUNCH_ARGS,
-      ...(proxy ? { proxy } : {}),
     });
 
     this.browser.on("disconnected", () => {
@@ -54,8 +54,23 @@ class BrowserPool {
     return this.browser;
   }
 
-  async newContext(): Promise<BrowserContext> {
+  /**
+   * Create a new browser context.
+   *
+   * @param proxy  Optional Playwright proxy config. When omitted, a random
+   *               proxy is selected from the SOCKS5_PROXY_URL* pool.
+   *               Pass `null` explicitly to force a direct (no-proxy) connection.
+   */
+  async newContext(proxy?: { server: string } | null): Promise<BrowserContext> {
     const browser = await this.getBrowser();
+
+    // undefined = auto-pick; null = force direct; explicit object = use that proxy
+    const proxyConfig = proxy === undefined ? getRandomPlaywrightProxy() : proxy ?? undefined;
+
+    if (proxyConfig) {
+      logger.debug({ server: proxyConfig.server }, "Using proxy for new browser context");
+    }
+
     return browser.newContext({
       userAgent:
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36",
@@ -63,11 +78,17 @@ class BrowserPool {
       timezoneId: "Asia/Seoul",
       viewport: { width: 1280, height: 800 },
       ignoreHTTPSErrors: true,
+      ...(proxyConfig ? { proxy: proxyConfig } : {}),
     });
   }
 
-  async newPage(): Promise<{ page: Page; context: BrowserContext }> {
-    const context = await this.newContext();
+  /**
+   * Create a new page inside a fresh context.
+   *
+   * @param proxy  Forwarded to newContext(). See that method's jsdoc.
+   */
+  async newPage(proxy?: { server: string } | null): Promise<{ page: Page; context: BrowserContext }> {
+    const context = await this.newContext(proxy);
     const page = await context.newPage();
     return { page, context };
   }

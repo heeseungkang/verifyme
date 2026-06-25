@@ -1,73 +1,88 @@
 import { SocksProxyAgent } from "socks-proxy-agent";
 
 /**
- * Returns a SocksProxyAgent configured from SOCKS5_PROXY_URL env var,
- * or null if the env var is not set.
+ * Collects all configured SOCKS5 proxy URLs from environment variables.
  *
- * Use this agent for any outbound HTTP/HTTPS request to Korean carrier
- * sites (KT, SKT, LG U+) that are geo-restricted outside Korea.
+ * Convention:
+ *   SOCKS5_PROXY_URL   — first proxy (no numeric suffix)
+ *   SOCKS5_PROXY_URL2  — second proxy
+ *   SOCKS5_PROXY_URL3  — third proxy  (and so on, no upper limit)
  *
- * Usage with node fetch / undici:
- *   const agent = getKoreanProxyAgent();
- *   await fetch(url, { dispatcher: agent ?? undefined });
- *
- * Usage with Playwright:
- *   const agent = getKoreanProxyAgent();
- *   const browser = await chromium.launch({ proxy: buildPlaywrightProxy() });
+ * Proxies can be added at any time without code changes.
  */
+export function getAllProxyUrls(): string[] {
+  const urls: string[] = [];
 
-let _agent: SocksProxyAgent | null | undefined = undefined;
+  const first = process.env["SOCKS5_PROXY_URL"];
+  if (first) urls.push(first);
 
-export function getKoreanProxyAgent(): SocksProxyAgent | null {
-  if (_agent !== undefined) return _agent;
-
-  const proxyUrl = process.env.SOCKS5_PROXY_URL;
-  if (!proxyUrl) {
-    console.warn("[proxy] SOCKS5_PROXY_URL is not set — outbound requests will use direct connection");
-    _agent = null;
-    return null;
+  let i = 2;
+  while (true) {
+    const url = process.env[`SOCKS5_PROXY_URL${i}`];
+    if (!url) break;
+    urls.push(url);
+    i++;
   }
 
-  _agent = new SocksProxyAgent(proxyUrl);
-  return _agent;
+  return urls;
 }
 
 /**
- * Returns Playwright-compatible proxy config from SOCKS5_PROXY_URL.
- * Returns undefined if the env var is not set.
+ * Returns a randomly selected Playwright proxy config from the pool.
+ * Returns undefined if no proxies are configured.
  *
- * NOTE: Chromium does not support authenticated SOCKS5 proxies.
- * If the URL contains credentials they are intentionally omitted here —
- * authenticated SOCKS5 would prevent the browser from launching entirely.
- * For production deployments requiring auth, configure an HTTP tunnel
- * (e.g. Privoxy or a local nginx CONNECT proxy) that authenticates to
- * the upstream SOCKS5 and expose it as an HTTP proxy instead.
+ * NOTE: Chromium does not support authenticated SOCKS5 proxies in the
+ * server string. Credentials are stripped. For production deployments
+ * requiring auth, put an HTTP tunnel (e.g. Privoxy) in front.
  */
-export function buildPlaywrightProxy(): { server: string } | undefined {
-  const proxyUrl = process.env.SOCKS5_PROXY_URL;
-  if (!proxyUrl) return undefined;
-
-  try {
-    const parsed = new URL(proxyUrl);
-    // Strip credentials — Chromium cannot handle SOCKS5 auth
-    return {
-      server: `socks5://${parsed.hostname}:${parsed.port}`,
-    };
-  } catch {
-    console.error("[proxy] Failed to parse SOCKS5_PROXY_URL:", proxyUrl);
+export function getRandomPlaywrightProxy(): { server: string } | undefined {
+  const urls = getAllProxyUrls();
+  if (urls.length === 0) {
+    console.warn("[proxy] No SOCKS5 proxy configured — using direct connection");
     return undefined;
   }
+
+  const url = urls[Math.floor(Math.random() * urls.length)]!;
+  try {
+    const parsed = new URL(url);
+    return { server: `socks5://${parsed.hostname}:${parsed.port}` };
+  } catch {
+    console.error("[proxy] Failed to parse proxy URL:", url);
+    return undefined;
+  }
+}
+
+/**
+ * Returns a SocksProxyAgent for a randomly selected proxy.
+ * Use with node-fetch / undici for non-browser outbound requests.
+ */
+export function getKoreanProxyAgent(): SocksProxyAgent | null {
+  const urls = getAllProxyUrls();
+  if (urls.length === 0) return null;
+  const url = urls[Math.floor(Math.random() * urls.length)]!;
+  return new SocksProxyAgent(url);
+}
+
+/**
+ * @deprecated Use getRandomPlaywrightProxy() instead.
+ * Kept for backward compatibility.
+ */
+export function buildPlaywrightProxy(): { server: string } | undefined {
+  return getRandomPlaywrightProxy();
 }
 
 /**
  * List of Korean carrier hostnames that require proxy access from outside Korea.
  */
 export const KOREAN_CARRIER_HOSTS = [
+  "accounts.kt.com",
   "m.kt.com",
   "www.kt.com",
   "pass.kt.com",
+  "hauth.kt.com",
   "www.tworld.co.kr",
   "m.tworld.co.kr",
+  "auth.skt-id.co.kr",
   "www.lguplus.com",
   "m.lguplus.com",
   "pass.uplus.co.kr",

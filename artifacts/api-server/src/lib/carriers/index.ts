@@ -1,35 +1,51 @@
 /**
  * Carrier dispatcher + in-memory live-session store.
  *
+ * Primary automation: ktAccountsAutomation — targets accounts.kt.com/identify/personal
+ * which is a unified KT portal with a carrier dropdown supporting all carriers
+ * (KT, SKT, LGU+, and their MVNO variants).
+ *
+ * Fallback automations (carrier-specific pages, kept for resilience):
+ *   kt/kt_mvno   → ktAutomation    (hauth.kt.com)
+ *   skt/skt_mvno → sktAutomation   (auth.skt-id.co.kr)
+ *   lgu/lgu_mvno → lguAutomation   (lguplus.com)
+ *
  * Playwright Page objects cannot be serialised to the DB. We keep a
- * Map<sessionId, LiveCarrierSession> in process memory.  Session metadata
+ * Map<sessionId, LiveCarrierSession> in process memory. Session metadata
  * (status, carrier, phone last-4, expiry) is also persisted in the DB so
- * that /status queries work even without an in-memory entry (e.g., after
- * restart the DB shows it as expired).
+ * that /status queries work even without an in-memory entry.
  *
- * MVNO variants delegate to the base carrier automations:
- *   kt_mvno → ktAutomation (same hauth.kt.com flow)
- *   skt_mvno → sktAutomation
- *   lgu_mvno → lguAutomation
+ * Proxy: each new browser context randomly picks one of the configured
+ * SOCKS5_PROXY_URL, SOCKS5_PROXY_URL2, … proxies (see browser-pool.ts).
  *
- * Cleanup: a 60-second interval closes browser contexts for any session
- * whose expiresAt has passed.
+ * Cleanup: a 60-second interval closes browser contexts for expired sessions.
  */
 
 import type { Page } from "playwright";
 import type { CarrierCode, CarrierAutomation, CarrierRequestParams, LiveCarrierSession } from "./types";
+import { ktAccountsAutomation } from "./kt_accounts";
 import { ktAutomation } from "./kt";
 import { sktAutomation } from "./skt";
 import { lguAutomation } from "./lgu";
 import { logger } from "../logger";
 
-const AUTOMATIONS: Record<CarrierCode, CarrierAutomation> = {
+/**
+ * Primary automation for all carriers — the accounts.kt.com unified portal
+ * has a carrier dropdown that handles KT, SKT, LGU+, and all MVNO variants.
+ */
+const PRIMARY_AUTOMATION: CarrierAutomation = ktAccountsAutomation;
+
+/**
+ * Fallback automations for each carrier-specific page.
+ * Used when the primary fails (e.g. accounts.kt.com is unreachable).
+ */
+const FALLBACK_AUTOMATIONS: Record<CarrierCode, CarrierAutomation> = {
   kt:       ktAutomation,
   skt:      sktAutomation,
   lgu:      lguAutomation,
-  kt_mvno:  ktAutomation,   // delegates to KT base automation
-  skt_mvno: sktAutomation,  // delegates to SKT base automation
-  lgu_mvno: lguAutomation,  // delegates to LGU+ base automation
+  kt_mvno:  ktAutomation,
+  skt_mvno: sktAutomation,
+  lgu_mvno: lguAutomation,
 };
 
 const SESSION_TTL_MS = 5 * 60 * 1000; // 5 minutes
@@ -55,24 +71,42 @@ export function removeLiveSession(sessionId: string): void {
 /**
  * Launch OTP flow for a carrier and return the live session.
  *
- * @param onOtpDispatched  Called immediately after OTP SMS is dispatched
- *   (i.e., after requestOtp succeeds). Use this to persist the
- *   awaiting_otp state to the DB before the promise settles.
+ * Tries the primary (accounts.kt.com) automation first.
+ * Falls back to the carrier-specific automation on failure.
+ *
+ * @param onOtpDispatched  Called immediately after OTP SMS is dispatched.
+ *   Use this to persist the awaiting_otp state to the DB before the
+ *   promise settles.
  */
 export async function startCarrierVerification(
   sessionId: string,
   params: CarrierRequestParams,
   onOtpDispatched: (sessionId: string) => Promise<void>,
 ): Promise<LiveCarrierSession> {
-  const automation = AUTOMATIONS[params.carrier];
-  if (!automation) {
-    throw new Error(`Unsupported carrier: ${params.carrier}`);
+  const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+
+  let page: import("playwright").Page;
+  let context: import("playwright").BrowserContext;
+
+  // Try primary automation
+  try {
+    ({ page, context } = await PRIMARY_AUTOMATION.requestOtp(params));
+    logger.info({ sessionId, carrier: params.carrier }, "OTP dispatched via primary (accounts.kt.com)");
+  } catch (primaryErr) {
+    const primaryMsg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+    logger.warn(
+      { sessionId, carrier: params.carrier, err: primaryMsg },
+      "Primary automation failed — falling back to carrier-specific page",
+    );
+
+    const fallback = FALLBACK_AUTOMATIONS[params.carrier];
+    if (!fallback) throw primaryErr;
+
+    ({ page, context } = await fallback.requestOtp(params));
+    logger.info({ sessionId, carrier: params.carrier }, "OTP dispatched via fallback automation");
   }
 
-  const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
-  const { page, context } = await automation.requestOtp(params);
-
-  // Persist awaiting_otp state to DB before storing in memory
+  // Persist awaiting_otp state to DB
   await onOtpDispatched(sessionId).catch((err) => {
     logger.warn({ sessionId, err }, "DB update for awaiting_otp failed — proceeding anyway");
   });
@@ -107,8 +141,13 @@ export async function confirmCarrierVerification(
     throw new Error("SESSION_EXPIRED");
   }
 
-  const automation = AUTOMATIONS[session.carrier];
-  const verified = await automation.confirmOtp(session.page as Page, code);
+  // Use primary automation's confirmOtp (same page is kept alive)
+  const verified = await PRIMARY_AUTOMATION.confirmOtp(session.page as Page, code).catch(async (err) => {
+    // If primary confirm fails for some reason, try fallback's confirmOtp
+    logger.warn({ sessionId, err: err?.message }, "Primary confirmOtp threw — trying fallback");
+    const fallback = FALLBACK_AUTOMATIONS[session.carrier];
+    return fallback.confirmOtp(session.page as Page, code);
+  });
 
   session.status = verified ? "verified" : "failed";
   if (!verified) {
