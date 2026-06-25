@@ -562,6 +562,11 @@ export const ktAccountsAutomation: CarrierAutomation = {
   },
 
   async confirmOtp(page: Page, code: string): Promise<boolean> {
+    // Snapshot URL before OTP entry so we can detect real navigation later.
+    // The portal may already be on /identify/auth (OTP entry page) — we should
+    // not treat that pre-existing URL as a success signal.
+    const urlBefore = page.url();
+
     // Fill OTP field (real KT placeholder is "6자리 숫자를 입력해주세요")
     await fillField(page, [
       "input[name='authNum']",
@@ -578,56 +583,80 @@ export const ktAccountsAutomation: CarrierAutomation = {
       "[class*='cert'] input",
     ], code);
 
-    // Click confirm
-    await clickButton(page, [
-      "button:has-text('확인')",
-      "button:has-text('인증 확인')",
-      "button:has-text('인증확인')",
-      "button:has-text('확인하기')",
-      "button[id*='confirm']",
-      "button[id*='Confirm']",
-      "button[id*='verify']",
-      "button[id*='Verify']",
-      ".btn-confirm",
-      "#confirmBtn",
-      "#verifyBtn",
-    ]);
+    // Brief pause — KT /identify/auth auto-confirms as soon as 6 digits are
+    // typed (no explicit button). Other portal variants require a button click.
+    await page.waitForTimeout(1_000);
 
-    // Wait for page reaction
-    await page.waitForTimeout(2_500);
+    // Attempt confirm button — NON-FATAL. If the portal auto-confirmed already
+    // (e.g. the /identify/auth flow that shows "인증되었습니다" on input), there
+    // is no button and that is fine. Swallow the PAGE_CHANGED error.
+    try {
+      await clickButton(page, [
+        "button:has-text('확인')",
+        "button:has-text('인증 확인')",
+        "button:has-text('인증확인')",
+        "button:has-text('확인하기')",
+        "button[id*='confirm']",
+        "button[id*='Confirm']",
+        "button[id*='verify']",
+        "button[id*='Verify']",
+        ".btn-confirm",
+        "#confirmBtn",
+        "#verifyBtn",
+      ]);
+    } catch {
+      // No explicit confirm button — auto-submit portal; fall through to result check.
+      logger.debug({ url: page.url() }, "confirmOtp: no confirm button found (auto-submit portal)");
+    }
 
-    // Check for success: URL change, success text, or redirect
+    // Wait for the page to react (success text appear or navigation)
+    await page.waitForTimeout(2_000);
+
     const currentUrl = page.url();
-    const isRedirected =
-      !currentUrl.includes("/identify/personal") ||
+
+    // Success: navigated to a recognisable completion page
+    const navigatedAway = currentUrl !== urlBefore;
+    const isCompletionUrl =
       currentUrl.includes("/identify/complete") ||
       currentUrl.includes("/identify/success") ||
       currentUrl.includes("/identify/result");
+    // Treat navigation away from the personal/auth pages as success only if we
+    // ended up somewhere other than the two known entry pages.
+    const isSuccessUrl =
+      isCompletionUrl ||
+      (navigatedAway &&
+        !currentUrl.includes("/identify/personal") &&
+        !currentUrl.includes("/identify/auth"));
 
-    if (isRedirected) {
+    if (isSuccessUrl) {
       logger.info({ url: currentUrl }, "KT accounts: verification redirected — success");
       return true;
     }
 
+    // Success: confirmation text visible on the page (covers auto-confirm that
+    // stays on the same URL, e.g. "인증되었습니다" on /identify/auth)
     const bodyText = await page.locator("body").innerText().catch(() => "");
     if (
+      bodyText.includes("인증되었습니다") ||
       bodyText.includes("본인인증이 완료") ||
       bodyText.includes("인증이 완료") ||
-      bodyText.includes("인증되었습니다") ||
       bodyText.includes("완료되었습니다") ||
-      bodyText.includes("성공") ||
-      bodyText.includes("인증 성공")
+      bodyText.includes("인증 성공") ||
+      bodyText.includes("성공적으로 인증")
     ) {
+      logger.info({ url: currentUrl }, "KT accounts: verification confirmed by success text");
       return true;
     }
 
+    // Failure: explicit error text
     if (
       bodyText.includes("인증번호가 올바르지") ||
       bodyText.includes("인증번호를 확인") ||
       bodyText.includes("일치하지 않습니다") ||
       bodyText.includes("유효하지 않") ||
-      bodyText.includes("오류")
+      bodyText.includes("오류가 발생")
     ) {
+      logger.warn({ url: currentUrl }, "KT accounts: OTP confirmation failed (error text)");
       return false;
     }
 
@@ -637,7 +666,7 @@ export const ktAccountsAutomation: CarrierAutomation = {
       .count();
     if (errorCount > 0) return false;
 
-    // Default: assume success if no error was detected
+    // Default: no error detected — assume success
     return true;
   },
 };
