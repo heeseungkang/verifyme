@@ -24,6 +24,17 @@ export interface CarrierRequestParams {
   genderDigit?: string;
 }
 
+/**
+ * Optional progress hooks passed into requestOtp so the live screenshot store
+ * can attach to the page and surface step labels for the dashboard test panel.
+ */
+export interface RequestOtpHooks {
+  /** Called once the Playwright page is created, before navigation. */
+  onPage?: (page: Page) => void;
+  /** Called at key milestones with a human-readable (Korean) progress label. */
+  setStep?: (step: string) => void;
+}
+
 export interface CarrierAutomation {
   carrier: CarrierCode;
   /**
@@ -31,7 +42,7 @@ export interface CarrierAutomation {
    * and trigger OTP SMS dispatch. Returns the Playwright page object that
    * must be kept alive until confirmOtp is called.
    */
-  requestOtp(params: CarrierRequestParams): Promise<{
+  requestOtp(params: CarrierRequestParams, hooks?: RequestOtpHooks): Promise<{
     page: Page;
     context: BrowserContext;
   }>;

@@ -1,1 +1,2 @@
 - [Orval codegen duplicate export fix](orval-codegen-fix.md) — codegen script must patch api-zod/src/index.ts after orval runs to avoid TS2308 ambiguity.
+- [Chromium SOCKS5 auth workaround](chromium-socks5-auth.md) — Chromium can't do SOCKS5 auth; route it through a local proxy-chain HTTP forwarder over the authed SOCKS5 upstream.

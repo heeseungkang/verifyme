@@ -22,12 +22,13 @@
  */
 
 import type { Page } from "playwright";
-import type { CarrierCode, CarrierAutomation, CarrierRequestParams, LiveCarrierSession } from "./types";
+import type { CarrierCode, CarrierAutomation, CarrierRequestParams, LiveCarrierSession, RequestOtpHooks } from "./types";
 import { ktAccountsAutomation } from "./kt_accounts";
 import { ktAutomation } from "./kt";
 import { sktAutomation } from "./skt";
 import { lguAutomation } from "./lgu";
 import { logger } from "../logger";
+import { startCapture, setStep, stopCapture } from "../carrier-shots";
 
 /**
  * Primary automation for all carriers — the unified portal
@@ -61,6 +62,7 @@ export function setLiveSession(sessionId: string, session: LiveCarrierSession): 
 }
 
 export function removeLiveSession(sessionId: string): void {
+  stopCapture(sessionId);
   const s = liveSessions.get(sessionId);
   if (s) {
     s.context.close().catch(() => {});
@@ -85,12 +87,19 @@ export async function startCarrierVerification(
 ): Promise<LiveCarrierSession> {
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
 
+  // Live screenshot hooks — attach the page to the capture store and surface
+  // progress labels so the dashboard test panel can watch in real time.
+  const hooks: RequestOtpHooks = {
+    onPage: (p) => startCapture(sessionId, p),
+    setStep: (step) => setStep(sessionId, step),
+  };
+
   let page: import("playwright").Page;
   let context: import("playwright").BrowserContext;
 
   // Try primary automation
   try {
-    ({ page, context } = await PRIMARY_AUTOMATION.requestOtp(params));
+    ({ page, context } = await PRIMARY_AUTOMATION.requestOtp(params, hooks));
     logger.info({ sessionId, carrier: params.carrier }, "OTP dispatched via primary automation");
   } catch (primaryErr) {
     const primaryMsg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
@@ -102,7 +111,8 @@ export async function startCarrierVerification(
     const fallback = FALLBACK_AUTOMATIONS[params.carrier];
     if (!fallback) throw primaryErr;
 
-    ({ page, context } = await fallback.requestOtp(params));
+    setStep(sessionId, "대체 인증 경로로 재시도 중");
+    ({ page, context } = await fallback.requestOtp(params, hooks));
     logger.info({ sessionId, carrier: params.carrier }, "OTP dispatched via fallback automation");
   }
 
@@ -153,6 +163,8 @@ export async function confirmCarrierVerification(
   if (!verified) {
     session.error = "OTP verification failed";
   }
+
+  stopCapture(sessionId, verified ? "본인인증 완료" : "인증번호 불일치");
 
   setTimeout(() => removeLiveSession(sessionId), 30_000);
 

@@ -8,7 +8,7 @@
  */
 
 import type { Page, BrowserContext } from "playwright";
-import type { CarrierAutomation, CarrierRequestParams } from "./types";
+import type { CarrierAutomation, CarrierRequestParams, RequestOtpHooks } from "./types";
 import { browserPool } from "../browser-pool";
 import { logger } from "../logger";
 
@@ -57,11 +57,13 @@ async function clickButton(page: Page, selectorList: string[]): Promise<void> {
 export const sktAutomation: CarrierAutomation = {
   carrier: "skt",
 
-  async requestOtp(params: CarrierRequestParams) {
+  async requestOtp(params: CarrierRequestParams, hooks?: RequestOtpHooks) {
     const { page, context } = await browserPool.newPage();
+    hooks?.onPage?.(page);
 
     try {
       logger.info({ carrier: "skt", phone: params.phone.slice(-4) }, "Navigating to SKT auth page");
+      hooks?.setStep?.("SKT 인증 페이지 접속 중");
       await page.goto(SKT_AUTH_URL, { timeout: NAV_TIMEOUT, waitUntil: "domcontentloaded" });
 
       if ((await page.$(".captcha")) || (await page.$(".g-recaptcha"))) {

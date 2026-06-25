@@ -20,7 +20,7 @@
  */
 
 import type { Page, BrowserContext } from "playwright";
-import type { CarrierAutomation, CarrierRequestParams, CarrierCode } from "./types";
+import type { CarrierAutomation, CarrierRequestParams, CarrierCode, RequestOtpHooks } from "./types";
 import { browserPool } from "../browser-pool";
 import { logger } from "../logger";
 
@@ -236,8 +236,12 @@ async function checkAllAgreements(page: Page): Promise<void> {
 export const ktAccountsAutomation: CarrierAutomation = {
   carrier: "kt" as CarrierCode,
 
-  async requestOtp(params: CarrierRequestParams): Promise<{ page: Page; context: BrowserContext }> {
+  async requestOtp(
+    params: CarrierRequestParams,
+    hooks?: RequestOtpHooks,
+  ): Promise<{ page: Page; context: BrowserContext }> {
     const { page, context } = await browserPool.newPage();
+    hooks?.onPage?.(page);
     const genderDigit = params.genderDigit ?? "1";
 
     try {
@@ -246,6 +250,7 @@ export const ktAccountsAutomation: CarrierAutomation = {
         "Navigating to unified carrier portal",
       );
 
+      hooks?.setStep?.("인증 페이지 접속 중");
       await page.goto(KT_ACCOUNTS_URL, {
         timeout: NAV_TIMEOUT,
         waitUntil: "domcontentloaded",
@@ -263,6 +268,7 @@ export const ktAccountsAutomation: CarrierAutomation = {
       // ------------------------------------------------------------------
       // 1. 이름 입력
       // ------------------------------------------------------------------
+      hooks?.setStep?.("개인정보 입력 중");
       await fillField(page, [
         "input[name='userName']",
         "input[name='name']",
@@ -307,6 +313,7 @@ export const ktAccountsAutomation: CarrierAutomation = {
       // ------------------------------------------------------------------
       // 4. 통신사 드롭다운 선택
       // ------------------------------------------------------------------
+      hooks?.setStep?.("통신사 선택 중");
       await selectCarrier(page, params.carrier);
 
       // ------------------------------------------------------------------
@@ -335,6 +342,7 @@ export const ktAccountsAutomation: CarrierAutomation = {
       // ------------------------------------------------------------------
       // 7. 인증번호 받기 클릭
       // ------------------------------------------------------------------
+      hooks?.setStep?.("인증번호 요청 중");
       await clickButton(page, [
         "button:has-text('인증번호 받기')",
         "button:has-text('인증번호 발송')",
@@ -372,6 +380,7 @@ export const ktAccountsAutomation: CarrierAutomation = {
       });
 
       logger.info({ carrier: params.carrier, otpSelector }, "OTP dispatched — awaiting user input");
+      hooks?.setStep?.("인증번호 발송 완료 — OTP 입력 대기");
       return { page, context };
     } catch (err) {
       await context.close().catch(() => {});

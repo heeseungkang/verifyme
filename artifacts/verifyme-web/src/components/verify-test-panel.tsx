@@ -150,6 +150,36 @@ function Countdown({ expiresAt }: { expiresAt: Date }) {
 }
 
 // ---------------------------------------------------------------------------
+// LiveShot — live screenshot viewer of the carrier automation
+// ---------------------------------------------------------------------------
+function LiveShot({ image, step }: { image: string | null; step: string | null }) {
+  return (
+    <div className="rounded-lg border border-border overflow-hidden">
+      <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-muted/50 border-b border-border">
+        <span className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
+          <span className="relative flex h-2 w-2">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
+            <span className="relative inline-flex rounded-full h-2 w-2 bg-red-500" />
+          </span>
+          실시간 자동화 화면
+        </span>
+        {step && <span className="text-xs text-muted-foreground truncate">{step}</span>}
+      </div>
+      <div className="aspect-[16/10] flex items-center justify-center bg-black">
+        {image ? (
+          <img src={image} alt="자동화 진행 화면" className="w-full h-full object-contain" />
+        ) : (
+          <div className="flex flex-col items-center gap-2 text-muted-foreground">
+            <Loader2 className="h-5 w-5 animate-spin" />
+            <span className="text-xs">화면 캡처를 기다리는 중…</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // PhoneInput — shared input area for SMS/email
 // ---------------------------------------------------------------------------
 function PhoneInput({
@@ -237,7 +267,13 @@ function CarrierTestPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<str
   });
   const [otp, setOtp] = useState("");
   const [phase, setPhase] = useState<CarrierPhase>({ kind: "idle" });
+  const [shot, setShot] = useState<{ image: string | null; step: string | null; done: boolean }>({
+    image: null,
+    step: null,
+    done: false,
+  });
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const shotRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const stopPolling = useCallback(() => {
     if (pollRef.current) {
@@ -246,13 +282,50 @@ function CarrierTestPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<str
     }
   }, []);
 
-  useEffect(() => () => stopPolling(), [stopPolling]);
+  const stopShotPolling = useCallback(() => {
+    if (shotRef.current) {
+      clearInterval(shotRef.current);
+      shotRef.current = null;
+    }
+  }, []);
+
+  // Poll the live automation screenshot so the user can watch progress.
+  const startShotPolling = useCallback(
+    (sessionId: string, authHeaders: Record<string, string>) => {
+      stopShotPolling();
+      const poll = async () => {
+        try {
+          const data = await apiFetch<{ image: string | null; step: string | null; done: boolean }>(
+            `/api/v1/verify/carrier/screenshot/${sessionId}`,
+            { headers: authHeaders },
+          );
+          setShot({ image: data.image, step: data.step, done: data.done });
+          if (data.done) stopShotPolling();
+        } catch {
+          // transient — keep polling
+        }
+      };
+      void poll();
+      shotRef.current = setInterval(() => void poll(), 1200);
+    },
+    [stopShotPolling],
+  );
+
+  useEffect(
+    () => () => {
+      stopPolling();
+      stopShotPolling();
+    },
+    [stopPolling, stopShotPolling],
+  );
 
   const handleReset = useCallback(() => {
     stopPolling();
+    stopShotPolling();
+    setShot({ image: null, step: null, done: false });
     setPhase({ kind: "idle" });
     setOtp("");
-  }, [stopPolling]);
+  }, [stopPolling, stopShotPolling]);
 
   const startVerify = useCallback(async () => {
     const authHeaders = getAuthHeaders();
@@ -279,6 +352,10 @@ function CarrierTestPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<str
       const expiresAt = new Date(res.expiresAt);
       setPhase({ kind: "waiting_automation", sessionId: res.sessionId, expiresAt });
 
+      // Start live screenshot polling so the user can watch the automation.
+      setShot({ image: null, step: "준비 중", done: false });
+      startShotPolling(res.sessionId, authHeaders);
+
       // Poll until automation reaches awaiting_otp
       pollRef.current = setInterval(async () => {
         try {
@@ -292,9 +369,11 @@ function CarrierTestPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<str
             setPhase({ kind: "awaiting_otp", sessionId: res.sessionId, expiresAt });
           } else if (status.status === "failed") {
             stopPolling();
+            stopShotPolling();
             setPhase({ kind: "failed", reason: "통신사 인증 자동화에 실패했습니다. 다시 시도해주세요." });
           } else if (status.status === "expired" || new Date() > expiresAt) {
             stopPolling();
+            stopShotPolling();
             setPhase({ kind: "expired" });
           }
         } catch {
@@ -303,15 +382,17 @@ function CarrierTestPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<str
       }, 2000);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "알 수 없는 오류가 발생했습니다";
+      stopShotPolling();
       setPhase({ kind: "error", message: msg });
     }
-  }, [form, getAuthHeaders, stopPolling]);
+  }, [form, getAuthHeaders, stopPolling, startShotPolling, stopShotPolling]);
 
   const confirmOtp = useCallback(async () => {
     if (phase.kind !== "awaiting_otp") return;
     const authHeaders = getAuthHeaders();
     if (!authHeaders) return;
 
+    stopShotPolling();
     setPhase({ kind: "confirming", sessionId: phase.sessionId });
 
     try {
@@ -333,7 +414,7 @@ function CarrierTestPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<str
       const msg = err instanceof Error ? err.message : "확인 중 오류가 발생했습니다";
       setPhase({ kind: "error", message: msg });
     }
-  }, [phase, otp, getAuthHeaders]);
+  }, [phase, otp, getAuthHeaders, stopShotPolling]);
 
   const isBusy =
     phase.kind === "requesting" ||
@@ -482,6 +563,7 @@ function CarrierTestPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<str
             통신사 인증 페이지에서 정보를 입력하고 인증번호를 발송하고 있습니다.
             잠시 기다려주세요.
           </p>
+          <LiveShot image={shot.image} step={shot.step} />
         </div>
       )}
 
@@ -493,6 +575,7 @@ function CarrierTestPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<str
             <span className="text-sm font-medium text-primary">인증번호가 발송되었습니다</span>
             <Countdown expiresAt={phase.expiresAt} />
           </div>
+          {shot.image && <LiveShot image={shot.image} step={shot.step} />}
           <p className="text-sm text-muted-foreground">
             <span className="font-mono font-semibold text-foreground">{form.phone}</span> 으로
             받은 인증번호를 아래에 입력하세요.
@@ -576,6 +659,7 @@ function CarrierTestPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<str
             <span className="font-medium text-destructive">인증 실패</span>
           </div>
           <p className="text-sm text-muted-foreground">{phase.reason}</p>
+          {shot.image && <LiveShot image={shot.image} step={shot.step} />}
           <Button variant="outline" size="sm" onClick={handleReset} className="gap-1.5">
             <RefreshCw className="h-3.5 w-3.5" />
             다시 시도

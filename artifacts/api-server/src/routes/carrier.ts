@@ -20,6 +20,7 @@ import {
   confirmCarrierVerification,
   getLiveSession,
 } from "../lib/carriers/index";
+import { getLatestShot, stopCapture } from "../lib/carrier-shots";
 import { logger } from "../lib/logger";
 
 const router = Router();
@@ -94,6 +95,8 @@ router.post(
         (errMsg.includes("CAPTCHA") ? "CAPTCHA" : "AUTOMATION_ERROR");
 
       logger.error({ sessionId, carrier, code, errMsg }, "Carrier automation failed");
+
+      stopCapture(sessionId, "인증 실패");
 
       await db
         .update(verificationSessionsTable)
@@ -173,6 +176,52 @@ router.get(
 );
 
 // ---------------------------------------------------------------------------
+// GET /v1/verify/carrier/screenshot/:sessionId
+// Live screenshot of the in-progress automation (for the dashboard test panel).
+// Returns the latest captured frame as a base64 data URL plus a progress label.
+// Frames may contain PII, so the same ownership check as /status applies.
+// ---------------------------------------------------------------------------
+router.get(
+  "/v1/verify/carrier/screenshot/:sessionId",
+  requireApiKey("carrier"),
+  async (req: ApiKeyRequest, res) => {
+    const sessionId = String(req.params["sessionId"] ?? "");
+    if (!sessionId.match(/^[0-9a-f-]{36}$/i)) {
+      res.status(400).json({ error: "Invalid sessionId" });
+      return;
+    }
+
+    const [dbSession] = await db
+      .select()
+      .from(verificationSessionsTable)
+      .where(eq(verificationSessionsTable.id, sessionId))
+      .limit(1);
+
+    if (!dbSession) {
+      res.status(404).json({ error: "Session not found" });
+      return;
+    }
+    if (dbSession.userId !== req.apiUserId!) {
+      res.status(403).json({ error: "Forbidden" });
+      return;
+    }
+
+    // Frames contain user PII — never let a proxy or browser cache them.
+    res.set("Cache-Control", "no-store");
+    res.set("Pragma", "no-cache");
+
+    const shot = getLatestShot(sessionId);
+    res.json({
+      sessionId,
+      image: shot?.dataUrl ?? null,
+      step: shot?.step ?? null,
+      done: shot?.done ?? false,
+      updatedAt: shot?.updatedAt ?? null,
+    });
+  },
+);
+
+// ---------------------------------------------------------------------------
 // POST /v1/verify/carrier/confirm
 // ---------------------------------------------------------------------------
 router.post(
@@ -237,7 +286,10 @@ router.post(
         res.status(410).json({ error: "Session expired" });
         return;
       }
-      // Automation-level error (not OTP mismatch)
+      // Automation-level error (not OTP mismatch). confirmCarrierVerification
+      // skips its own stopCapture when confirmOtp throws, so stop it here to
+      // avoid the live capture leaking until session expiry.
+      stopCapture(sessionId, "인증 실패");
       errorCode = msg;
       isAutomationError = true;
       verified = false;

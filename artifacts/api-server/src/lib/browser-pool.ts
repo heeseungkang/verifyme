@@ -1,7 +1,7 @@
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { execSync } from "child_process";
 import { logger } from "./logger";
-import { getRandomPlaywrightProxy } from "./proxy";
+import { initLocalProxies, getRandomLocalProxy } from "./local-proxy";
 
 function findChromiumPath(): string {
   const envPath = process.env.CHROMIUM_PATH || process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
@@ -65,13 +65,17 @@ class BrowserPool {
   async newContext(proxy?: { server: string; username?: string; password?: string } | null): Promise<BrowserContext> {
     const browser = await this.getBrowser();
 
-    // undefined = auto-pick; null = force direct; explicit object = use that proxy
-    const proxyConfig = proxy === undefined ? getRandomPlaywrightProxy() : proxy ?? undefined;
+    // Ensure local SOCKS5 forwarders are up before picking a proxy. Idempotent.
+    await initLocalProxies();
+
+    // undefined = auto-pick a local forwarder; null = force direct;
+    // explicit object = use that proxy as-is.
+    const proxyConfig = proxy === undefined ? getRandomLocalProxy() : proxy ?? undefined;
 
     if (proxyConfig) {
       logger.info(
-        { server: proxyConfig.server, hasCredentials: !!(proxyConfig.username) },
-        "Using SOCKS5 proxy for new browser context",
+        { server: proxyConfig.server },
+        "Using local SOCKS5 forwarder for new browser context",
       );
     } else {
       logger.warn("No SOCKS5 proxy configured — browser will use direct connection");
