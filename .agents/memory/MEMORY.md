@@ -1,2 +1,3 @@
 - [Orval codegen duplicate export fix](orval-codegen-fix.md) — codegen script must patch api-zod/src/index.ts after orval runs to avoid TS2308 ambiguity.
 - [Chromium SOCKS5 auth workaround](chromium-socks5-auth.md) — Chromium can't do SOCKS5 auth; route it through a local proxy-chain HTTP forwarder over the authed SOCKS5 upstream.
+- [KT 통합 포털 실제 DOM 구조](kt-portal-dom.md) — 주민번호=rrn(단일필드), 전화=phoneNumber, 통신사=hidden select(KTF/SKT/LGT/KTM/SKM/LGM).

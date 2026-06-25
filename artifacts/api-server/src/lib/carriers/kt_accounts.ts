@@ -1,19 +1,18 @@
 /**
  * KT 계정 포털 본인인증 자동화
  *
- * 대상: KT 통합 본인인증 포털
+ * 대상: KT 통합 본인인증 포털 (accounts.kt.com/identify/personal)
  *
  * 모든 통신사 지원 (통신사 드롭다운 선택):
  *   kt, skt, lgu, kt_mvno, skt_mvno, lgu_mvno
  *
- * 입력 순서:
- *   1. 이름
- *   2. 주민번호 앞 6자리 (birthdate YYMMDD)
- *   3. 주민번호 뒤 1자리 (genderDigit, 기본값 "1")
- *   4. 통신사 드롭다운 선택
- *   5. 휴대폰 번호
- *   6. 모두 동의하기 체크
- *   7. 인증번호 받기 클릭 → OTP 입력란 대기
+ * 입력 순서 (현재 페이지 DOM 기준):
+ *   1. 이름        → input[name='name']
+ *   2. 주민등록번호 → input[name='rrn']  (단일 통합 필드: "YYMMDD-G" 형식)
+ *   3. 통신사       → hidden select (KTF/SKT/LGT/KTM/SKM/LGM)
+ *   4. 휴대폰 번호  → input[name='phoneNumber']
+ *   5. 모두 동의하기 체크
+ *   6. 인증번호 받기 클릭 → OTP 입력란 대기
  *
  * NOTE: 셀렉터는 KT 페이지 업데이트 시 변경될 수 있습니다.
  *       페이지가 변경된 경우 CAPTCHA / PAGE_CHANGED 에러로 처리됩니다.
@@ -26,16 +25,30 @@ import { logger } from "../logger";
 
 const KT_ACCOUNTS_URL = "https://accounts.kt.com/identify/personal";
 const NAV_TIMEOUT = 45_000;
-const ACT_TIMEOUT = 10_000;
+const ACT_TIMEOUT = 5_000;   // Per-selector probe timeout — keep short for fast fallthrough
+const FILL_TIMEOUT = 8_000;  // Timeout for fields we know should exist
 
 /** Maps our carrier codes to the option text shown in the dropdown. */
 const CARRIER_OPTION_TEXTS: Record<CarrierCode, string[]> = {
   kt:       ["KT", "KT(전체)", "케이티"],
-  skt:      ["SKT", "SK텔레콤", "SKT(전체)"],
+  skt:      ["SKT", "SK텔레콤", "SKT(전체)", "SKT 알뜰폰"],
   lgu:      ["LG U+", "LGU+", "LG유플러스"],
-  kt_mvno:  ["KT알뜰폰", "KT MVNO", "KT 알뜰폰"],
-  skt_mvno: ["SKT알뜰폰", "SK텔레콤알뜰폰", "SKT 알뜰폰", "SK알뜰폰"],
-  lgu_mvno: ["LG U+알뜰폰", "LGU+알뜰폰", "LG U+ 알뜰폰", "LG유플러스알뜰폰"],
+  kt_mvno:  ["KT 알뜰폰", "KT알뜰폰", "KT MVNO"],
+  skt_mvno: ["SKT 알뜰폰", "SKT알뜰폰", "SK텔레콤알뜰폰", "SK알뜰폰"],
+  lgu_mvno: ["LG U+ 알뜰폰", "LGU+알뜰폰", "LG U+알뜰폰", "LG유플러스알뜰폰"],
+};
+
+/**
+ * Native <select> option values for the KT portal carrier dropdown.
+ * Confirmed from live DOM: select.hidden with options KTF/SKT/LGT/KTM/SKM/LGM.
+ */
+const CARRIER_VALUES: Record<CarrierCode, string> = {
+  kt:       "KTF",
+  skt:      "SKT",
+  lgu:      "LGT",
+  kt_mvno:  "KTM",
+  skt_mvno: "SKM",
+  lgu_mvno: "LGM",
 };
 
 export class KtAccountsError extends Error {
@@ -62,11 +75,16 @@ async function waitForAny(page: Page, selectors: string[], timeout = ACT_TIMEOUT
 }
 
 /** Fill a field using a prioritised selector list. */
-async function fillField(page: Page, selectors: string[], value: string): Promise<void> {
+async function fillField(
+  page: Page,
+  selectors: string[],
+  value: string,
+  timeout = ACT_TIMEOUT,
+): Promise<void> {
   for (const sel of selectors) {
     try {
       const el = page.locator(sel).first();
-      await el.waitFor({ state: "visible", timeout: ACT_TIMEOUT });
+      await el.waitFor({ state: "visible", timeout });
       await el.fill(value);
       return;
     } catch {
@@ -98,78 +116,76 @@ async function clickButton(page: Page, selectors: string[]): Promise<void> {
 }
 
 /**
- * Select a carrier from the dropdown.
- * Tries <select> first, then styled list items.
+ * Select a carrier from the KT portal dropdown.
+ *
+ * The page uses a hidden native <select> (class="hidden") backed by a React
+ * custom dropdown component. Strategy:
+ *   1. Set the native select value via page.evaluate (bypasses visibility) and
+ *      dispatch synthetic events — the fastest path when React listens to DOM.
+ *   2. Click the visible custom dropdown trigger and pick the option by text.
  */
 async function selectCarrier(page: Page, carrier: CarrierCode): Promise<void> {
+  const nativeValue = CARRIER_VALUES[carrier];
   const targetTexts = CARRIER_OPTION_TEXTS[carrier];
 
-  // 1. Try native <select> by option label
-  const selectSelectors = [
-    "select[name='telecom']",
-    "select[name='carrier']",
-    "select[name='mobileCarrier']",
-    "select[name='telco']",
-    "select[id*='telecom']",
-    "select[id*='carrier']",
-    "select[id*='mobile']",
-    "select[id*='telco']",
-    ".select-carrier select",
-    ".carrier-select select",
-  ];
-
-  for (const sel of selectSelectors) {
-    try {
-      const el = page.locator(sel).first();
-      await el.waitFor({ state: "visible", timeout: 3_000 });
-      for (const text of targetTexts) {
-        try {
-          await el.selectOption({ label: text });
-          logger.debug({ carrier, sel, text }, "Selected carrier via <select> label");
-          return;
-        } catch {
-          // try next label
-        }
-        try {
-          await el.selectOption({ value: text });
-          return;
-        } catch {
-          // try next
+  // 1. Set value on the hidden native <select> via evaluate
+  const ok = await page.evaluate(
+    ({ v, ts }) => {
+      const sel = document.querySelector("select") as HTMLSelectElement | null;
+      if (!sel) return false;
+      // Try by value
+      if (sel.querySelector(`option[value="${v}"]`)) {
+        sel.value = v;
+      } else {
+        // Try by option text
+        for (const opt of Array.from(sel.options)) {
+          if (ts.some((t: string) => opt.text.includes(t) || t.includes(opt.text.trim()))) {
+            sel.value = opt.value;
+            break;
+          }
         }
       }
-    } catch {
-      // try next selector
-    }
+      if (!sel.value) return false;
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+      sel.dispatchEvent(new Event("input", { bubbles: true }));
+      return true;
+    },
+    { v: nativeValue, ts: targetTexts },
+  );
+
+  if (ok) {
+    logger.debug({ carrier, nativeValue }, "Selected carrier via hidden native <select>");
+    // Brief wait for the React component to re-render after the event
+    await page.waitForTimeout(400);
+    return;
   }
 
-  // 2. Fallback: custom dropdown — click trigger, then pick list item by text
+  // 2. Fallback: click the visible custom dropdown trigger
   const triggerSelectors = [
-    "button[data-testid*='telecom']",
-    "button[class*='telecom']",
-    "button[class*='carrier']",
-    ".carrier-btn",
-    ".telecom-btn",
-    ".select-box button",
+    "[role='combobox']",
+    "[aria-haspopup='listbox']",
+    "[aria-haspopup='true']",
+    "button[class*='select']",
     "[class*='carrier'] button",
     "[class*='telecom'] button",
-    // Generic "통신사 선택" button
+    "button:has-text('KT')",
     "button:has-text('통신사')",
-    "div[class*='select']:has-text('통신사')",
+    "div[class*='select']:has-text('KT')",
   ];
 
   for (const triggerSel of triggerSelectors) {
     try {
-      const trigger = page.locator(triggerSel).first();
-      await trigger.waitFor({ state: "visible", timeout: 3_000 });
-      await trigger.click();
-      await page.waitForTimeout(300);
+      await page.locator(triggerSel).first().click({ timeout: 2_000 });
+      await page.waitForTimeout(400);
 
       for (const text of targetTexts) {
         try {
-          const item = page.locator(`li:has-text("${text}"), a:has-text("${text}"), option:has-text("${text}")`).first();
+          const item = page
+            .locator(`li:has-text("${text}"), [role='option']:has-text("${text}"), a:has-text("${text}")`)
+            .first();
           await item.waitFor({ state: "visible", timeout: 2_000 });
           await item.click();
-          logger.debug({ carrier, triggerSel, text }, "Selected carrier via custom dropdown");
+          logger.debug({ carrier, triggerSel, text }, "Selected carrier via custom dropdown click");
           return;
         } catch {
           // try next text
@@ -217,6 +233,9 @@ async function checkAllAgreements(page: Page): Promise<void> {
     "label:has-text('모두 동의')",
     "label:has-text('전체 동의')",
     "span:has-text('모두 동의하기')",
+    // The KT portal renders a styled toggle — also try clicking the toggle row
+    "[class*='agree'] button",
+    "button:has-text('모두 동의')",
   ];
   for (const sel of labelSelectors) {
     try {
@@ -256,70 +275,63 @@ export const ktAccountsAutomation: CarrierAutomation = {
         waitUntil: "domcontentloaded",
       });
 
-      // CAPTCHA guard
+      // Wait for the page to render (React hydration)
+      await page.waitForTimeout(2_000);
+
+      // CAPTCHA guard — visible iframe/widget only (invisible reCAPTCHA textarea is normal)
       const hasCaptcha =
-        (await page.$("iframe[src*='captcha']")) ||
-        (await page.$(".g-recaptcha")) ||
-        (await page.$("iframe[src*='recaptcha']"));
+        (await page.$("iframe[src*='captcha'][style*='display: block']")) ||
+        (await page.$(".g-recaptcha[style*='display: block']")) ||
+        (await page.$("iframe[src*='recaptcha'][style*='display: block']"));
       if (hasCaptcha) {
         throw new KtAccountsError("CAPTCHA detected on KT accounts page", "CAPTCHA");
       }
 
       // ------------------------------------------------------------------
-      // 1. 이름 입력
+      // 1. 이름 입력  (name / userName / 이름 placeholder)
       // ------------------------------------------------------------------
-      hooks?.setStep?.("개인정보 입력 중");
+      hooks?.setStep?.("이름 입력 중");
       await fillField(page, [
-        "input[name='userName']",
         "input[name='name']",
-        "input[id='userName']",
         "input[id='name']",
+        "input[name='userName']",
+        "input[id='userName']",
         "input[placeholder*='이름']",
         "input[placeholder*='성명']",
         ".inp-name input",
         "[class*='name'] input",
-      ], params.name);
+      ], params.name, FILL_TIMEOUT);
 
       // ------------------------------------------------------------------
-      // 2. 주민번호 앞 6자리 (birthdate: YYMMDD)
+      // 2. 주민등록번호 — 단일 통합 필드 "YYMMDD-G"
+      //    실제 DOM: input[name='rrn'], maxlength=10, type=text, text-transparent
       // ------------------------------------------------------------------
+      hooks?.setStep?.("주민등록번호 입력 중");
+      const rrnValue = `${params.birthdate}-${genderDigit}`;
       await fillField(page, [
-        "input[name='jumin1']",
-        "input[name='birth']",
-        "input[name='birthDay']",
-        "input[name='ssn1']",
-        "input[name='rrn1']",
-        "input[id='jumin1']",
-        "input[id='birth']",
-        "input[id='birthDay']",
+        "input[name='rrn']",
+        "input[id='rrn']",
         "input[placeholder*='생년월일']",
-        "input[placeholder*='주민번호 앞']",
-        "input[maxlength='6']",
-      ], params.birthdate);
+        "input[name='jumin']",
+        "input[id='jumin']",
+        "input[name='ssn']",
+        "input[id='ssn']",
+      ], rrnValue, FILL_TIMEOUT);
 
       // ------------------------------------------------------------------
-      // 3. 주민번호 뒤 1자리 (성별 코드)
-      // ------------------------------------------------------------------
-      await fillField(page, [
-        "input[name='jumin2']",
-        "input[name='ssn2']",
-        "input[name='rrn2']",
-        "input[id='jumin2']",
-        "input[placeholder*='뒷자리']",
-        "input[maxlength='1'][type='password']",
-        "input[maxlength='1'][type='text']",
-      ], genderDigit);
-
-      // ------------------------------------------------------------------
-      // 4. 통신사 드롭다운 선택
+      // 3. 통신사 드롭다운 선택
       // ------------------------------------------------------------------
       hooks?.setStep?.("통신사 선택 중");
       await selectCarrier(page, params.carrier);
 
       // ------------------------------------------------------------------
-      // 5. 휴대폰 번호 입력
+      // 4. 휴대폰 번호 입력  (실제 DOM: input[name='phoneNumber'])
       // ------------------------------------------------------------------
+      hooks?.setStep?.("휴대폰 번호 입력 중");
       await fillField(page, [
+        "input[name='phoneNumber']",
+        "input[id='phoneNumber']",
+        "input[placeholder*='숫자만 입력']",
         "input[name='phoneNum']",
         "input[name='mobileNo']",
         "input[name='mobile']",
@@ -331,16 +343,17 @@ export const ktAccountsAutomation: CarrierAutomation = {
         "input[placeholder*='휴대전화']",
         "[class*='phone'] input",
         "[class*='mobile'] input",
-      ], params.phone);
+      ], params.phone, FILL_TIMEOUT);
 
       // ------------------------------------------------------------------
-      // 6. 모두 동의하기 체크
+      // 5. 모두 동의하기 체크
       // ------------------------------------------------------------------
+      hooks?.setStep?.("동의 항목 선택 중");
       await checkAllAgreements(page);
-      await page.waitForTimeout(300);
+      await page.waitForTimeout(400);
 
       // ------------------------------------------------------------------
-      // 7. 인증번호 받기 클릭
+      // 6. 인증번호 받기 클릭
       // ------------------------------------------------------------------
       hooks?.setStep?.("인증번호 요청 중");
       await clickButton(page, [
@@ -358,7 +371,7 @@ export const ktAccountsAutomation: CarrierAutomation = {
       ]);
 
       // ------------------------------------------------------------------
-      // 8. OTP 입력란 대기
+      // 7. OTP 입력란 대기
       // ------------------------------------------------------------------
       const otpSelector = await waitForAny(page, [
         "input[name='authNum']",
