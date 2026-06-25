@@ -202,51 +202,53 @@ async function selectCarrier(page: Page, carrier: CarrierCode): Promise<void> {
   );
 }
 
+/**
+ * Click an element by matching its visible text content.
+ * Uses page.evaluate() — no timeout, instant DOM traversal.
+ * Returns true if an element was found and clicked.
+ */
+async function clickByText(page: Page, texts: string[], tags = "button,label,div,span,a,li,p"): Promise<boolean> {
+  return page.evaluate(
+    ({ texts, tags }) => {
+      const candidates = document.querySelectorAll<HTMLElement>(tags);
+      for (const el of candidates) {
+        const t = el.innerText?.trim() ?? "";
+        if (texts.some((target) => t === target || t.startsWith(target))) {
+          el.click();
+          return true;
+        }
+      }
+      return false;
+    },
+    { texts, tags },
+  );
+}
+
 /** Check the "모두 동의하기" checkbox (or each individual agreement). */
 async function checkAllAgreements(page: Page): Promise<void> {
-  const allAgreeSelectors = [
+  // Fast path: find by text content via evaluate — no timeout, instant
+  const clicked = await clickByText(page, ["모두 동의하기", "전체 동의하기", "모두동의", "전체동의"]);
+  if (clicked) {
+    logger.debug("Clicked 모두 동의하기 via evaluate");
+    return;
+  }
+
+  // Fallback: hidden checkbox via input selectors (short timeout)
+  const checkboxSelectors = [
     "input[id*='allAgree']",
     "input[id*='all_agree']",
     "input[id*='allCheck']",
-    "label:has-text('모두 동의') input",
-    "label:has-text('전체 동의') input",
     "input[type='checkbox'][id*='all']",
   ];
-
-  for (const sel of allAgreeSelectors) {
+  for (const sel of checkboxSelectors) {
     try {
       const el = page.locator(sel).first();
-      await el.waitFor({ state: "visible", timeout: ACT_TIMEOUT });
+      await el.waitFor({ state: "attached", timeout: 1_500 });
       const isChecked = await el.isChecked();
-      if (!isChecked) await el.click();
+      if (!isChecked) await el.click({ force: true });
       logger.debug({ sel }, "Checked all-agree checkbox");
       return;
-    } catch {
-      // try next
-    }
-  }
-
-  // Fallback: click the label if the checkbox is hidden
-  const labelSelectors = [
-    "label:has-text('모두 동의하기')",
-    "label:has-text('전체 동의하기')",
-    "label:has-text('모두 동의')",
-    "label:has-text('전체 동의')",
-    "span:has-text('모두 동의하기')",
-    // The KT portal renders a styled toggle — also try clicking the toggle row
-    "[class*='agree'] button",
-    "button:has-text('모두 동의')",
-  ];
-  for (const sel of labelSelectors) {
-    try {
-      const el = page.locator(sel).first();
-      await el.waitFor({ state: "visible", timeout: 3_000 });
-      await el.click();
-      logger.debug({ sel }, "Clicked all-agree label");
-      return;
-    } catch {
-      // try next
-    }
+    } catch { /* try next */ }
   }
 
   logger.warn("Could not find all-agree checkbox — attempting to continue without it");
@@ -350,25 +352,31 @@ export const ktAccountsAutomation: CarrierAutomation = {
       // ------------------------------------------------------------------
       hooks?.setStep?.("동의 항목 선택 중");
       await checkAllAgreements(page);
-      await page.waitForTimeout(400);
+      // Brief pause for React re-render after agreement toggle
+      await page.waitForTimeout(300);
 
       // ------------------------------------------------------------------
       // 6. 인증번호 받기 클릭
       // ------------------------------------------------------------------
       hooks?.setStep?.("인증번호 요청 중");
-      await clickButton(page, [
-        "button:has-text('인증번호 받기')",
-        "button:has-text('인증번호 발송')",
-        "button:has-text('인증번호 전송')",
-        "button:has-text('인증번호요청')",
-        "button[id*='send']",
-        "button[id*='Send']",
-        "a:has-text('인증번호 받기')",
-        "a:has-text('인증번호 발송')",
-        ".btn-send",
-        "#sendBtn",
-        "[class*='send'] button",
-      ]);
+
+      // Fast path: text-match via evaluate (no per-selector timeout)
+      const otpBtnClicked = await clickByText(
+        page,
+        ["인증번호 받기", "인증번호 발송", "인증번호 전송", "인증번호요청", "인증번호받기"],
+        "button,a,input[type='submit'],input[type='button']",
+      );
+
+      if (!otpBtnClicked) {
+        // Fallback: selector-based (short per-selector timeout)
+        await clickButton(page, [
+          "button:has-text('인증번호 받기')",
+          "button:has-text('인증번호 발송')",
+          "button[id*='send']",
+          "#sendBtn",
+          ".btn-send",
+        ]);
+      }
 
       // ------------------------------------------------------------------
       // 7. OTP 입력란 대기

@@ -27,6 +27,9 @@ const LAUNCH_ARGS = [
   // NOTE: --single-process is intentionally omitted — it disables the V8 Proxy
   // resolver which breaks SOCKS5 proxy support entirely.
   "--disable-web-security",
+  // Hide Chromium automation fingerprint so sites treat us as a normal Chrome browser
+  "--disable-blink-features=AutomationControlled",
+  "--disable-infobars",
 ];
 
 class BrowserPool {
@@ -81,7 +84,7 @@ class BrowserPool {
       logger.warn("No SOCKS5 proxy configured — browser will use direct connection");
     }
 
-    return browser.newContext({
+    const context = await browser.newContext({
       userAgent:
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36",
       locale: "ko-KR",
@@ -90,6 +93,16 @@ class BrowserPool {
       ignoreHTTPSErrors: true,
       ...(proxyConfig ? { proxy: proxyConfig } : {}),
     });
+
+    // Hide automation fingerprint — runs before every page navigation
+    await context.addInitScript(() => {
+      Object.defineProperty(navigator, "webdriver", { get: () => undefined });
+      // Overwrite the plugins / languages to look like a real Chrome browser
+      Object.defineProperty(navigator, "plugins", { get: () => [1, 2, 3, 4, 5] });
+      Object.defineProperty(navigator, "languages", { get: () => ["ko-KR", "ko", "en-US", "en"] });
+    });
+
+    return context;
   }
 
   /**
