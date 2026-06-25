@@ -41,5 +41,6 @@ channel = "stable-25_05"
 [userenv]
 
 [userenv.shared]
+ADMIN_ALLOWED_IP = "14.52.226.208"
 
 [userenv.development]

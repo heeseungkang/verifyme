@@ -1,0 +1,121 @@
+const TOKEN_KEY = "admin_verifyme_token";
+
+export function getToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function setToken(token: string): void {
+  localStorage.setItem(TOKEN_KEY, token);
+}
+
+export function clearToken(): void {
+  localStorage.removeItem(TOKEN_KEY);
+}
+
+export function isLoggedIn(): boolean {
+  return !!getToken();
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+export async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const token = getToken();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(options.headers as Record<string, string> | undefined ?? {}),
+  };
+
+  const res = await fetch(path, { ...options, headers });
+
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try {
+      const body = await res.json();
+      msg = body.error ?? msg;
+    } catch { /* ignore */ }
+    throw new ApiError(res.status, msg);
+  }
+
+  if (res.status === 204) return undefined as T;
+  return res.json() as Promise<T>;
+}
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+export interface AdminUser {
+  id: string;
+  email: string;
+  name: string;
+  company: string;
+  planId: string;
+  isAdmin: boolean;
+  createdAt: string;
+  totalRequests: number;
+  activeKeyCount: number;
+}
+
+export interface AdminStats {
+  totalUsers: number;
+  totalSessions: number;
+  totalUsageLogs: number;
+  todaySessions: number;
+  byMethod: Record<string, number>;
+  byStatus: Record<string, number>;
+}
+
+export interface AdminSession {
+  id: string;
+  userId: string;
+  method: string;
+  status: string;
+  phone: string | null;
+  createdAt: string;
+  expiresAt: string;
+  verifiedAt: string | null;
+  userEmail: string | null;
+  userName: string | null;
+}
+
+export interface ImpersonateResponse {
+  token: string;
+  user: { id: string; email: string; name: string };
+  expiresIn: string;
+}
+
+// ─── API helpers ──────────────────────────────────────────────────────────────
+
+export const api = {
+  login: (email: string, password: string) =>
+    apiFetch<{ token: string; user: { id: string; email: string; name: string; isAdmin: boolean } }>(
+      "/api/auth/login",
+      { method: "POST", body: JSON.stringify({ email, password }) }
+    ),
+
+  me: () => apiFetch<{ id: string; email: string; isAdmin: boolean }>("/api/auth/me"),
+
+  stats: () => apiFetch<AdminStats>("/api/admin/stats"),
+
+  users: () => apiFetch<AdminUser[]>("/api/admin/users"),
+
+  sessions: (limit = 100) => apiFetch<AdminSession[]>(`/api/admin/sessions?limit=${limit}`),
+
+  setPlan: (userId: string, planId: string) =>
+    apiFetch<{ id: string; planId: string }>(`/api/admin/users/${userId}/plan`, {
+      method: "PATCH",
+      body: JSON.stringify({ planId }),
+    }),
+
+  setAdmin: (userId: string, isAdmin: boolean) =>
+    apiFetch<{ id: string; isAdmin: boolean }>(`/api/admin/users/${userId}/admin`, {
+      method: "PATCH",
+      body: JSON.stringify({ isAdmin }),
+    }),
+
+  impersonate: (userId: string) =>
+    apiFetch<ImpersonateResponse>(`/api/admin/impersonate/${userId}`, { method: "POST" }),
+};

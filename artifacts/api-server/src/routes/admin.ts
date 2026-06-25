@@ -1,23 +1,27 @@
 /**
- * Admin API routes — all require isAdmin=true
+ * Admin API routes — all require isAdmin=true AND admin IP whitelist
  *
- * GET  /admin/users                — 모든 유저 목록 (이름·이메일·플랜·가입일·isAdmin)
- * GET  /admin/users/:id/usage      — 특정 유저의 사용량 요약
- * GET  /admin/stats                — 시스템 전체 통계
- * PATCH /admin/users/:id/plan      — 유저 플랜 변경
- * PATCH /admin/users/:id/admin     — 어드민 권한 토글
- * GET  /admin/sessions             — 최근 인증 세션 목록
+ * GET  /admin/users                  — 모든 유저 목록
+ * GET  /admin/users/:id/usage        — 특정 유저 사용량 요약
+ * GET  /admin/stats                  — 시스템 전체 통계
+ * PATCH /admin/users/:id/plan        — 유저 플랜 변경
+ * PATCH /admin/users/:id/admin       — 어드민 권한 토글
+ * GET  /admin/sessions               — 최근 인증 세션 목록
+ * POST /admin/impersonate/:userId    — 특정 유저로 위장로그인 토큰 발급
  */
 
 import { Router } from "express";
 import { db, usersTable, usageLogsTable, verificationSessionsTable, apiKeysTable } from "@workspace/db";
 import { eq, desc, count, sql } from "drizzle-orm";
 import { requireAdmin } from "../middlewares/requireAdmin";
+import { requireAdminIp } from "../middlewares/requireAdminIp";
+import { signToken } from "../lib/jwt";
 import type { AuthRequest } from "../middlewares/requireJwt";
 
 const router = Router();
 
-// All admin routes require admin auth
+// All admin routes require admin auth + IP whitelist
+router.use(requireAdminIp);
 router.use(requireAdmin);
 
 // ---------------------------------------------------------------------------
@@ -37,22 +41,15 @@ router.get("/admin/users", async (_req, res) => {
     .from(usersTable)
     .orderBy(desc(usersTable.createdAt));
 
-  // For each user, get API key count and total usage
   const stats = await db
-    .select({
-      userId: usageLogsTable.userId,
-      total: count(),
-    })
+    .select({ userId: usageLogsTable.userId, total: count() })
     .from(usageLogsTable)
     .groupBy(usageLogsTable.userId);
 
   const statsMap = new Map(stats.map((s) => [s.userId, Number(s.total)]));
 
   const keyStats = await db
-    .select({
-      userId: apiKeysTable.userId,
-      keyCount: count(),
-    })
+    .select({ userId: apiKeysTable.userId, keyCount: count() })
     .from(apiKeysTable)
     .where(eq(apiKeysTable.isActive, true))
     .groupBy(apiKeysTable.userId);
@@ -77,25 +74,16 @@ router.get("/admin/stats", async (_req, res) => {
   const [sessionCount] = await db.select({ count: count() }).from(verificationSessionsTable);
   const [usageCount] = await db.select({ count: count() }).from(usageLogsTable);
 
-  // Sessions by method
   const byMethod = await db
-    .select({
-      method: verificationSessionsTable.method,
-      total: count(),
-    })
+    .select({ method: verificationSessionsTable.method, total: count() })
     .from(verificationSessionsTable)
     .groupBy(verificationSessionsTable.method);
 
-  // Sessions by status
   const byStatus = await db
-    .select({
-      status: verificationSessionsTable.status,
-      total: count(),
-    })
+    .select({ status: verificationSessionsTable.status, total: count() })
     .from(verificationSessionsTable)
     .groupBy(verificationSessionsTable.status);
 
-  // Today's sessions
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
 
@@ -115,7 +103,7 @@ router.get("/admin/stats", async (_req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// GET /admin/sessions  — 최근 50건
+// GET /admin/sessions
 // ---------------------------------------------------------------------------
 router.get("/admin/sessions", async (req, res) => {
   const limit = Math.min(Number(req.query["limit"] ?? 50), 200);
@@ -135,7 +123,6 @@ router.get("/admin/sessions", async (req, res) => {
     .orderBy(desc(verificationSessionsTable.createdAt))
     .limit(limit);
 
-  // Attach user emails
   const userIds = [...new Set(sessions.map((s) => s.userId))];
   const users =
     userIds.length > 0
@@ -165,10 +152,7 @@ router.get("/admin/sessions", async (req, res) => {
 router.patch("/admin/users/:id/plan", async (req: AuthRequest, res) => {
   const userId = String(req.params["id"] ?? "");
   const { planId } = req.body as { planId: string };
-  if (!planId) {
-    res.status(400).json({ error: "planId required" });
-    return;
-  }
+  if (!planId) { res.status(400).json({ error: "planId required" }); return; }
 
   const [updated] = await db
     .update(usersTable)
@@ -176,10 +160,7 @@ router.patch("/admin/users/:id/plan", async (req: AuthRequest, res) => {
     .where(eq(usersTable.id, userId))
     .returning({ id: usersTable.id, planId: usersTable.planId });
 
-  if (!updated) {
-    res.status(404).json({ error: "User not found" });
-    return;
-  }
+  if (!updated) { res.status(404).json({ error: "User not found" }); return; }
   res.json(updated);
 });
 
@@ -196,11 +177,49 @@ router.patch("/admin/users/:id/admin", async (req: AuthRequest, res) => {
     .where(eq(usersTable.id, userId))
     .returning({ id: usersTable.id, isAdmin: usersTable.isAdmin });
 
-  if (!updated) {
+  if (!updated) { res.status(404).json({ error: "User not found" }); return; }
+  res.json(updated);
+});
+
+// ---------------------------------------------------------------------------
+// POST /admin/impersonate/:userId
+// 관리자가 특정 유저로 위장로그인할 수 있는 단기 토큰(2h) 발급
+// ---------------------------------------------------------------------------
+router.post("/admin/impersonate/:userId", async (req: AuthRequest, res) => {
+  const targetId = String(req.params["userId"] ?? "");
+
+  const [target] = await db
+    .select({ id: usersTable.id, email: usersTable.email, name: usersTable.name, isAdmin: usersTable.isAdmin })
+    .from(usersTable)
+    .where(eq(usersTable.id, targetId))
+    .limit(1);
+
+  if (!target) {
     res.status(404).json({ error: "User not found" });
     return;
   }
-  res.json(updated);
+
+  // Issue a short-lived token (2 hours) carrying the target user's identity
+  // We embed an impersonatedBy field so the main app can show a banner
+  const token = (await import("jsonwebtoken")).default.sign(
+    {
+      userId: target.id,
+      email: target.email,
+      impersonatedBy: req.userEmail,
+    },
+    process.env["JWT_SECRET"] ?? "verifyme-dev-secret-DO-NOT-USE-IN-PROD",
+    { expiresIn: "2h" },
+  );
+
+  res.json({
+    token,
+    user: {
+      id: target.id,
+      email: target.email,
+      name: target.name,
+    },
+    expiresIn: "2h",
+  });
 });
 
 export default router;

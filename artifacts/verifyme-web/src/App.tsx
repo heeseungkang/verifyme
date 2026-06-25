@@ -1,7 +1,8 @@
-import { Switch, Route, Router as WouterRouter } from "wouter";
+import { Switch, Route, Router as WouterRouter, useLocation } from "wouter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { useEffect } from "react";
 import NotFound from "@/pages/not-found";
 
 import Landing from "@/pages/landing";
@@ -20,17 +21,43 @@ const queryClient = new QueryClient({
   },
 });
 
+/**
+ * 어드민 패널에서 위장로그인 시 ?impersonate_token=<jwt> 쿼리 파라미터가
+ * 포함된 URL로 이동합니다. 이 컴포넌트가 해당 토큰을 감지하여:
+ * 1. localStorage에 verifyme_token 으로 저장
+ * 2. URL 파라미터 제거 후 /dashboard 로 이동
+ */
+function ImpersonationHandler() {
+  const [, navigate] = useLocation();
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const impersonateToken = params.get("impersonate_token");
+    if (impersonateToken) {
+      localStorage.setItem("verifyme_token", impersonateToken);
+      // Clean URL and redirect to dashboard
+      window.history.replaceState({}, "", window.location.pathname);
+      navigate("/dashboard");
+    }
+  }, [navigate]);
+
+  return null;
+}
+
 function Router() {
   return (
-    <Switch>
-      <Route path="/" component={Landing} />
-      <Route path="/docs" component={Docs} />
-      <Route path="/login" component={Login} />
-      <Route path="/signup" component={Signup} />
-      <Route path="/dashboard" component={Dashboard} />
-      <Route path="/admin" component={Admin} />
-      <Route component={NotFound} />
-    </Switch>
+    <>
+      <ImpersonationHandler />
+      <Switch>
+        <Route path="/" component={Landing} />
+        <Route path="/docs" component={Docs} />
+        <Route path="/login" component={Login} />
+        <Route path="/signup" component={Signup} />
+        <Route path="/dashboard" component={Dashboard} />
+        <Route path="/admin" component={Admin} />
+        <Route component={NotFound} />
+      </Switch>
+    </>
   );
 }
 
