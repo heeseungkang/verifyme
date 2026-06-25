@@ -12,7 +12,7 @@
 
 import { Router } from "express";
 import { db, usersTable, usageLogsTable, verificationSessionsTable, apiKeysTable } from "@workspace/db";
-import { eq, desc, count, sql } from "drizzle-orm";
+import { eq, desc, count, sql, inArray } from "drizzle-orm";
 import { requireAdmin } from "../middlewares/requireAdmin";
 import { requireAdminIp } from "../middlewares/requireAdminIp";
 import { signToken } from "../lib/jwt";
@@ -129,7 +129,7 @@ router.get("/admin/sessions", async (req, res) => {
       ? await db
           .select({ id: usersTable.id, email: usersTable.email, name: usersTable.name })
           .from(usersTable)
-          .where(sql`${usersTable.id} = ANY(${userIds})`)
+          .where(inArray(usersTable.id, userIds))
       : [];
   const userMap = new Map(users.map((u) => [u.id, u]));
 
