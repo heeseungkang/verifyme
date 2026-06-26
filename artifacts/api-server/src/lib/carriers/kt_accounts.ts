@@ -562,12 +562,10 @@ export const ktAccountsAutomation: CarrierAutomation = {
   },
 
   async confirmOtp(page: Page, code: string): Promise<boolean> {
-    // Snapshot URL before OTP entry so we can detect real navigation later.
-    // The portal may already be on /identify/auth (OTP entry page) — we should
-    // not treat that pre-existing URL as a success signal.
+    // Snapshot URL before OTP entry — used to detect navigation success.
     const urlBefore = page.url();
 
-    // Fill OTP field (real KT placeholder is "6자리 숫자를 입력해주세요")
+    // Fill OTP field (real KT placeholder: "6자리 숫자를 입력해주세요")
     await fillField(page, [
       "input[name='authNum']",
       "input[name='certNum']",
@@ -583,13 +581,12 @@ export const ktAccountsAutomation: CarrierAutomation = {
       "[class*='cert'] input",
     ], code);
 
-    // Brief pause — KT /identify/auth auto-confirms as soon as 6 digits are
-    // typed (no explicit button). Other portal variants require a button click.
-    await page.waitForTimeout(1_000);
+    // Short pause — KT /identify/auth auto-confirms as soon as 6 digits are
+    // typed; other variants need a button click. 400 ms is enough for the
+    // auto-confirm path to fire before we try the button.
+    await page.waitForTimeout(400);
 
-    // Attempt confirm button — NON-FATAL. If the portal auto-confirmed already
-    // (e.g. the /identify/auth flow that shows "인증되었습니다" on input), there
-    // is no button and that is fine. Swallow the PAGE_CHANGED error.
+    // Attempt confirm button — NON-FATAL.
     try {
       await clickButton(page, [
         "button:has-text('확인')",
@@ -605,68 +602,104 @@ export const ktAccountsAutomation: CarrierAutomation = {
         "#verifyBtn",
       ]);
     } catch {
-      // No explicit confirm button — auto-submit portal; fall through to result check.
-      logger.debug({ url: page.url() }, "confirmOtp: no confirm button found (auto-submit portal)");
+      logger.debug({ url: page.url() }, "confirmOtp: no confirm button (auto-submit portal)");
     }
 
-    // Wait for the page to react (success text appear or navigation)
-    await page.waitForTimeout(2_000);
+    // ── 결과 감지: 고정 대기 없이 이벤트 주도 ──────────────────────────────
+    // waitForFunction 이 ~100 ms 간격으로 DOM을 폴링하여 성공/실패 텍스트가
+    // 나타나는 즉시 반환한다. waitForURL 은 내비게이션 발생 시 즉시 반환한다.
+    // 둘 다 10 초 타임아웃을 가지며, Promise.race 로 먼저 오는 신호를 사용한다.
 
-    const currentUrl = page.url();
+    type Signal = "success" | "failure" | "nav" | "timeout";
 
-    // Success: navigated to a recognisable completion page
-    const navigatedAway = currentUrl !== urlBefore;
-    const isCompletionUrl =
-      currentUrl.includes("/identify/complete") ||
-      currentUrl.includes("/identify/success") ||
-      currentUrl.includes("/identify/result");
-    // Treat navigation away from the personal/auth pages as success only if we
-    // ended up somewhere other than the two known entry pages.
-    const isSuccessUrl =
-      isCompletionUrl ||
-      (navigatedAway &&
-        !currentUrl.includes("/identify/personal") &&
-        !currentUrl.includes("/identify/auth"));
+    const textSignal = page
+      .waitForFunction(
+        () => {
+          const b = document.body ? document.body.innerText : "";
+          if (
+            b.includes("인증되었습니다") ||
+            b.includes("본인인증이 완료") ||
+            b.includes("인증이 완료") ||
+            b.includes("완료되었습니다") ||
+            b.includes("인증 성공") ||
+            b.includes("성공적으로 인증")
+          )
+            return "success";
+          if (
+            b.includes("잘못된 인증번호") ||
+            b.includes("인증번호가 올바르지") ||
+            b.includes("인증번호를 확인") ||
+            b.includes("일치하지 않") ||
+            b.includes("유효하지 않") ||
+            b.includes("오류가 발생")
+          )
+            return "failure";
+          return false; // keep polling
+        },
+        undefined,
+        { timeout: 10_000 },
+      )
+      .then((h) => h.jsonValue() as Promise<Signal>)
+      .catch(() => null);
 
-    if (isSuccessUrl) {
-      logger.info({ url: currentUrl }, "KT accounts: verification redirected — success");
-      return true;
+    const navSignal = page
+      .waitForURL((url) => url.href !== urlBefore, { timeout: 10_000 })
+      .then((): Signal => "nav")
+      .catch(() => null);
+
+    const timeoutSignal = new Promise<Signal>((resolve) =>
+      setTimeout(() => resolve("timeout"), 10_000),
+    );
+
+    const signal = await Promise.race([textSignal, navSignal, timeoutSignal]);
+
+    logger.info({ signal, url: page.url() }, "KT accounts: confirmOtp signal");
+
+    if (signal === "success") return true;
+    if (signal === "failure") return false;
+
+    if (signal === "nav") {
+      const finalUrl = page.url();
+      const isKnownEntryPage =
+        finalUrl.includes("/identify/personal") || finalUrl.includes("/identify/auth");
+      if (!isKnownEntryPage) {
+        logger.info({ finalUrl }, "KT accounts: navigated away — success");
+        return true;
+      }
+      // 다시 입력 페이지로 돌아온 경우 → 실패
+      logger.warn({ finalUrl }, "KT accounts: navigated back to entry — failure");
+      return false;
     }
 
-    // Success: confirmation text visible on the page (covers auto-confirm that
-    // stays on the same URL, e.g. "인증되었습니다" on /identify/auth)
+    // timeout — 마지막 수단: body 텍스트 스냅샷 확인
     const bodyText = await page.locator("body").innerText().catch(() => "");
     if (
       bodyText.includes("인증되었습니다") ||
       bodyText.includes("본인인증이 완료") ||
       bodyText.includes("인증이 완료") ||
       bodyText.includes("완료되었습니다") ||
-      bodyText.includes("인증 성공") ||
-      bodyText.includes("성공적으로 인증")
+      bodyText.includes("인증 성공")
     ) {
-      logger.info({ url: currentUrl }, "KT accounts: verification confirmed by success text");
+      logger.info("KT accounts: success text found after timeout");
       return true;
     }
-
-    // Failure: explicit error text
     if (
+      bodyText.includes("잘못된 인증번호") ||
       bodyText.includes("인증번호가 올바르지") ||
       bodyText.includes("인증번호를 확인") ||
-      bodyText.includes("일치하지 않습니다") ||
-      bodyText.includes("유효하지 않") ||
-      bodyText.includes("오류가 발생")
+      bodyText.includes("일치하지 않") ||
+      bodyText.includes("유효하지 않")
     ) {
-      logger.warn({ url: currentUrl }, "KT accounts: OTP confirmation failed (error text)");
+      logger.warn("KT accounts: failure text found after timeout");
       return false;
     }
 
-    // Check for visible error elements
     const errorCount = await page
       .locator(".error-msg, .err-msg, [class*='error']:visible, [class*='invalid']:visible")
       .count();
     if (errorCount > 0) return false;
 
-    // Default: no error detected — assume success
+    logger.warn({ url: page.url() }, "KT accounts: confirmOtp — no signal, assuming success");
     return true;
   },
 };
