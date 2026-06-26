@@ -11,6 +11,14 @@ export interface CarrierRequestParams {
   birthdate: string;    // YYMMDD, e.g. "900101"
   carrier: CarrierCode;
   /**
+   * 사용할 인증 포털을 명시적으로 지정합니다.
+   *   "kt"  → ktAccountsAutomation (accounts.kt.com 통합 포털, 전 통신사 지원)
+   *   "skt" → sktMpostAutomation   (mpost.sktelecom.com SKT 전용)
+   *   "lgu" → lguMpostAutomation   (mpost.uplus.co.kr LGU+ 전용)
+   * 생략하면 carrier 코드 기반으로 자동 선택합니다.
+   */
+  portal?: "kt" | "skt" | "lgu";
+  /**
    * 주민번호 뒷 첫 번째 자리 (성별 코드).
    *   1 = 남자 (2000년 이전 출생)
    *   2 = 여자 (2000년 이전 출생)

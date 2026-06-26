@@ -323,6 +323,7 @@ function useCarrierFlow(getAuthHeaders: () => Record<string, string> | null) {
 
   const startVerify = useCallback(async (payload: {
     name: string; birthdate: string; genderDigit: string; carrier: CarrierCode; phone: string;
+    portal?: "kt" | "skt" | "lgu";
   }) => {
     const authHeaders = getAuthHeaders();
     if (!authHeaders) return;
@@ -555,6 +556,7 @@ function KtCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<st
       genderDigit: form.genderDigit,
       carrier: form.carrier,
       phone: form.phone.trim(),
+      portal: "kt",
     });
   };
 
@@ -723,6 +725,7 @@ function LguCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<s
       genderDigit: resolveGenderDigit(),
       carrier: form.carrier,
       phone: form.phone.trim(),
+      portal: "lgu",
     });
   };
 
@@ -915,6 +918,7 @@ function SktCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<s
       genderDigit: resolveGenderDigit(),
       carrier: form.carrier,
       phone: form.phone.trim(),
+      portal: "skt",
     });
   };
 

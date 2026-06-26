@@ -28,6 +28,8 @@ const router = Router();
 
 const CARRIER_ENUM = ["kt", "skt", "lgu", "kt_mvno", "skt_mvno", "lgu_mvno"] as const;
 
+const PORTAL_ENUM = ["kt", "skt", "lgu"] as const;
+
 const CarrierRequestBody = z.object({
   phone: z.string().min(10).max(11),
   carrier: z.enum(CARRIER_ENUM),
@@ -43,6 +45,14 @@ const CarrierRequestBody = z.object({
    * 생략하면 기본값 "1"이 사용됩니다.
    */
   genderDigit: z.string().length(1).regex(/^[1-4]$/).optional(),
+  /**
+   * 사용할 인증 포털을 명시적으로 지정합니다.
+   *   "kt"  → accounts.kt.com 통합 포털 (KT·SKT·LGU+ 전 통신사)
+   *   "skt" → mpost.sktelecom.com SKT 전용 포털
+   *   "lgu" → mpost.uplus.co.kr LGU+ 전용 포털
+   * 생략하면 carrier 코드 기반으로 자동 선택됩니다.
+   */
+  portal: z.enum(PORTAL_ENUM).optional(),
 });
 
 const ConfirmBody = z.object({
@@ -63,7 +73,7 @@ router.post(
       return;
     }
 
-    const { phone, carrier, name, birthdate, genderDigit } = parsed.data;
+    const { phone, carrier, name, birthdate, genderDigit, portal } = parsed.data;
     const sessionId = crypto.randomUUID();
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
@@ -82,7 +92,7 @@ router.post(
     // onOtpDispatched is called when OTP SMS is triggered — persists awaiting_otp to DB.
     startCarrierVerification(
       sessionId,
-      { phone, carrier, name, birthdate, genderDigit },
+      { phone, carrier, name, birthdate, genderDigit, portal },
       async (_sid) => {
         await db
           .update(verificationSessionsTable)

@@ -34,7 +34,7 @@ import { logger } from "../logger";
 import { startCapture, setStep, stopCapture } from "../carrier-shots";
 
 /**
- * Per-carrier primary automations.
+ * Per-carrier primary automations (portal 미지정 시 carrier 코드 기반 기본값).
  *
  *   kt, kt_mvno                → ktAccountsAutomation  (통합 KT 포털)
  *   skt, skt_mvno              → sktMpostAutomation    (SKT 공인알림문자 포털)
@@ -49,6 +49,16 @@ const PRIMARY_AUTOMATIONS: Record<CarrierCode, CarrierAutomation> = {
   // LGU+ 공인알림문자 포털 (mpost.uplus.co.kr) — reCAPTCHA 없음, SOCKS5 프록시 사용
   lgu:      lguMpostAutomation,
   lgu_mvno: lguMpostAutomation,
+};
+
+/**
+ * portal 파라미터 → 해당 포털의 primary automation
+ * KT 탭에서 SKT/LGU+ 통신사를 선택해도 accounts.kt.com 을 통해 인증하도록 강제할 수 있습니다.
+ */
+const PORTAL_AUTOMATIONS: Record<"kt" | "skt" | "lgu", CarrierAutomation> = {
+  kt:  ktAccountsAutomation,
+  skt: sktMpostAutomation,
+  lgu: lguMpostAutomation,
 };
 
 /**
@@ -114,8 +124,10 @@ export async function startCarrierVerification(
   let page: import("playwright").Page;
   let context: import("playwright").BrowserContext;
 
-  // 통신사별 primary 자동화 선택
-  const primaryAutomation = PRIMARY_AUTOMATIONS[params.carrier];
+  // portal 파라미터가 있으면 해당 포털 강제 사용, 없으면 carrier 코드 기반 기본값
+  const primaryAutomation = params.portal
+    ? PORTAL_AUTOMATIONS[params.portal]
+    : PRIMARY_AUTOMATIONS[params.carrier];
 
   // Try primary automation
   try {
