@@ -397,6 +397,9 @@ importers:
       proxy-chain:
         specifier: ^3.0.0
         version: 3.0.0
+      rebrowser-patches:
+        specifier: ^1.0.19
+        version: 1.0.19
       socks:
         specifier: ^2.8.9
         version: 2.8.9
@@ -5460,6 +5463,10 @@ packages:
   real-require@0.2.0:
     resolution: {integrity: sha512-57frrGM/OCTLqLOAh0mhVA9VBMHd+9U7Zb2THMGdBUoZVOtGbJzjxsYGDJ3A9AYYCP4hn6y1TVbaOfzWtm5GFg==}
     engines: {node: '>= 12.13.0'}
+
+  rebrowser-patches@1.0.19:
+    resolution: {integrity: sha512-0qvN6rDNmOnKe0UTTnX2Aub0UwBM34HhLUDGnsAG/uIV5KpcO47SmA81RmCbSITKxHjD74yj9pdVP3JZG7ublg==}
+    hasBin: true
 
   recharts-scale@0.4.5:
     resolution: {integrity: sha512-kivNFO+0OcUNu7jQquLXAxz1FIwZj8nrj+YkOKc5694NbjCvcT6aSZiIzNzd2Kul4o4rTto8QVR9lMNtxD4G1w==}
@@ -11829,6 +11836,10 @@ snapshots:
   readdirp@5.0.0: {}
 
   real-require@0.2.0: {}
+
+  rebrowser-patches@1.0.19:
+    dependencies:
+      yargs: 17.7.3
 
   recharts-scale@0.4.5:
     dependencies:

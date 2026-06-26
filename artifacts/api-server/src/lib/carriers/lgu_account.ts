@@ -603,8 +603,6 @@ export const lguAccountAutomation: CarrierAutomation = {
             if (presolvedToken) {
               body.reCaptchaToken = presolvedToken;
               smsTokenLen = presolvedToken.length;
-              logger.info({ newTokenLen: presolvedToken.length, source: "presolved" }, "CapSolver: 토큰 교체 완료 — SMS POST 전달");
-              await route.continue({ postData: JSON.stringify(body) });
             } else {
               // 선행 실패 시 intercept 내에서 실시간 해결 재시도
               try {
@@ -617,12 +615,46 @@ export const lguAccountAutomation: CarrierAutomation = {
                 body.reCaptchaToken = newToken;
                 smsTokenLen = newToken.length;
                 logger.info({ newTokenLen: newToken.length, source: "realtime" }, "CapSolver: 실시간 토큰 교체 완료");
-                await route.continue({ postData: JSON.stringify(body) });
               } catch (capErr2) {
-                logger.warn({ err: String(capErr2) }, "CapSolver: 실시간 해결도 실패 — 원본 전달");
+                logger.warn({ err: String(capErr2) }, "CapSolver: 실시간 해결도 실패 — 원본 유지");
                 smsTokenLen = origLen;
-                await route.continue();
               }
+            }
+
+            // ── Node.js fetch로 직접 SMS API 호출 ────────────────────────────
+            // route.continue()는 Playwright 브라우저(CDP 자동화 TLS)를 통해 요청이 나가
+            // Cloudflare Bot Management가 탐지한다.
+            // Node.js fetch로 직접 보내면 TLS fingerprint가 달라지고,
+            // 같은 세션 쿠키를 사용하므로 차단 원인(CF vs 오리진)을 진단할 수 있다.
+            const finalToken = String(body.reCaptchaToken ?? "");
+            logger.info(
+              { tokenLen: finalToken.length, source: presolvedToken ? "presolved" : "original" },
+              "CapSolver: 토큰 교체 완료 — Node.js fetch로 직접 전송",
+            );
+            try {
+              const fetchRes = await fetch(request.url(), {
+                method: "POST",
+                headers: {
+                  ...hdrs,
+                  "content-type": "application/json",
+                },
+                body: JSON.stringify(body),
+              });
+              const resBody = await fetchRes.arrayBuffer();
+              const resHeaders: Record<string, string> = {};
+              fetchRes.headers.forEach((v: string, k: string) => { resHeaders[k] = v; });
+              logger.info(
+                { status: fetchRes.status, cfRay: resHeaders["cf-ray"] ?? "NONE", contentLen: resBody.byteLength },
+                "CapSolver: Node.js fetch SMS 응답",
+              );
+              await route.fulfill({
+                status: fetchRes.status,
+                headers: resHeaders,
+                body: Buffer.from(resBody),
+              });
+            } catch (fetchErr) {
+              logger.warn({ err: String(fetchErr) }, "CapSolver: Node.js fetch 실패 — route.continue() 폴백");
+              await route.continue({ postData: JSON.stringify(body) });
             }
           })
           .catch((e) => logger.warn({ err: String(e) }, "LGU+ CapSolver route 설치 실패"));
