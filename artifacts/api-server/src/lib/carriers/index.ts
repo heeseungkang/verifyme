@@ -44,8 +44,10 @@ const PRIMARY_AUTOMATIONS: Record<CarrierCode, CarrierAutomation> = {
   kt_mvno:  ktAccountsAutomation,
   skt:      ktAccountsAutomation,
   skt_mvno: ktAccountsAutomation,
-  lgu:      lguAccountAutomation,
-  lgu_mvno: lguAccountAutomation,
+  // LGU+ 포털은 reCAPTCHA v3 Enterprise + Cloudflare Bot Management로 Playwright 자동화 차단.
+  // KT 통합 포털(accounts.kt.com)로 라우팅 — LGM 알뜰폰 코드 지원 확인, reCAPTCHA 없음.
+  lgu:      ktAccountsAutomation,
+  lgu_mvno: ktAccountsAutomation,
 };
 
 /**
