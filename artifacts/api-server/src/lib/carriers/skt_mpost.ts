@@ -466,13 +466,25 @@ export const sktMpostAutomation: CarrierAutomation = {
       while (Date.now() < deadline) {
         await sleep(400);
 
-        // dialog 에러
+        // ── 캡차 불일치 감지 공통 처리 헬퍼 ───────────────────────────
+        const handleCaptchaMismatch = async (source: string) => {
+          captchaMismatchCount++;
+          if (captchaMismatchCount === 1 && currentSolver === "groq") {
+            currentSolver = "gemini";
+            logger.info({ attempt, source }, "SKT mpost: 캡차 불일치 — Gemini로 솔버 전환");
+          } else if (captchaMismatchCount >= 2 && currentSolver !== "openai") {
+            currentSolver = "openai";
+            logger.info({ attempt, source }, "SKT mpost: 캡차 불일치 반복 — OpenAI로 솔버 전환");
+          }
+          await page.unroute("**/logIn/*.ajax", routeHandler).catch(() => {});
+        };
+
+        // ── 네이티브 dialog 에러 처리 ────────────────────────────────
         if (dialogMsg) {
           const msg = dialogMsg;
           dialogMsg = "";
           logger.warn({ attempt, solver: currentSolver, msg }, "SKT mpost: 인증요청 dialog 에러");
 
-          // 캡차 이미지 불일치 → 솔버 업그레이드 후 재시도
           const isCaptchaMismatch =
             msg.includes("이미지에 나오는 문자와 입력한 문자가 불일치") ||
             msg.includes("보안문자") ||
@@ -480,16 +492,7 @@ export const sktMpostAutomation: CarrierAutomation = {
             msg.includes("captcha");
 
           if (isCaptchaMismatch) {
-            captchaMismatchCount++;
-            // 불일치 1회 → Gemini, 불일치 2회 이상 → OpenAI
-            if (captchaMismatchCount === 1 && currentSolver === "groq") {
-              currentSolver = "gemini";
-              logger.info({ attempt }, "SKT mpost: 캡차 불일치 — Gemini로 솔버 전환");
-            } else if (captchaMismatchCount >= 2 && currentSolver !== "openai") {
-              currentSolver = "openai";
-              logger.info({ attempt }, "SKT mpost: 캡차 불일치 반복 — OpenAI로 솔버 전환");
-            }
-            await page.unroute("**/logIn/*.ajax", routeHandler).catch(() => {});
+            await handleCaptchaMismatch("native-dialog");
             break; // 다음 attempt에서 새 솔버로 재시도
           }
 
@@ -497,6 +500,43 @@ export const sktMpostAutomation: CarrierAutomation = {
           await page.unroute("**/logIn/*.ajax", routeHandler).catch(() => {});
           await context.close().catch(() => {});
           throw classifyMsg(msg);
+        }
+
+        // ── HTML 커스텀 팝업 감지 ────────────────────────────────────
+        // SKT mpost 일부 버전은 window.alert 대신 커스텀 모달을 사용한다.
+        // body 텍스트에 불일치 메시지가 보이면 "확인" 버튼을 클릭하고 재시도.
+        const htmlMismatch = await page
+          .evaluate(() => {
+            const b = document.body?.innerText ?? "";
+            return (
+              b.includes("이미지에 나오는 문자와 입력한 문자가 불일치") ||
+              b.includes("보안문자가 일치하지 않")
+            );
+          })
+          .catch(() => false);
+
+        if (htmlMismatch) {
+          logger.warn({ attempt, solver: currentSolver }, "SKT mpost: HTML 팝업 캡차 불일치 감지");
+          // 팝업의 "확인" 버튼 클릭 — 여러 패턴 시도
+          const clicked = await page
+            .evaluate(() => {
+              // 팝업/모달 안에서 "확인"이라는 텍스트를 가진 버튼을 찾아 클릭
+              const btns = Array.from(document.querySelectorAll<HTMLButtonElement>("button, a.btn, input[type='button']"));
+              const confirmBtn = btns.find(
+                (el) => el.innerText?.trim() === "확인" || el.value === "확인",
+              );
+              if (confirmBtn) { confirmBtn.click(); return true; }
+              return false;
+            })
+            .catch(() => false);
+
+          if (!clicked) {
+            // Playwright 폴백
+            await page.click("button:has-text('확인')").catch(() => {});
+          }
+          await sleep(400);
+          await handleCaptchaMismatch("html-popup");
+          break;
         }
 
         // OTP 타이머 시작 확인 (#timer 가 활성화되거나 #ctifNo가 입력 가능)
