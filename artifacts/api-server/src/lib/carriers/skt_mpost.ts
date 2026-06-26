@@ -87,7 +87,7 @@ async function solveCaptchaWithGroq(imageBuffer: Buffer): Promise<string> {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: "llama-3.2-11b-vision-preview",
+      model: "meta-llama/llama-4-scout-17b-16e-instruct",
       messages: [
         {
           role: "user",
@@ -269,25 +269,35 @@ export const sktMpostAutomation: CarrierAutomation = {
         continue;
       }
 
-      // 캡차 입력
-      await page.fill("#iptCaptchaS", captchaText);
+      // 캡차 입력 — #iptCaptchaS가 hidden/visible 두 개 존재, divSmsCertify 안 visible input 사용
+      await page.fill("#divSmsCertify input[name='iptCaptchaS'][type='text']", captchaText);
       await sleep(200);
 
       // ── OTP 요청 AJAX 응답 캡처 ─────────────────────────────────
+      // /logIn/*.ajax 만 잡음 — /commUtil/** 는 캡차 이미지도 포함되어 중복 충돌 발생
       let ajaxResult: Record<string, unknown> | null = null;
+      let routeHandled = false;
       const routeHandler = async (route: import("playwright").Route) => {
-        const res = await route.fetch();
-        const body = await res.text();
-        try {
-          ajaxResult = JSON.parse(body) as Record<string, unknown>;
-        } catch {
-          ajaxResult = { raw: body };
+        if (routeHandled) {
+          await route.continue().catch(() => {});
+          return;
         }
-        logger.info({ ajaxResult }, "SKT mpost: OTP 요청 AJAX 응답");
-        await route.fulfill({ response: res, body });
+        routeHandled = true;
+        try {
+          const res = await route.fetch();
+          const body = await res.text();
+          try {
+            ajaxResult = JSON.parse(body) as Record<string, unknown>;
+          } catch {
+            ajaxResult = { raw: body };
+          }
+          logger.info({ ajaxResult }, "SKT mpost: OTP 요청 AJAX 응답");
+          await route.fulfill({ response: res, body });
+        } catch {
+          await route.continue().catch(() => {});
+        }
       };
-      await page.route("**/logIn/**ajax**", routeHandler);
-      await page.route("**/commUtil/**", routeHandler);
+      await page.route("**/logIn/*.ajax", routeHandler);
 
       hooks?.setStep?.("인증요청 중");
       dialogMsg = "";
@@ -326,14 +336,12 @@ export const sktMpostAutomation: CarrierAutomation = {
 
           // 캡차 오류면 재시도 가능
           if (msg.includes("보안문자") || msg.includes("자동입력") || msg.includes("captcha")) {
-            await page.unroute("**/logIn/**ajax**", routeHandler).catch(() => {});
-            await page.unroute("**/commUtil/**", routeHandler).catch(() => {});
+            await page.unroute("**/logIn/*.ajax", routeHandler).catch(() => {});
             break; // 다음 캡차 시도
           }
 
           // 그 외 오류 (SKT 가입자 아님 등) → 즉시 실패
-          await page.unroute("**/logIn/**ajax**", routeHandler).catch(() => {});
-          await page.unroute("**/commUtil/**", routeHandler).catch(() => {});
+          await page.unroute("**/logIn/*.ajax", routeHandler).catch(() => {});
           await context.close().catch(() => {});
           throw classifyMsg(msg);
         }
@@ -350,8 +358,7 @@ export const sktMpostAutomation: CarrierAutomation = {
           logger.info({ attempt }, "SKT mpost: OTP 타이머 시작 — SMS 발송 성공");
           captchaSolved = true;
           otpSent = true;
-          await page.unroute("**/logIn/**ajax**", routeHandler).catch(() => {});
-          await page.unroute("**/commUtil/**", routeHandler).catch(() => {});
+          await page.unroute("**/logIn/*.ajax", routeHandler).catch(() => {});
           break;
         }
 
@@ -367,8 +374,7 @@ export const sktMpostAutomation: CarrierAutomation = {
           } else {
             logger.warn({ attempt, r }, "SKT mpost: OTP 요청 실패 (AJAX)");
           }
-          await page.unroute("**/logIn/**ajax**", routeHandler).catch(() => {});
-          await page.unroute("**/commUtil/**", routeHandler).catch(() => {});
+          await page.unroute("**/logIn/*.ajax", routeHandler).catch(() => {});
           if (otpSent) break;
           // 실패 → 다음 캡차 시도
           break;
