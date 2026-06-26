@@ -1,9 +1,60 @@
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
-import { execSync } from "child_process";
+import { execSync, spawn } from "child_process";
 import { logger } from "./logger";
 import { initLocalProxies, getRandomLocalProxy } from "./local-proxy";
 import { initSshTunnel, getSshProxy } from "./ssh-tunnel";
 import { stealthInitScript } from "./stealth";
+
+// ── Xvfb 가상 디스플레이 자동 시작 ──────────────────────────────────────────
+// reCAPTCHA v3 Enterprise는 headless 브라우저를 봇으로 감지 (document.hasFocus=false,
+// screen 크기=0, outerWidth=0 등). xvfb-run (pkgs.xvfb-run)이 설치되어 있으면
+// 가상 디스플레이를 띄우고 headless:false 로 Chromium을 실행해 점수를 높인다.
+let xvfbStarted = false;
+async function ensureXvfb(): Promise<void> {
+  if (xvfbStarted) return;
+  if (process.env.DISPLAY) {
+    // DISPLAY가 이미 설정되어 있으면 Xvfb 필요 없음
+    xvfbStarted = true;
+    logger.info({ display: process.env.DISPLAY }, "Xvfb: DISPLAY already set — skip launch");
+    return;
+  }
+  return new Promise<void>((resolve) => {
+    try {
+      // xvfb-run 스크립트가 PATH에 추가하는 nix store 경로에서 Xvfb 찾기
+      const NIX_XVFB = "/nix/store/sx3d9r61bi7xpg1vjiyvbay99634i282-xorg-server-21.1.18/bin/Xvfb";
+      let xvfbPath: string;
+      try {
+        xvfbPath = execSync("which Xvfb 2>/dev/null || echo ''", { encoding: "utf8" }).trim();
+        if (!xvfbPath) xvfbPath = NIX_XVFB;
+      } catch {
+        xvfbPath = NIX_XVFB;
+      }
+      // nix 경로가 실제로 존재하는지 확인
+      try { execSync(`test -x "${xvfbPath}"`, { stdio: "ignore" }); } catch {
+        logger.warn({ xvfbPath }, "Xvfb not found — headless mode will be used (lower reCAPTCHA score)");
+        xvfbStarted = true;
+        resolve();
+        return;
+      }
+      const proc = spawn(xvfbPath, [":99", "-screen", "0", "1280x720x24", "-ac"], {
+        detached: true,
+        stdio: "ignore",
+      });
+      proc.unref();
+      process.env.DISPLAY = ":99";
+      xvfbStarted = true;
+      // Xvfb가 소켓을 열 때까지 잠시 대기
+      setTimeout(() => {
+        logger.info({ display: ":99", pid: proc.pid }, "Xvfb: virtual display started");
+        resolve();
+      }, 800);
+    } catch (e) {
+      logger.warn({ err: String(e) }, "Xvfb 시작 실패 — headless 모드 폴백");
+      xvfbStarted = true;
+      resolve();
+    }
+  });
+}
 
 function findChromiumPath(): string {
   const envPath = process.env.CHROMIUM_PATH || process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
@@ -43,6 +94,8 @@ const USE_SSH_TUNNEL = process.env.USE_SSH_TUNNEL === "1" || process.env.USE_SSH
 const PROXY_BYPASS = [
   "*.google.com",
   "google.com",
+  "*.googleapis.com",
+  "googleapis.com",
   "*.gstatic.com",
   "gstatic.com",
   "*.recaptcha.net",
@@ -55,7 +108,8 @@ const LAUNCH_ARGS = [
   "--disable-dev-shm-usage",
   "--disable-gpu",
   "--disable-extensions",
-  "--disable-background-networking",
+  // "--disable-background-networking" 제거 — reCAPTCHA Enterprise가 Google 서버와
+  // 통신하는 백그라운드 네트워크 요청을 막아 ERR_TUNNEL_CONNECTION_FAILED 유발
   "--no-first-run",
   "--no-default-browser-check",
   // NOTE: --single-process is intentionally omitted — it disables the V8 Proxy
@@ -64,6 +118,12 @@ const LAUNCH_ARGS = [
   // Hide Chromium automation fingerprint so sites treat us as a normal Chrome browser
   "--disable-blink-features=AutomationControlled",
   "--disable-infobars",
+  // WebRTC IP 누출 차단 — SOCKS5/SSH 프록시 사용 시 WebRTC peer connection이
+  // 프록시를 우회해 실제 서버 IP를 노출할 수 있음. reCAPTCHA Enterprise가 이를
+  // 탐지해 datacenter IP로 판정 → 낮은 점수. non-proxied UDP를 비활성화한다.
+  "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+  "--enforce-webrtc-ip-permission-check",
+  "--disable-features=WebRtcHideLocalIpsWithMdns",
 ];
 
 class BrowserPool {
@@ -74,13 +134,14 @@ class BrowserPool {
       return this.browser;
     }
 
-    // Launch WITHOUT a proxy — proxy is applied per-context so each
-    // verification request can pick a different proxy from the pool.
-    logger.info({ chromiumPath: CHROMIUM_PATH }, "Launching Chromium (no-proxy at launch)");
+    // Xvfb 가상 디스플레이가 있으면 headless:false 로 실행해 reCAPTCHA 점수 향상
+    await ensureXvfb();
+    const headless = !process.env.DISPLAY;
+    logger.info({ chromiumPath: CHROMIUM_PATH, headless, display: process.env.DISPLAY ?? "none" }, "Launching Chromium");
 
     this.browser = await chromium.launch({
       executablePath: CHROMIUM_PATH,
-      headless: true,
+      headless,
       args: LAUNCH_ARGS,
     });
 
@@ -164,6 +225,15 @@ class BrowserPool {
       ignoreHTTPSErrors: true,
       ...(proxyConfig ? { proxy: { ...proxyConfig, bypass } } : {}),
       ...extraContextOptions,
+    });
+
+    // Playwright Chromium은 sec-ch-ua를 '"Not)A;Brand";v="8", "Chromium";v="138"' 으로
+    // 자동 설정한다 — "Google Chrome" 브랜드가 없어서 Cloudflare Bot Management가
+    // 자동화 브라우저로 탐지할 수 있다. extraHTTPHeaders로 실제 Chrome 형식을 강제한다.
+    await context.setExtraHTTPHeaders({
+      "sec-ch-ua": '"Not)A;Brand";v="8", "Chromium";v="138", "Google Chrome";v="138"',
+      "sec-ch-ua-mobile": "?0",
+      "sec-ch-ua-platform": '"Windows"',
     });
 
     // Hide automation fingerprint — runs before every page navigation.

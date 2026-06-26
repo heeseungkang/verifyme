@@ -109,16 +109,16 @@ async function solveWithCapSolver(
 // → SOCKS5_PROXY_URL의 KT 주거용 IP를 2captcha에 전달해 같은 IP로 토큰 발급.
 // ─────────────────────────────────────────────────────────────────────────────
 
-function getProxyParams(): Record<string, string> | null {
+function getProxyParams(): Record<string, string | number> | null {
   const raw = process.env.SOCKS5_PROXY_URL;
   if (!raw) return null;
   try {
     const u = new URL(raw);
-    // 2captcha proxy 파라미터 형식
+    // 2captcha API v2: proxyType은 소문자 필요 ("socks5", "http" 등)
     return {
       proxyType: "socks5",
       proxyAddress: u.hostname,
-      proxyPort: u.port,
+      proxyPort: parseInt(u.port, 10),
       ...(u.username ? { proxyLogin: decodeURIComponent(u.username) } : {}),
       ...(u.password ? { proxyPassword: decodeURIComponent(u.password) } : {}),
     };
@@ -135,11 +135,15 @@ async function solveWith2Captcha(
   minScore: number,
 ): Promise<string> {
   const API = "https://api.2captcha.com";
+  // SOCKS5_PROXY_URL이 설정되어 있고 Google HTTPS에 접근 가능하면, 한국 주거용 IP를
+  // 2captcha에 프록시로 전달해 해당 IP에서 reCAPTCHA 토큰을 발급받는다 (점수 향상).
+  // ProxyLess 타입은 2captcha 데이터센터 IP에서 발급되므로 점수가 낮다.
   const proxyParams = getProxyParams();
   const taskType = proxyParams ? "RecaptchaV3Task" : "RecaptchaV3TaskProxyless";
+  const effectiveMinScore = 0.3;
 
   logger.info(
-    { websiteKey: websiteKey.slice(0, 8) + "...", pageAction, taskType, proxyAddr: proxyParams?.proxyAddress ?? "none", service: "2captcha" },
+    { websiteKey: websiteKey.slice(0, 8) + "...", pageAction, taskType, effectiveMinScore, hasProxy: !!proxyParams, service: "2captcha" },
     "2captcha: reCAPTCHA Enterprise task 생성 중",
   );
 
@@ -153,7 +157,7 @@ async function solveWith2Captcha(
         websiteURL,
         websiteKey,
         pageAction,
-        minScore,
+        minScore: effectiveMinScore,
         isEnterprise: true,
         ...(proxyParams ?? {}),
       },

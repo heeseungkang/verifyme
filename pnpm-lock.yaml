@@ -391,6 +391,9 @@ importers:
       playwright:
         specifier: ^1.61.0
         version: 1.61.0
+      playwright-stealth:
+        specifier: ^0.0.1
+        version: 0.0.1
       proxy-chain:
         specifier: ^3.0.0
         version: 3.0.0
@@ -5130,6 +5133,9 @@ packages:
     resolution: {integrity: sha512-caX7TrY3Ml6egyDX0WUcTHDxodl/b51y5wJOdCEA36QviK/s2g081hvmGs8eaE3DWb6NYZQ6BjO/QkNRPenoPA==}
     engines: {node: '>=18'}
     hasBin: true
+
+  playwright-stealth@0.0.1:
+    resolution: {integrity: sha512-z7iJllbLk4AroVisI2yjTP3F6I6wLBNbaQiohJ8E8pHB2n6UMYYqtaAL1CubSFHWJ7VJ1vVfy40NTE6WSijXUg==}
 
   playwright@1.61.0:
     resolution: {integrity: sha512-Z+7BeeqQPRRzklHsVFP4KTGIyMxKUmfeRA4WisM6G3/XW6nwGeX6fX9qYaDa+CiUqpOkb2f6X3nar05R3kSuJQ==}
@@ -11419,6 +11425,8 @@ snapshots:
   pirates@4.0.7: {}
 
   playwright-core@1.61.0: {}
+
+  playwright-stealth@0.0.1: {}
 
   playwright@1.61.0:
     dependencies:

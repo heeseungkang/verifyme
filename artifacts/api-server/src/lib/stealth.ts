@@ -225,6 +225,167 @@ export function stealthInitScript(): void {
   } catch {
     /* WebGL unavailable — skip */
   }
+
+  /* ── 7. navigator.userAgentData (User-Agent Client Hints) ───────────────
+   * 헤드리스 Chromium은 platform을 "Linux"로 반환한다.
+   * Windows NT 10 UA 문자열과 불일치 → reCAPTCHA Enterprise가 즉시 감지.
+   * platform을 "Windows"로 고정하고, getHighEntropyValues()도 동일하게 패치.  */
+  try {
+    const uaData = (navigator as unknown as Record<string, unknown>).userAgentData as
+      | undefined
+      | {
+          brands: { brand: string; version: string }[];
+          mobile: boolean;
+          platform: string;
+          getHighEntropyValues: (hints: string[]) => Promise<Record<string, unknown>>;
+        };
+    if (uaData) {
+      const brandsFixed = [
+        { brand: "Not)A;Brand", version: "8" },
+        { brand: "Chromium", version: "138" },
+        { brand: "Google Chrome", version: "138" },
+      ];
+      const origProto = Object.getPrototypeOf(uaData) as object;
+      const patchedUAData = Object.create(origProto) as Record<string, unknown>;
+      const highEntropyBase: Record<string, unknown> = {
+        brands: brandsFixed,
+        mobile: false,
+        platform: "Windows",
+        architecture: "x86",
+        bitness: "64",
+        model: "",
+        platformVersion: "10.0.0",
+        uaFullVersion: "138.0.0.0",
+        fullVersionList: [
+          { brand: "Not)A;Brand", version: "8.0.0.0" },
+          { brand: "Chromium", version: "138.0.0.0" },
+          { brand: "Google Chrome", version: "138.0.0.0" },
+        ],
+      };
+      Object.defineProperties(patchedUAData, {
+        brands: { get: () => brandsFixed, enumerable: true, configurable: true },
+        mobile: { get: () => false, enumerable: true, configurable: true },
+        platform: { get: () => "Windows", enumerable: true, configurable: true },
+        getHighEntropyValues: {
+          value: native(
+            (hints: string[]) => Promise.resolve(
+              Object.fromEntries(
+                hints
+                  .filter((h) => h in highEntropyBase)
+                  .map((h) => [h, highEntropyBase[h]]),
+              ),
+            ),
+            "getHighEntropyValues",
+          ),
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        },
+        toJSON: {
+          value: native(() => ({ brands: brandsFixed, mobile: false, platform: "Windows" }), "toJSON"),
+          enumerable: false,
+          configurable: true,
+          writable: true,
+        },
+      });
+      defineGetter(navProto, "userAgentData", () => patchedUAData, "get userAgentData");
+    }
+  } catch {
+    /* userAgentData unavailable — skip */
+  }
+
+  /* ── 8. navigator.connection (Network Information API) ──────────────────
+   * 헤드리스 환경에서 connection이 undefined일 수 있음.
+   * reCAPTCHA가 null 체크 → 봇 신호. 4G 연결로 위장한다.               */
+  try {
+    if (!(navigator as unknown as Record<string, unknown>).connection) {
+      const fakeConn = {
+        effectiveType: "4g",
+        downlink: 10,
+        rtt: 50,
+        saveData: false,
+        type: "wifi",
+        onchange: null,
+        addEventListener: native(() => undefined, "addEventListener"),
+        removeEventListener: native(() => undefined, "removeEventListener"),
+        dispatchEvent: native(() => false, "dispatchEvent"),
+      };
+      defineGetter(navProto, "connection", () => fakeConn, "get connection");
+    }
+  } catch {
+    /* connection API unavailable — skip */
+  }
+
+  /* ── 9. document.hasFocus() → true ───────────────────────────────────────
+   * 헤드리스 Chromium은 hasFocus()가 false를 반환한다. reCAPTCHA Enterprise는
+   * 이를 즉각 봇 신호로 판정해 점수를 0.1 이하로 낮춘다.                */
+  try {
+    const origHasFocus = document.hasFocus.bind(document);
+    const fakeHasFocus = native(function hasFocus() { return true; }, "hasFocus");
+    Object.defineProperty(document, "hasFocus", { value: fakeHasFocus, configurable: true, writable: true });
+    void origHasFocus; // unused ref 방지
+  } catch { /* ignore */ }
+
+  /* ── 10. screen 크기 + window outer 크기 (헤드리스에서 0 / 비정상) ───────
+   * reCAPTCHA는 screen.width/height 가 0 이거나 outerWidth == 0 이면
+   * 봇으로 판정한다. 1280×720 데스크톱 환경으로 고정.                   */
+  try {
+    const screenProto = Object.getPrototypeOf(screen) as object;
+    const screenDefs: [string, number][] = [
+      ["width", 1280], ["height", 720],
+      ["availWidth", 1280], ["availHeight", 720],
+      ["colorDepth", 24], ["pixelDepth", 24],
+    ];
+    for (const [prop, val] of screenDefs) {
+      try {
+        defineGetter(screenProto, prop, () => val, `get ${prop}`);
+      } catch { /* skip if non-configurable */ }
+    }
+  } catch { /* screen proto unavailable — skip */ }
+
+  try {
+    // outerWidth/outerHeight — 헤드리스에서 0 이면 즉시 감지
+    if (window.outerWidth === 0) {
+      defineGetter(window, "outerWidth", () => 1280, "get outerWidth");
+    }
+    if (window.outerHeight === 0) {
+      defineGetter(window, "outerHeight", () => 720, "get outerHeight");
+    }
+  } catch { /* ignore */ }
+
+  /* ── 11. devicePixelRatio (헤드리스에서 1 또는 불일치) ─────────────────
+   * Windows 기본 DPR = 1. 명시적으로 고정해 불일치를 방지한다.          */
+  try {
+    if (window.devicePixelRatio !== 1) {
+      defineGetter(window, "devicePixelRatio", () => 1, "get devicePixelRatio");
+    }
+  } catch { /* ignore */ }
+
+  /* ── 12. navigator.deviceMemory (헤드리스에서 undefined 또는 낮은 값) ───
+   * reCAPTCHA Enterprise는 deviceMemory가 낮거나 없으면 봇 신호로 판정.
+   * 일반 데스크톱 = 8GB.                                                  */
+  try {
+    if (!(navigator as unknown as Record<string, unknown>).deviceMemory) {
+      defineGetter(navProto, "deviceMemory", () => 8, "get deviceMemory");
+    }
+  } catch { /* ignore */ }
+
+  /* ── 13. navigator.hardwareConcurrency (기본값 낮으면 봇 감지) ─────────
+   * 일반 데스크톱 CPU = 8 코어.                                           */
+  try {
+    if (navigator.hardwareConcurrency < 4) {
+      defineGetter(navProto, "hardwareConcurrency", () => 8, "get hardwareConcurrency");
+    }
+  } catch { /* ignore */ }
+
+  /* ── 14. navigator.getBattery() → resolved Promise (desktop = undefined) 
+   * reCAPTCHA가 getBattery 없음을 체크할 수 있음. 데스크톱은 원래 없으므로
+   * 실제 Chrome처럼 "not a function" 대신 undefined로 설정.              */
+  /* navigator.getBattery is already absent on most desktop Chrome — skip */
+
+  /* ── 15. Intl timezone 일관성 검증 패치 ─────────────────────────────────
+   * context.timezoneId = "Asia/Seoul" 이 설정됐으므로 실제로는 이미 올바름.
+   * 추가 패치 불필요.                                                     */
 }
 
 // ---------------------------------------------------------------------------

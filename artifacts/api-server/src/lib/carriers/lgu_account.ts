@@ -26,6 +26,7 @@ import { browserPool } from "../browser-pool";
 import { logger } from "../logger";
 import { humanMove, humanClick, humanType, sleep } from "../stealth";
 import { solveRecaptchaEnterprise, isCapSolverAvailable } from "../capsolver";
+import { isSshTunnelReady } from "../ssh-tunnel";
 
 const LGU_SIGNUP_URL = "https://account.lguplus.com/signup/type";
 const NAV_TIMEOUT  = 45_000;
@@ -242,15 +243,44 @@ export const lguAccountAutomation: CarrierAutomation = {
     // stale session.
     let smsStatus: number | null = null;
     let smsTokenLen = 0;
+
+    // ── 전체 네트워크 요청 로거 (SMS POST 미발동 원인 추적용) ──
     page.on("request", (req) => {
-      if (req.url().includes("/v1/identification/sms")) {
+      const url = req.url();
+      const method = req.method();
+      // groot-gw 또는 account.lguplus 관련 요청 전부 로깅
+      if (url.includes("lguplus") || url.includes("groot") || method === "POST") {
+        logger.debug({ method, url: url.slice(0, 120) }, "PAGE REQUEST");
+      }
+      if (url.includes("/v1/identification/sms")) {
         try {
           smsTokenLen = (JSON.parse(req.postData() || "{}").reCaptchaToken || "").length;
         } catch { /* ignore parse errors */ }
       }
     });
     page.on("response", (res) => {
-      if (res.url().includes("/v1/identification/sms")) smsStatus = res.status();
+      const url = res.url();
+      if (url.includes("lguplus") || url.includes("groot")) {
+        logger.debug({ status: res.status(), url: url.slice(0, 120) }, "PAGE RESPONSE");
+      }
+      if (url.includes("/v1/identification/sms")) smsStatus = res.status();
+    });
+    // 페이지 JS 에러 (React onClick 핸들러 오류 등)
+    page.on("pageerror", (err) => {
+      logger.warn({ err: err.message?.slice(0, 300) }, "PAGE JS ERROR");
+    });
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        logger.warn({ text: msg.text()?.slice(0, 300) }, "PAGE CONSOLE ERROR");
+      }
+    });
+    // 정확한 실패 URL 파악 (ERR_TUNNEL_CONNECTION_FAILED 원인 추적)
+    page.on("requestfailed", (req) => {
+      const failure = req.failure();
+      logger.warn(
+        { url: req.url().slice(0, 150), reason: failure?.errorText },
+        "PAGE REQUEST FAILED",
+      );
     });
 
     const genderId   = resolveGender(params.genderDigit);
@@ -522,43 +552,58 @@ export const lguAccountAutomation: CarrierAutomation = {
       // SMS 발송 POST가 실제로 전송되기 직전에 Playwright route로 가로채
       // reCaptchaToken 필드를 CapSolver가 해결한 높은 점수 토큰으로 교체한다.
       // (siteKey: 6Ld4fggp..., action "login" — 이전 런타임 인터셉트로 확인된 실제 값)
-      if (isCapSolverAvailable()) {
+      if (isCapSolverAvailable() && !process.env.SKIP_CAPTCHA_SOLVER) {
         hooks?.setStep?.("reCAPTCHA 우회 토큰 준비 중 (CapSolver)");
 
-        // ── 토큰 선행 해결: SMS 클릭 전에 미리 준비해 intercept에서 즉시 교체 ──
-        // 실제 페이지 URL을 websiteURL로 사용 (action=SIGNUP 포함)
+        // SSH 터널 활성 상태 로깅 (정보용)
+        const sshActive = isSshTunnelReady();
+        logger.info({ sshActive }, "CapSolver: SSH 터널 상태 확인");
+
+        // ── 토큰 선행 해결 (백그라운드) ──────────────────────────────────────
+        // SSH 터널 여부와 무관하게 항상 2captcha/CapSolver로 토큰을 교체한다.
+        //
+        // 전략: SSH 터널은 reCAPTCHA execute()가 완료되게 하는 역할만 하고,
+        //       실제 토큰은 SOCKS5_PROXY_URL(KT 주거용 IP)을 통해 외부 서비스로
+        //       발급받아 사용한다. 브라우저 자체 생성 토큰은 게이트웨이 서버 IP
+        //       (데이터센터 대역)에서 발급되므로 점수가 낮다.
+        //
+        // ⚠️  await 하지 않고 Promise를 저장한다. await하면 SMS 버튼 클릭이
+        //     2captcha 폴링(최대 120s) 동안 차단되어 POST 자체가 발생하지 않는다.
+        //     SMS POST가 intercept되는 시점에 intercept 핸들러가 이 Promise를
+        //     await 해서 완료 후 교체한다.
         const currentPageUrl = page.url();
-        logger.info({ pageUrl: currentPageUrl }, "CapSolver: SMS 클릭 전 토큰 선행 해결 시작");
-        let presolvedToken: string | null = null;
-        try {
-          presolvedToken = await solveRecaptchaEnterprise(
-            currentPageUrl,
-            "6Ld4fggpAAAAAODGMQpX_Par556OowCjPfiJxNdf",
-            "login",
-            0.7,
-          );
-          logger.info({ tokenLen: presolvedToken.length }, "CapSolver: 토큰 선행 해결 완료");
-        } catch (capErr) {
-          logger.warn({ err: String(capErr) }, "CapSolver: 토큰 선행 해결 실패 — intercept에서 재시도");
-        }
+        logger.info({ pageUrl: currentPageUrl, sshActive }, "CapSolver: 토큰 선행 해결 백그라운드 시작");
+        const presolvePromise: Promise<string | null> = solveRecaptchaEnterprise(
+          currentPageUrl,
+          "6Ld4fggpAAAAAODGMQpX_Par556OowCjPfiJxNdf",
+          "login",
+          0.7,
+        ).then((t) => {
+          logger.info({ tokenLen: t.length }, "CapSolver: 토큰 선행 해결 완료 (백그라운드)");
+          return t;
+        }).catch((capErr) => {
+          logger.warn({ err: String(capErr) }, "CapSolver: 토큰 선행 해결 실패 — intercept에서 실시간 재시도");
+          return null;
+        });
 
         await page
           .route("**/v1/identification/sms", async (route, request) => {
             let body: Record<string, unknown> = {};
             try { body = JSON.parse(request.postData() ?? "{}"); } catch { /* ignore */ }
             const origLen = String(body.reCaptchaToken ?? "").length;
-            // 요청 헤더도 로깅 (origin/referer 확인)
             const hdrs = request.headers();
             logger.info(
-              { origTokenLen: origLen, url: request.url(), origin: hdrs["origin"], referer: hdrs["referer"] },
+              { origTokenLen: origLen, url: request.url(), referer: hdrs["referer"] },
               "CapSolver: SMS POST 인터셉트",
             );
 
-            const tokenToUse = presolvedToken ?? null;
-            if (tokenToUse) {
-              body.reCaptchaToken = tokenToUse;
-              smsTokenLen = tokenToUse.length;
-              logger.info({ newTokenLen: tokenToUse.length, source: presolvedToken ? "presolved" : "none" }, "CapSolver: 토큰 교체 완료 — SMS POST 전달");
+            // ── 선행 해결 결과 대기 → 토큰 교체 ────────────────────────────
+            // 선행 해결이 이미 완료됐으면 즉시 반환, 아직 폴링 중이면 여기서 기다린다.
+            const presolvedToken = await presolvePromise;
+            if (presolvedToken) {
+              body.reCaptchaToken = presolvedToken;
+              smsTokenLen = presolvedToken.length;
+              logger.info({ newTokenLen: presolvedToken.length, source: "presolved" }, "CapSolver: 토큰 교체 완료 — SMS POST 전달");
               await route.continue({ postData: JSON.stringify(body) });
             } else {
               // 선행 실패 시 intercept 내에서 실시간 해결 재시도
@@ -645,6 +690,19 @@ export const lguAccountAutomation: CarrierAutomation = {
       }
 
       logger.info({ url: urlBefore }, "LGU+ SMS 인증하기 clicked — waiting for OTP");
+
+      // DEBUG: capture page state after SMS click
+      try {
+        const fs = await import("fs/promises");
+        await page.screenshot({ path: "/tmp/lgu_after_sms_click.png", fullPage: true });
+        const html2 = await page.content();
+        await fs.writeFile("/tmp/lgu_after_sms_click.html", html2);
+        const buttons = await page.evaluate(() =>
+          Array.from(document.querySelectorAll("button"))
+            .map((b) => ({ text: (b as HTMLButtonElement).innerText?.trim(), disabled: (b as HTMLButtonElement).disabled, cls: (b as HTMLButtonElement).className?.toString().slice(0, 40) }))
+        );
+        logger.info({ url: page.url(), htmlLen: html2.length, buttons }, "LGU+ DEBUG: post-SMS-click screenshot + HTML saved");
+      } catch (dbgErr) { logger.warn({ err: String(dbgErr) }, "LGU+ DEBUG post-SMS screenshot failed"); }
 
       // ── 10. OTP 발송 확인 ─────────────────────────────────────────────
       // CapSolver 사용 시 토큰 획득(~20-30초) + SMS 응답 대기 여유 확보

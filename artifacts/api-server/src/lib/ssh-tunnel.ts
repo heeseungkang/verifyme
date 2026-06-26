@@ -29,7 +29,13 @@ import { logger } from "./logger";
 const HOST = process.env.SSH_TUNNEL_HOST || "210.87.223.254";
 const PORT = process.env.SSH_TUNNEL_PORT || "65122";
 const USER = process.env.SSH_TUNNEL_USER || "gateway";
-const SSH_KEY = process.env.DOTNAME_GATEWAY_SSH_KEY;
+// DOTNAME_GATEWAY_SSH_KEY: raw PEM (single-line or multi-line)
+// SSH_GATEWAY_KEY_B64: base64-encoded PEM (Replit secret 저장 방식)
+const SSH_KEY =
+  process.env.DOTNAME_GATEWAY_SSH_KEY ||
+  (process.env.SSH_GATEWAY_KEY_B64
+    ? Buffer.from(process.env.SSH_GATEWAY_KEY_B64, "base64").toString("utf8")
+    : undefined);
 const LOCAL_SOCKS_PORT = Number(process.env.SSH_TUNNEL_LOCAL_PORT || "11080");
 const KEY_PATH = path.join(tmpdir(), "dotname_gateway_key");
 
