@@ -647,25 +647,74 @@ export const lguAccountAutomation: CarrierAutomation = {
               }
             }
 
-            // ── route.continue()로 브라우저(Chrome TLS)가 직접 SOCKS5 경유 전송 ──
-            // 브라우저 컨텍스트는 이미 SOCKS5(221.149.x.x)로 설정됨.
-            // CapMonster 토큰도 동일 SOCKS5 IP에서 발급 → IP 일치.
-            // Chrome TLS fingerprint → Cloudflare Bot Management 통과 가능.
-            // Node.js https.request의 TLS fingerprint는 Chrome과 달라 차단되었음.
+            // ── route.abort() → Node.js https 직접 전송 (Playwright TLS 지문 우회) ──
+            // Chrome TLS fingerprint는 Cloudflare Bot Management에서 Playwright로
+            // 식별될 수 있다. Node.js https + SocksProxyAgent를 통해 SSH 터널(한국 IP)로
+            // 직접 POST → 브라우저 자동화 지문 없이 순수 HTTP 요청.
             const finalToken = String(body.reCaptchaToken ?? "");
             const reqBodyStr = JSON.stringify(body);
 
-            // content-type 유지, content-length는 브라우저가 자동 계산
             const sendHeaders: Record<string, string> = { ...hdrs };
             delete sendHeaders["content-length"];
             delete sendHeaders["transfer-encoding"];
 
             logger.info(
-              { tokenLen: finalToken.length, source: presolvedToken ? "presolved" : "original", method: "route.continue-chrome-tls" },
-              "CapSolver: 토큰 교체 완료 — Chrome TLS + SOCKS5 (route.continue)",
+              { tokenLen: finalToken.length, source: presolvedToken ? "presolved" : "original", method: "node-https-socks5" },
+              "CapSolver: 토큰 교체 완료 — Node.js https + SocksProxyAgent (route.abort)",
             );
 
-            await route.continue({ postData: reqBodyStr, headers: sendHeaders });
+            // 브라우저 요청을 중단하고 Node.js 직접 전송
+            await route.abort();
+
+            const sshLocalPort = Number(process.env.SSH_TUNNEL_LOCAL_PORT || "11080");
+            const proxyUrl = isSshTunnelReady()
+              ? `socks5://127.0.0.1:${sshLocalPort}`
+              : (process.env.SOCKS5_PROXY_URL ?? null);
+
+            try {
+              const agent = proxyUrl ? new SocksProxyAgent(proxyUrl) : undefined;
+              const bodyBuf = Buffer.from(reqBodyStr, "utf8");
+              const directStatus = await new Promise<number>((resolve, reject) => {
+                const req = https.request(
+                  {
+                    hostname: "groot-gw.account.lguplus.com",
+                    port: 443,
+                    path: "/v1/identification/sms",
+                    method: "POST",
+                    headers: {
+                      ...sendHeaders,
+                      "content-type": "application/json",
+                      "content-length": bodyBuf.length.toString(),
+                    },
+                    agent,
+                  },
+                  (res) => {
+                    let txt = "";
+                    res.on("data", (c: Buffer) => { txt += c.toString(); });
+                    res.on("end", () => {
+                      logger.info(
+                        { status: res.statusCode, headers: res.headers, body: txt.slice(0, 400) },
+                        "LGU+ SMS 응답 (Node.js 직접)",
+                      );
+                      resolve(res.statusCode ?? 0);
+                    });
+                  },
+                );
+                req.on("error", (e: Error) => {
+                  logger.warn({ err: String(e) }, "LGU+ SMS Node.js 직접 요청 에러");
+                  reject(e);
+                });
+                req.setTimeout(20_000, () => {
+                  req.destroy(new Error("SMS POST timeout"));
+                });
+                req.write(bodyBuf);
+                req.end();
+              });
+              smsStatus = directStatus;
+            } catch (fetchErr) {
+              logger.warn({ err: String(fetchErr) }, "LGU+ SMS Node.js 직접 전송 실패");
+              smsStatus = 0;
+            }
           })
           .catch((e) => logger.warn({ err: String(e) }, "LGU+ CapSolver route 설치 실패"));
 

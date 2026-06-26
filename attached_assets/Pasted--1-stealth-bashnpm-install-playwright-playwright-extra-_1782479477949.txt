@@ -1,0 +1,108 @@
+방법 1: stealth + 인간적 행동 시뮬레이션 (우선 시도)
+bashnpm install playwright playwright-extra playwright-extra-plugin-stealth
+javascriptconst { chromium } = require('playwright-extra');
+const StealthPlugin = require('playwright-extra-plugin-stealth');
+chromium.use(StealthPlugin());
+
+const browser = await chromium.launch({
+  headless: false, // 반드시 false (유두폰 인증 UI 필요)
+  args: [
+    '--disable-blink-features=AutomationControlled',
+    '--no-sandbox',
+  ]
+});
+
+const context = await browser.newContext({
+  userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+  locale: 'ko-KR',
+  timezoneId: 'Asia/Seoul',
+  viewport: { width: 1280, height: 900 },
+});
+
+const page = await context.newPage();
+
+// navigator.webdriver 제거
+await page.addInitScript(() => {
+  Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+});
+
+await page.goto('https://account.lguplus.com/identification?action=SIGNUP');
+
+// 인간적 딜레이 함수
+const humanDelay = (min, max) =>
+  new Promise(r => setTimeout(r, Math.random() * (max - min) + min));
+
+// 이름 입력
+await humanDelay(1000, 2000);
+await page.click('input[name="name"]');
+await humanDelay(300, 600);
+await page.type('input[name="name"]', '강희승', { delay: 80 });
+
+// 성별/내국인 라디오
+await humanDelay(500, 1000);
+await page.click('label[for="male"]'); // 실제 selector 확인 필요
+
+// 생년월일
+await humanDelay(400, 800);
+await page.type('input[name="birthdate"]', '19760201', { delay: 60 });
+
+// 통신사 선택
+await humanDelay(600, 1200);
+await page.selectOption('select[name="telecom"]', 'SKT'); // selector 확인 필요
+
+// 휴대폰 번호
+await humanDelay(500, 900);
+await page.type('input[name="phone"]', '01038239113', { delay: 70 });
+
+방법 2: reCAPTCHA 우회 서비스 연동
+reCAPTCHA v3가 차단하는 경우, 토큰 해결 서비스를 사용합니다.
+javascript// 2captcha 또는 capsolver 사용 예시
+const Solver = require('2captcha');
+const solver = new Solver.Solver('YOUR_API_KEY');
+
+// 페이지에서 sitekey 추출
+const siteKey = await page.evaluate(() => {
+  const el = document.querySelector('[data-sitekey]');
+  return el?.dataset?.sitekey;
+});
+
+if (siteKey) {
+  const { data: token } = await solver.recaptcha({
+    googlekey: siteKey,
+    pageurl: 'https://account.lguplus.com/identification?action=SIGNUP'
+  });
+  
+  // 토큰 주입
+  await page.evaluate((token) => {
+    document.querySelector('textarea[name="g-recaptcha-response"]').value = token;
+    // 또는 window.grecaptcha.getResponse = () => token;
+  }, token);
+}
+비용: 약 $0.001~0.003/건 (2captcha, CapSolver, AntiCaptcha 등)
+
+방법 3: CDP(Chrome DevTools Protocol) 직접 제어 - 가장 강력
+javascriptconst { chromium } = require('playwright');
+
+// 실제 Chrome 바이너리 사용 (Chromium 아님)
+const browser = await chromium.connectOverCDP('http://localhost:9222');
+터미널에서 먼저 실제 Chrome 실행:
+bash# Mac
+/Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome \
+  --remote-debugging-port=9222 \
+  --user-data-dir=/tmp/chrome-debug
+
+# Windows
+chrome.exe --remote-debugging-port=9222 --user-data-dir=C:\tmp\chrome-debug
+실제 Chrome + 실제 프로필을 사용하므로 reCAPTCHA 점수가 높게 나옵니다.
+
+방법 4: 근본적 우회 - iframe 본인인증 팝업 처리
+LG U+ 본인인증은 실제로 NICE/KCB 팝업이 뜨는 구조일 가능성이 높습니다. 이 경우:
+javascript// 팝업 감지
+const [popup] = await Promise.all([
+  page.waitForEvent('popup'),
+  page.click('button[type="submit"]') // 인증 요청 버튼
+]);
+
+// 팝업에서 계속 작업
+await popup.waitForLoadState();
+// 팝업 내 SMS 인증번호 입력 등
