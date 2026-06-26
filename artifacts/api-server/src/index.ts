@@ -1,3 +1,4 @@
+import "./lib/socks-override"; // SocksClient 패치: groot-gw.account.lguplus.com → 13.124.101.92 (Cloudflare 우회)
 import app from "./app";
 import { logger } from "./lib/logger";
 import { startSessionCleanupScheduler } from "./lib/session-cleanup";

@@ -515,30 +515,98 @@ export const lguAccountAutomation: CarrierAutomation = {
       // (siteKey: 6Ld4fggp..., action "login" — 이전 런타임 인터셉트로 확인된 실제 값)
       if (isCapSolverAvailable()) {
         hooks?.setStep?.("reCAPTCHA 우회 토큰 준비 중 (CapSolver)");
+
+        // ── 토큰 선행 해결: SMS 클릭 전에 미리 준비해 intercept에서 즉시 교체 ──
+        // 실제 페이지 URL을 websiteURL로 사용 (action=SIGNUP 포함)
+        const currentPageUrl = page.url();
+        logger.info({ pageUrl: currentPageUrl }, "CapSolver: SMS 클릭 전 토큰 선행 해결 시작");
+        let presolvedToken: string | null = null;
+        try {
+          presolvedToken = await solveRecaptchaEnterprise(
+            currentPageUrl,
+            "6Ld4fggpAAAAAODGMQpX_Par556OowCjPfiJxNdf",
+            "login",
+            0.7,
+          );
+          logger.info({ tokenLen: presolvedToken.length }, "CapSolver: 토큰 선행 해결 완료");
+        } catch (capErr) {
+          logger.warn({ err: String(capErr) }, "CapSolver: 토큰 선행 해결 실패 — intercept에서 재시도");
+        }
+
         await page
           .route("**/v1/identification/sms", async (route, request) => {
             let body: Record<string, unknown> = {};
             try { body = JSON.parse(request.postData() ?? "{}"); } catch { /* ignore */ }
             const origLen = String(body.reCaptchaToken ?? "").length;
-            logger.info({ origTokenLen: origLen }, "CapSolver: SMS POST 인터셉트 — 토큰 교체 시작");
-            try {
-              const newToken = await solveRecaptchaEnterprise(
-                "https://account.lguplus.com/identification?action=SIGNUP",
-                "6Ld4fggpAAAAAODGMQpX_Par556OowCjPfiJxNdf",
-                "login",
-                0.7,
-              );
-              body.reCaptchaToken = newToken;
-              smsTokenLen = newToken.length;
-              logger.info({ newTokenLen: newToken.length }, "CapSolver: 토큰 교체 완료 — SMS POST 전달");
+            // 요청 헤더도 로깅 (origin/referer 확인)
+            const hdrs = request.headers();
+            logger.info(
+              { origTokenLen: origLen, url: request.url(), origin: hdrs["origin"], referer: hdrs["referer"] },
+              "CapSolver: SMS POST 인터셉트",
+            );
+
+            const tokenToUse = presolvedToken ?? null;
+            if (tokenToUse) {
+              body.reCaptchaToken = tokenToUse;
+              smsTokenLen = tokenToUse.length;
+              logger.info({ newTokenLen: tokenToUse.length, source: presolvedToken ? "presolved" : "none" }, "CapSolver: 토큰 교체 완료 — SMS POST 전달");
               await route.continue({ postData: JSON.stringify(body) });
-            } catch (capErr) {
-              logger.warn({ err: String(capErr) }, "CapSolver: 토큰 교체 실패 — 원본 요청 전달");
-              smsTokenLen = origLen;
-              await route.continue();
+            } else {
+              // 선행 실패 시 intercept 내에서 실시간 해결 재시도
+              try {
+                const newToken = await solveRecaptchaEnterprise(
+                  page.url(),
+                  "6Ld4fggpAAAAAODGMQpX_Par556OowCjPfiJxNdf",
+                  "login",
+                  0.7,
+                );
+                body.reCaptchaToken = newToken;
+                smsTokenLen = newToken.length;
+                logger.info({ newTokenLen: newToken.length, source: "realtime" }, "CapSolver: 실시간 토큰 교체 완료");
+                await route.continue({ postData: JSON.stringify(body) });
+              } catch (capErr2) {
+                logger.warn({ err: String(capErr2) }, "CapSolver: 실시간 해결도 실패 — 원본 전달");
+                smsTokenLen = origLen;
+                await route.continue();
+              }
             }
           })
-          .catch((e) => logger.warn({ err: String(e) }, "LGU+ CapSolver route 설치 실패 — 기존 토큰 사용"));
+          .catch((e) => logger.warn({ err: String(e) }, "LGU+ CapSolver route 설치 실패"));
+
+        // SMS 응답 전체 로깅 (헤더 + 바디, 에러 원인 파악용)
+        page.on("response", async (res) => {
+          if (res.url().includes("/v1/identification/sms")) {
+            try {
+              const hdrs = res.headers();
+              const txt = await res.text().catch(() => "(read error)");
+              logger.info(
+                { status: res.status(), headers: hdrs, body: txt.slice(0, 800) },
+                "LGU+ SMS 응답 전체",
+              );
+            } catch { /* ignore */ }
+          }
+        });
+
+        // SMS 요청 전체 로깅 (교체 후 최종 바디 확인)
+        page.on("request", (req) => {
+          if (req.url().includes("/v1/identification/sms")) {
+            try {
+              const hdrs = req.headers();
+              const raw = req.postData() ?? "";
+              let bodyPreview: Record<string, unknown> = {};
+              try { bodyPreview = JSON.parse(raw); } catch { /* ignore */ }
+              // 토큰은 앞 50자만 출력
+              if (typeof bodyPreview.reCaptchaToken === "string") {
+                bodyPreview.reCaptchaToken = (bodyPreview.reCaptchaToken as string).slice(0, 50) + "...";
+              }
+              logger.info(
+                { url: req.url(), method: req.method(), headers: hdrs, bodyPreview },
+                "LGU+ SMS 요청 전체 (route 통과 후)",
+              );
+            } catch { /* ignore */ }
+          }
+        });
+
         logger.info("LGU+ CapSolver SMS 인터셉트 라우트 설치 완료");
       }
 

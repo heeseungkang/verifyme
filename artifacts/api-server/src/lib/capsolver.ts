@@ -101,8 +101,31 @@ async function solveWithCapSolver(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 내부: 2captcha (JSON API — CapSolver와 동일한 형식)
+// 내부: 2captcha (프록시 전달 버전)
+//
+// reCAPTCHA Enterprise는 토큰 발급 IP를 세션 점수에 바인딩한다.
+// ProxyLess 타입은 2captcha 서버(GCP 데이터센터 IP)에서 토큰을 발급하므로
+// LGU+ 서버가 IP 불일치를 감지해 401을 반환한다.
+// → SOCKS5_PROXY_URL의 KT 주거용 IP를 2captcha에 전달해 같은 IP로 토큰 발급.
 // ─────────────────────────────────────────────────────────────────────────────
+
+function getProxyParams(): Record<string, string> | null {
+  const raw = process.env.SOCKS5_PROXY_URL;
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    // 2captcha proxy 파라미터 형식
+    return {
+      proxyType: "socks5",
+      proxyAddress: u.hostname,
+      proxyPort: u.port,
+      ...(u.username ? { proxyLogin: decodeURIComponent(u.username) } : {}),
+      ...(u.password ? { proxyPassword: decodeURIComponent(u.password) } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
 
 async function solveWith2Captcha(
   apiKey: string,
@@ -112,9 +135,11 @@ async function solveWith2Captcha(
   minScore: number,
 ): Promise<string> {
   const API = "https://api.2captcha.com";
+  const proxyParams = getProxyParams();
+  const taskType = proxyParams ? "RecaptchaV3Task" : "RecaptchaV3TaskProxyless";
 
   logger.info(
-    { websiteKey: websiteKey.slice(0, 8) + "...", pageAction, service: "2captcha" },
+    { websiteKey: websiteKey.slice(0, 8) + "...", pageAction, taskType, proxyAddr: proxyParams?.proxyAddress ?? "none", service: "2captcha" },
     "2captcha: reCAPTCHA Enterprise task 생성 중",
   );
 
@@ -124,12 +149,13 @@ async function solveWith2Captcha(
     body: JSON.stringify({
       clientKey: apiKey,
       task: {
-        type: "RecaptchaV3TaskProxyless",
+        type: taskType,
         websiteURL,
         websiteKey,
         pageAction,
         minScore,
         isEnterprise: true,
+        ...(proxyParams ?? {}),
       },
     }),
   }).then((r) => r.json() as Promise<{ errorId: number; errorDescription?: string; taskId?: string }>);
