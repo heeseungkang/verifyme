@@ -1,14 +1,15 @@
 /**
  * Carrier dispatcher + in-memory live-session store.
  *
- * Primary automation: ktAccountsAutomation — unified portal for all carriers
- * which is a unified KT portal with a carrier dropdown supporting all carriers
- * (KT, SKT, LGU+, and their MVNO variants).
+ * Primary automations:
+ *   kt/kt_mvno   → ktAccountsAutomation  (accounts.kt.com 통합 포털)
+ *   skt/skt_mvno → ktAccountsAutomation  (KT 포털에서 SKT 선택)
+ *   lgu/lgu_mvno → lguMpostAutomation    (mpost.uplus.co.kr 공인알림문자 포털)
  *
- * Fallback automations (carrier-specific pages, kept for resilience):
+ * Fallback automations (primary 실패 시):
  *   kt/kt_mvno   → ktAutomation    (hauth.kt.com)
  *   skt/skt_mvno → sktAutomation   (auth.skt-id.co.kr)
- *   lgu/lgu_mvno → lguAutomation   (lguplus.com)
+ *   lgu/lgu_mvno → lguAutomation   (lguplus.com, reCAPTCHA 차단 가능성 있음)
  *
  * Playwright Page objects cannot be serialised to the DB. We keep a
  * Map<sessionId, LiveCarrierSession> in process memory. Session metadata
@@ -27,7 +28,7 @@ import { ktAccountsAutomation } from "./kt_accounts";
 import { ktAutomation } from "./kt";
 import { sktAutomation } from "./skt";
 import { lguAutomation } from "./lgu";
-import { lguAccountAutomation } from "./lgu_account";
+import { lguMpostAutomation } from "./lgu_mpost";
 import { logger } from "../logger";
 import { startCapture, setStep, stopCapture } from "../carrier-shots";
 
@@ -44,10 +45,9 @@ const PRIMARY_AUTOMATIONS: Record<CarrierCode, CarrierAutomation> = {
   kt_mvno:  ktAccountsAutomation,
   skt:      ktAccountsAutomation,
   skt_mvno: ktAccountsAutomation,
-  // LGU+ 포털은 reCAPTCHA v3 Enterprise + Cloudflare Bot Management로 Playwright 자동화 차단.
-  // KT 통합 포털(accounts.kt.com)로 라우팅 — LGM 알뜰폰 코드 지원 확인, reCAPTCHA 없음.
-  lgu:      ktAccountsAutomation,
-  lgu_mvno: ktAccountsAutomation,
+  // LGU+ 공인알림문자 포털 (mpost.uplus.co.kr) — reCAPTCHA 없음, SOCKS5 프록시 사용
+  lgu:      lguMpostAutomation,
+  lgu_mvno: lguMpostAutomation,
 };
 
 /**
