@@ -20,6 +20,7 @@
  * params.genderDigit: "1"|"3" → 남성, "2"|"4" → 여성
  */
 
+import https from "https";
 import type { Page, BrowserContext } from "playwright";
 import type { CarrierAutomation, CarrierRequestParams, CarrierCode, RequestOtpHooks } from "./types";
 import { browserPool } from "../browser-pool";
@@ -27,6 +28,7 @@ import { logger } from "../logger";
 import { humanMove, humanClick, humanType, sleep } from "../stealth";
 import { solveRecaptchaEnterprise, isCapSolverAvailable } from "../capsolver";
 import { isSshTunnelReady } from "../ssh-tunnel";
+import { SocksProxyAgent } from "socks-proxy-agent";
 
 const LGU_SIGNUP_URL = "https://account.lguplus.com/signup/type";
 const NAV_TIMEOUT  = 45_000;
@@ -621,22 +623,83 @@ export const lguAccountAutomation: CarrierAutomation = {
               }
             }
 
-            // ── route.continue()로 Playwright 브라우저(SSH 터널, 한국 IP) 경유 전송 ──
-            // 진단 결과: Cloudflare Bot Management는 통과됨 (cf-cache-status: DYNAMIC).
-            // LGU+ 오리진이 reCAPTCHA 토큰의 발급 IP와 요청 IP를 비교한다.
-            // 2captcha proxy(한국 SOCKS5)로 발급한 토큰 + SSH 터널(한국 IP) 경유 전송
-            // → IP 일치 → 높은 점수 → 201 성공 기대.
+            // ── SOCKS5 프록시로 Node.js fetch → 토큰 발급 IP = SMS POST IP 완전 일치 ──
+            // route.continue()는 SSH 터널(210.87.x.x)로 전송되지만,
+            // 2captcha 토큰은 SOCKS5 프록시(221.149.x.x)에서 발급됨 → IP 불일치.
+            // route.fulfill()로 직접 응답을 채우고, 실제 요청을 동일한 SOCKS5 프록시로 보낸다.
             const finalToken = String(body.reCaptchaToken ?? "");
-            // origin 헤더 명시적 포함 (route.continue+postData 시 Playwright가 스트립할 수 있음)
-            const continuedHeaders: Record<string, string> = {
+            const reqBodyStr = JSON.stringify(body);
+            const sendHeaders: Record<string, string> = {
               ...hdrs,
               "origin": "https://account.lguplus.com",
+              "content-length": Buffer.byteLength(reqBodyStr).toString(),
             };
+            // content-length 자동 처리를 위해 transfer-encoding 제거
+            delete sendHeaders["transfer-encoding"];
+
             logger.info(
-              { tokenLen: finalToken.length, source: presolvedToken ? "presolved" : "original", hasOrigin: !!continuedHeaders["origin"] },
-              "CapSolver: 토큰 교체 완료 — route.continue() (SSH 터널 한국 IP 경유)",
+              { tokenLen: finalToken.length, source: presolvedToken ? "presolved" : "original", method: "SOCKS5-fetch" },
+              "CapSolver: 토큰 교체 완료 — SOCKS5 프록시 직접 fetch (토큰 발급 IP 일치)",
             );
-            await route.continue({ postData: JSON.stringify(body), headers: continuedHeaders });
+
+            // Node.js https + SOCKS5 agent로 동일 프록시 IP 경유 전송
+            const socks5Url = process.env.SOCKS5_PROXY_URL;
+            let smsFetchStatus = 0;
+            let smsFetchBody = "";
+            let smsFetchHeaders: Record<string, string> = {};
+
+            if (socks5Url) {
+              const socksAgent = new SocksProxyAgent(socks5Url);
+              const targetUrl = new URL(request.url());
+              const smsFetchResult = await new Promise<{ status: number; headers: Record<string, string>; body: string }>(
+                (resolve, reject) => {
+                  const reqOpts: https.RequestOptions = {
+                    hostname: targetUrl.hostname,
+                    port: targetUrl.port ? Number(targetUrl.port) : 443,
+                    path: targetUrl.pathname + targetUrl.search,
+                    method: "POST",
+                    headers: sendHeaders,
+                    agent: socksAgent,
+                  };
+                  const req = https.request(reqOpts, (res) => {
+                    let data = "";
+                    res.on("data", (c) => { data += c; });
+                    res.on("end", () =>
+                      resolve({
+                        status: res.statusCode ?? 0,
+                        headers: res.headers as Record<string, string>,
+                        body: data,
+                      }),
+                    );
+                  });
+                  req.on("error", reject);
+                  req.write(reqBodyStr);
+                  req.end();
+                },
+              );
+              smsFetchStatus = smsFetchResult.status;
+              smsFetchBody = smsFetchResult.body;
+              smsFetchHeaders = smsFetchResult.headers;
+              // 외부 smsStatus 업데이트 (page.on("response")가 route.fulfill()에서도 트리거되나
+              // 명시적으로 설정해서 타이밍 이슈 방지)
+              smsStatus = smsFetchStatus;
+              logger.info(
+                { status: smsFetchStatus, headers: smsFetchHeaders, body: smsFetchBody.slice(0, 400) },
+                "LGU+ SMS 응답 (SOCKS5 직접 fetch)",
+              );
+            } else {
+              // SOCKS5 없으면 route.continue() 폴백
+              logger.warn("SOCKS5_PROXY_URL 없음 — route.continue() 폴백");
+              await route.continue({ postData: reqBodyStr, headers: sendHeaders });
+              return;
+            }
+
+            // Playwright 페이지에 응답 전달 (브라우저 콘솔 오류 방지)
+            await route.fulfill({
+              status: smsFetchStatus,
+              headers: smsFetchHeaders,
+              body: smsFetchBody || "",
+            });
           })
           .catch((e) => logger.warn({ err: String(e) }, "LGU+ CapSolver route 설치 실패"));
 

@@ -1,12 +1,13 @@
 /**
  * reCAPTCHA v3 Enterprise 토큰 해결 유틸리티
  *
- * CapSolver 또는 2captcha 중 설정된 서비스로 토큰을 해결한다.
- * CapSolver가 실패하면 2captcha로 자동 폴백한다.
+ * 우선순위: CapSolver → CapMonster → 2captcha
+ * 각 서비스가 실패하면 다음 서비스로 자동 폴백한다.
  *
  * 환경변수:
- *   CAPSOLVER_API_KEY  — CapSolver 서비스 키 (우선)
- *   TWOCAPTCHA_API_KEY — 2captcha 서비스 키 (폴백)
+ *   CAPSOLVER_API_KEY    — CapSolver 서비스 키 (최우선)
+ *   CAPMONSTER_API_KEY   — CapMonster Cloud 키 (2순위, 2captcha 호환 API)
+ *   TWOCAPTCHA_API_KEY   — 2captcha 서비스 키 (폴백)
  *
  * LGU+ siteKey: 6Ld4fggpAAAAAODGMQpX_Par556OowCjPfiJxNdf
  * LGU+ action : "login"
@@ -101,23 +102,26 @@ async function solveWithCapSolver(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 내부: 2captcha API v1 (in.php / res.php)
+// 내부: 2captcha 호환 API v1 (in.php / res.php)
 //
-// API v2 (createTask)는 이 계정에서 RecaptchaV3Task(proxy 포함)가
-// ERROR_TASK_ABSENT로 차단된다. API v1은 동일 키로 proxy 파라미터를 지원한다.
+// BASE_URL을 변경하면 CapMonster Cloud도 동일하게 지원.
+// CapMonster: https://api.capmonster.cloud (2captcha 호환)
+// 2captcha:   https://2captcha.com
 //
 // 전략: SOCKS5_PROXY_URL(한국 주거용 IP) 우선 → 실패 시 proxyless 폴백.
 // reCAPTCHA Enterprise는 토큰 발급 IP와 요청 IP가 같아야 높은 점수가 나온다.
+// SMS POST도 동일한 SOCKS5 IP를 통해 전송(lgu_account.ts)하여 IP 완전 일치.
 // ─────────────────────────────────────────────────────────────────────────────
 
-async function solveWith2Captcha(
+async function solveWith2CaptchaCompatible(
   apiKey: string,
+  baseUrl: string,
+  serviceName: string,
   websiteURL: string,
   websiteKey: string,
   pageAction: string,
   _minScore: number,
 ): Promise<string> {
-  const BASE = "https://2captcha.com";
   const effectiveMinScore = 0.9;
 
   // SOCKS5 프록시 파라미터 추출
@@ -128,7 +132,6 @@ async function solveWith2Captcha(
       const u = new URL(socks5Raw);
       const proxyStr = `${u.hostname}:${u.port}`;
       proxyParams = { proxy: proxyStr, proxytype: "SOCKS5" };
-      // 인증 정보가 있으면 추가 (2captcha가 프록시에 로그인하기 위해 필요)
       if (u.username) proxyParams.proxylogin = decodeURIComponent(u.username);
       if (u.password) proxyParams.proxypassword = decodeURIComponent(u.password);
     } catch {
@@ -138,8 +141,8 @@ async function solveWith2Captcha(
 
   const useProxy = proxyParams !== null;
   logger.info(
-    { websiteKey: websiteKey.slice(0, 8) + "...", pageAction, effectiveMinScore, useProxy, service: "2captcha-v1" },
-    "2captcha API v1: reCAPTCHA Enterprise task 생성 중",
+    { websiteKey: websiteKey.slice(0, 8) + "...", pageAction, effectiveMinScore, useProxy, service: serviceName },
+    `${serviceName}: reCAPTCHA Enterprise task 생성 중`,
   );
 
   async function createTask(withProxy: boolean): Promise<string> {
@@ -155,18 +158,18 @@ async function solveWith2Captcha(
       json: "1",
       ...(withProxy && proxyParams ? proxyParams : {}),
     });
-    const r = await fetch(`${BASE}/in.php`, {
+    const r = await fetch(`${baseUrl}/in.php`, {
       method: "POST",
       body: params,
     }).then((res) => res.json() as Promise<{ status: number; request: string }>);
 
     if (r.status !== 1) {
       throw new CapSolverError(
-        `2captcha in.php 실패 (proxy=${withProxy}): ${r.request}`,
+        `${serviceName} in.php 실패 (proxy=${withProxy}): ${r.request}`,
         "CREATE_FAILED",
       );
     }
-    logger.info({ taskId: r.request, useProxy: withProxy, service: "2captcha-v1" }, "2captcha: task 생성 완료 — 결과 폴링 시작");
+    logger.info({ taskId: r.request, useProxy: withProxy, service: serviceName }, `${serviceName}: task 생성 완료 — 결과 폴링 시작`);
     return r.request;
   }
 
@@ -178,7 +181,7 @@ async function solveWith2Captcha(
       taskId = await createTask(true);
       actuallyUsedProxy = true;
     } catch (e) {
-      logger.warn({ err: String(e) }, "2captcha proxy task 실패 — proxyless 폴백");
+      logger.warn({ err: String(e) }, `${serviceName} proxy task 실패 — proxyless 폴백`);
       taskId = await createTask(false);
     }
   } else {
@@ -189,23 +192,23 @@ async function solveWith2Captcha(
   for (let i = 0; i < MAX_POLLS; i++) {
     await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
     const r = await fetch(
-      `${BASE}/res.php?key=${apiKey}&action=get&id=${taskId}&json=1`,
+      `${baseUrl}/res.php?key=${apiKey}&action=get&id=${taskId}&json=1`,
     ).then((res) => res.json() as Promise<{ status: number; request: string }>);
 
     if (r.status === 1) {
       const token = r.request;
       logger.info(
-        { taskId, tokenLen: token.length, pollCount: i + 1, useProxy: actuallyUsedProxy, service: "2captcha-v1" },
+        { taskId, tokenLen: token.length, pollCount: i + 1, useProxy: actuallyUsedProxy, service: serviceName },
         "reCAPTCHA Enterprise 토큰 획득 완료",
       );
       return token;
     }
     if (r.request !== "CAPCHA_NOT_READY") {
-      throw new CapSolverError(`2captcha res.php 오류: ${r.request}`, "SOLVE_FAILED");
+      throw new CapSolverError(`${serviceName} res.php 오류: ${r.request}`, "SOLVE_FAILED");
     }
-    logger.debug({ taskId, attempt: i + 1, service: "2captcha-v1" }, "2captcha: 폴링 중");
+    logger.debug({ taskId, attempt: i + 1, service: serviceName }, `${serviceName}: 폴링 중`);
   }
-  throw new CapSolverError(`2captcha 타임아웃 — ${(MAX_POLLS * POLL_INTERVAL_MS) / 1000}초 초과`, "TIMEOUT");
+  throw new CapSolverError(`${serviceName} 타임아웃 — ${(MAX_POLLS * POLL_INTERVAL_MS) / 1000}초 초과`, "TIMEOUT");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -214,7 +217,7 @@ async function solveWith2Captcha(
 
 /**
  * reCAPTCHA v3 Enterprise 토큰 해결.
- * CapSolver → 실패 시 2captcha 순서로 시도한다.
+ * CapSolver → CapMonster → 2captcha 순서로 시도한다.
  */
 export async function solveRecaptchaEnterprise(
   websiteURL: string,
@@ -223,32 +226,60 @@ export async function solveRecaptchaEnterprise(
   minScore = 0.7,
 ): Promise<string> {
   const capsolverKey = process.env.CAPSOLVER_API_KEY;
+  const capmonsterKey = process.env.CAPMONSTER_API_KEY;
   const twocaptchaKey = process.env.TWOCAPTCHA_API_KEY;
 
-  if (!capsolverKey && !twocaptchaKey) {
+  if (!capsolverKey && !capmonsterKey && !twocaptchaKey) {
     throw new CapSolverError(
-      "CAPSOLVER_API_KEY 또는 TWOCAPTCHA_API_KEY 환경변수가 필요합니다",
+      "CAPSOLVER_API_KEY / CAPMONSTER_API_KEY / TWOCAPTCHA_API_KEY 중 하나가 필요합니다",
       "NO_KEY",
     );
   }
 
-  // CapSolver 우선 시도
+  // 1순위: CapSolver
   if (capsolverKey) {
     try {
       return await solveWithCapSolver(capsolverKey, websiteURL, websiteKey, pageAction, minScore);
     } catch (e) {
-      if (!twocaptchaKey) throw e;
-      logger.warn({ err: String(e) }, "CapSolver 실패 — 2captcha로 폴백");
+      logger.warn({ err: String(e) }, "CapSolver 실패 — 다음 서비스로 폴백");
     }
   }
 
-  // 2captcha 폴백
-  return await solveWith2Captcha(twocaptchaKey!, websiteURL, websiteKey, pageAction, minScore);
+  // 2순위: CapMonster (2captcha 호환 API)
+  if (capmonsterKey) {
+    try {
+      return await solveWith2CaptchaCompatible(
+        capmonsterKey,
+        "https://api.capmonster.cloud",
+        "CapMonster",
+        websiteURL,
+        websiteKey,
+        pageAction,
+        minScore,
+      );
+    } catch (e) {
+      logger.warn({ err: String(e) }, "CapMonster 실패 — 2captcha로 폴백");
+    }
+  }
+
+  // 3순위: 2captcha
+  if (!twocaptchaKey) {
+    throw new CapSolverError("모든 캡차 서비스 실패 — 사용 가능한 키 없음", "NO_KEY");
+  }
+  return await solveWith2CaptchaCompatible(
+    twocaptchaKey,
+    "https://2captcha.com",
+    "2captcha",
+    websiteURL,
+    websiteKey,
+    pageAction,
+    minScore,
+  );
 }
 
 /**
- * 캡차 해결 서비스 사용 가능 여부 (둘 중 하나라도 키가 있으면 true)
+ * 캡차 해결 서비스 사용 가능 여부 (하나라도 키가 있으면 true)
  */
 export function isCapSolverAvailable(): boolean {
-  return !!(process.env.CAPSOLVER_API_KEY || process.env.TWOCAPTCHA_API_KEY);
+  return !!(process.env.CAPSOLVER_API_KEY || process.env.CAPMONSTER_API_KEY || process.env.TWOCAPTCHA_API_KEY);
 }
