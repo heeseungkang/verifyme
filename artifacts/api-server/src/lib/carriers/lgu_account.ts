@@ -406,25 +406,41 @@ export const lguAccountAutomation: CarrierAutomation = {
       // Click the parent div (via MouseEvent dispatch) to open the custom dropdown.
       hooks?.setStep?.("통신사 선택 중");
 
+      // HTML 분석 결과: 통신사 드롭다운은 input[name='carrier'] 위에 놓인
+      // 투명한 button[aria-expanded] 요소가 실제 클릭 대상이다.
+      // 이전 코드(input 부모·SVG 클릭)는 이 투명 버튼을 놓쳐 드롭다운이 열리지 않았다.
       const carrierOpened = await page.evaluate(() => {
+        // 1순위: aria-label에 "통신사 선택" 포함된 투명 버튼
+        const ariaBtn = document.querySelector<HTMLButtonElement>(
+          'button[aria-label*="통신사"], button[aria-expanded]',
+        );
+        if (ariaBtn) {
+          ariaBtn.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+          ariaBtn.dispatchEvent(new MouseEvent("click",    { bubbles: true, cancelable: true }));
+          return "aria-button";
+        }
+        // 2순위 폴백: input 부모 컨테이너
         const inp = document.querySelector<HTMLInputElement>("input[name='carrier']");
         if (!inp) return false;
-        // Click the parent container (input + SVG chevron wrapper)
-        const container = inp.parentElement;
+        const container = inp.closest("div");
         if (container) {
           container.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
           container.dispatchEvent(new MouseEvent("click",    { bubbles: true, cancelable: true }));
         }
-        // Also click the SVG chevron if present
-        const svg = inp.nextElementSibling ?? inp.parentElement?.querySelector("svg");
-        if (svg) {
-          svg.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
-          svg.dispatchEvent(new MouseEvent("click",    { bubbles: true, cancelable: true }));
-        }
-        return true;
+        return "container-fallback";
       });
-      logger.debug({ carrierOpened }, "LGU+ carrier dropdown open attempted");
-      await page.waitForTimeout(500);
+      logger.info({ carrierOpened }, "LGU+ carrier dropdown open attempted");
+      await page.waitForTimeout(800);
+
+      // 드롭다운 열린 후 실제 옵션 텍스트 로깅 (진단용)
+      const dropdownOptions = await page.evaluate(() => {
+        // 드롭다운 옵션은 aria-expanded="true" 버튼의 이웃 리스트 또는 role="option" 요소
+        const opts = Array.from(document.querySelectorAll<HTMLElement>(
+          '[role="option"], [role="listbox"] li, ul[class] li',
+        )).filter((el) => el.offsetParent !== null);
+        return opts.map((el) => (el.innerText ?? el.textContent ?? "").trim()).filter(Boolean).slice(0, 20);
+      });
+      logger.info({ dropdownOptions }, "LGU+ carrier dropdown options (visible)");
 
       // Find and click matching carrier option from the opened dropdown
       const carrierClicked = await page.evaluate((texts) => {
@@ -599,6 +615,14 @@ export const lguAccountAutomation: CarrierAutomation = {
               "CapSolver: SMS POST 인터셉트",
             );
 
+            // ── 진단 모드: SKIP_CAPTCHA_SOLVER=1 이면 브라우저 자체 토큰 그대로 통과 ──
+            if (process.env.SKIP_CAPTCHA_SOLVER === "1") {
+              logger.info({ origTokenLen: origLen }, "SKIP_CAPTCHA_SOLVER=1 — 브라우저 자체 토큰 통과 (진단 모드)");
+              smsTokenLen = origLen;
+              await route.continue();
+              return;
+            }
+
             // ── 선행 해결 결과 대기 → 토큰 교체 ────────────────────────────
             // 선행 해결이 이미 완료됐으면 즉시 반환, 아직 폴링 중이면 여기서 기다린다.
             const presolvedToken = await presolvePromise;
@@ -623,83 +647,25 @@ export const lguAccountAutomation: CarrierAutomation = {
               }
             }
 
-            // ── SOCKS5 프록시로 Node.js fetch → 토큰 발급 IP = SMS POST IP 완전 일치 ──
-            // route.continue()는 SSH 터널(210.87.x.x)로 전송되지만,
-            // 2captcha 토큰은 SOCKS5 프록시(221.149.x.x)에서 발급됨 → IP 불일치.
-            // route.fulfill()로 직접 응답을 채우고, 실제 요청을 동일한 SOCKS5 프록시로 보낸다.
+            // ── route.continue()로 브라우저(Chrome TLS)가 직접 SOCKS5 경유 전송 ──
+            // 브라우저 컨텍스트는 이미 SOCKS5(221.149.x.x)로 설정됨.
+            // CapMonster 토큰도 동일 SOCKS5 IP에서 발급 → IP 일치.
+            // Chrome TLS fingerprint → Cloudflare Bot Management 통과 가능.
+            // Node.js https.request의 TLS fingerprint는 Chrome과 달라 차단되었음.
             const finalToken = String(body.reCaptchaToken ?? "");
             const reqBodyStr = JSON.stringify(body);
-            const sendHeaders: Record<string, string> = {
-              ...hdrs,
-              "origin": "https://account.lguplus.com",
-              "content-length": Buffer.byteLength(reqBodyStr).toString(),
-            };
-            // content-length 자동 처리를 위해 transfer-encoding 제거
+
+            // content-type 유지, content-length는 브라우저가 자동 계산
+            const sendHeaders: Record<string, string> = { ...hdrs };
+            delete sendHeaders["content-length"];
             delete sendHeaders["transfer-encoding"];
 
             logger.info(
-              { tokenLen: finalToken.length, source: presolvedToken ? "presolved" : "original", method: "SOCKS5-fetch" },
-              "CapSolver: 토큰 교체 완료 — SOCKS5 프록시 직접 fetch (토큰 발급 IP 일치)",
+              { tokenLen: finalToken.length, source: presolvedToken ? "presolved" : "original", method: "route.continue-chrome-tls" },
+              "CapSolver: 토큰 교체 완료 — Chrome TLS + SOCKS5 (route.continue)",
             );
 
-            // Node.js https + SOCKS5 agent로 동일 프록시 IP 경유 전송
-            const socks5Url = process.env.SOCKS5_PROXY_URL;
-            let smsFetchStatus = 0;
-            let smsFetchBody = "";
-            let smsFetchHeaders: Record<string, string> = {};
-
-            if (socks5Url) {
-              const socksAgent = new SocksProxyAgent(socks5Url);
-              const targetUrl = new URL(request.url());
-              const smsFetchResult = await new Promise<{ status: number; headers: Record<string, string>; body: string }>(
-                (resolve, reject) => {
-                  const reqOpts: https.RequestOptions = {
-                    hostname: targetUrl.hostname,
-                    port: targetUrl.port ? Number(targetUrl.port) : 443,
-                    path: targetUrl.pathname + targetUrl.search,
-                    method: "POST",
-                    headers: sendHeaders,
-                    agent: socksAgent,
-                  };
-                  const req = https.request(reqOpts, (res) => {
-                    let data = "";
-                    res.on("data", (c) => { data += c; });
-                    res.on("end", () =>
-                      resolve({
-                        status: res.statusCode ?? 0,
-                        headers: res.headers as Record<string, string>,
-                        body: data,
-                      }),
-                    );
-                  });
-                  req.on("error", reject);
-                  req.write(reqBodyStr);
-                  req.end();
-                },
-              );
-              smsFetchStatus = smsFetchResult.status;
-              smsFetchBody = smsFetchResult.body;
-              smsFetchHeaders = smsFetchResult.headers;
-              // 외부 smsStatus 업데이트 (page.on("response")가 route.fulfill()에서도 트리거되나
-              // 명시적으로 설정해서 타이밍 이슈 방지)
-              smsStatus = smsFetchStatus;
-              logger.info(
-                { status: smsFetchStatus, headers: smsFetchHeaders, body: smsFetchBody.slice(0, 400) },
-                "LGU+ SMS 응답 (SOCKS5 직접 fetch)",
-              );
-            } else {
-              // SOCKS5 없으면 route.continue() 폴백
-              logger.warn("SOCKS5_PROXY_URL 없음 — route.continue() 폴백");
-              await route.continue({ postData: reqBodyStr, headers: sendHeaders });
-              return;
-            }
-
-            // Playwright 페이지에 응답 전달 (브라우저 콘솔 오류 방지)
-            await route.fulfill({
-              status: smsFetchStatus,
-              headers: smsFetchHeaders,
-              body: smsFetchBody || "",
-            });
+            await route.continue({ postData: reqBodyStr, headers: sendHeaders });
           })
           .catch((e) => logger.warn({ err: String(e) }, "LGU+ CapSolver route 설치 실패"));
 

@@ -1,13 +1,14 @@
 /**
  * reCAPTCHA v3 Enterprise 토큰 해결 유틸리티
  *
- * 우선순위: CapSolver → CapMonster → 2captcha
+ * 우선순위: CapSolver → CapMonster → AZCaptcha → 2captcha
  * 각 서비스가 실패하면 다음 서비스로 자동 폴백한다.
  *
  * 환경변수:
  *   CAPSOLVER_API_KEY    — CapSolver 서비스 키 (최우선)
  *   CAPMONSTER_API_KEY   — CapMonster Cloud 키 (2순위, 2captcha 호환 API)
- *   TWOCAPTCHA_API_KEY   — 2captcha 서비스 키 (폴백)
+ *   AZCAPTCHA_API_KEY    — AZCaptcha 키 (3순위, 2captcha 호환 API)
+ *   TWOCAPTCHA_API_KEY   — 2captcha 서비스 키 (최종 폴백)
  *
  * LGU+ siteKey: 6Ld4fggpAAAAAODGMQpX_Par556OowCjPfiJxNdf
  * LGU+ action : "login"
@@ -281,5 +282,10 @@ export async function solveRecaptchaEnterprise(
  * 캡차 해결 서비스 사용 가능 여부 (하나라도 키가 있으면 true)
  */
 export function isCapSolverAvailable(): boolean {
-  return !!(process.env.CAPSOLVER_API_KEY || process.env.CAPMONSTER_API_KEY || process.env.TWOCAPTCHA_API_KEY);
+  return !!(
+    process.env.CAPSOLVER_API_KEY ||
+    process.env.CAPMONSTER_API_KEY ||
+    process.env.AZCAPTCHA_API_KEY ||
+    process.env.TWOCAPTCHA_API_KEY
+  );
 }
