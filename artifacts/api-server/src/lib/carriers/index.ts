@@ -129,6 +129,10 @@ export async function startCarrierVerification(
     ? PORTAL_AUTOMATIONS[params.portal]
     : PRIMARY_AUTOMATIONS[params.carrier];
 
+  // confirmOtp는 page를 만든 바로 그 automation으로 해야 한다 (DOM이 일치).
+  // 실제로 사용된 automation을 추적해 세션에 저장한다.
+  let usedAutomation: CarrierAutomation = primaryAutomation;
+
   // Try primary automation
   try {
     ({ page, context } = await primaryAutomation.requestOtp(params, hooks));
@@ -174,6 +178,7 @@ export async function startCarrierVerification(
 
     setStep(sessionId, "대체 인증 경로로 재시도 중");
     ({ page, context } = await fallback.requestOtp(params, hooks));
+    usedAutomation = fallback;
     logger.info({ sessionId, carrier: params.carrier }, "OTP dispatched via fallback automation");
   }
 
@@ -187,6 +192,7 @@ export async function startCarrierVerification(
     context,
     carrier: params.carrier,
     params,
+    automation: usedAutomation,
     status: "awaiting_otp",
     expiresAt,
   };
@@ -212,13 +218,14 @@ export async function confirmCarrierVerification(
     throw new Error("SESSION_EXPIRED");
   }
 
-  // 통신사별 primary automation으로 OTP 확인
-  const primaryAutomation = PRIMARY_AUTOMATIONS[session.carrier];
-  const verified = await primaryAutomation.confirmOtp(session.page as Page, code).catch(async (err) => {
-    logger.warn({ sessionId, err: err?.message }, "Primary confirmOtp threw — trying fallback");
-    const fallback = FALLBACK_AUTOMATIONS[session.carrier];
-    return fallback.confirmOtp(session.page as Page, code);
-  });
+  // OTP 확인은 page를 만든 바로 그 automation으로 해야 한다 — page의 DOM은
+  // 요청에 사용된 포털(예: KT 통합 포털 accounts.kt.com)의 구조이므로,
+  // carrier 기준 automation(예: SKT mpost)으로 확인하면 셀렉터가 안 맞아 실패한다.
+  if (!session.automation) {
+    // 구버전/불완전 세션 방어 — uncaught TypeError 대신 명확한 에러
+    throw new Error("SESSION_MISSING_AUTOMATION");
+  }
+  const verified = await session.automation.confirmOtp(session.page as Page, code);
 
   session.status = verified ? "verified" : "failed";
   if (!verified) {

@@ -5,3 +5,4 @@
 - [KT 통합 포털 실제 DOM 구조](kt-portal-dom.md) — 주민번호=rrn(단일필드), 전화=phoneNumber, 통신사=hidden select(KTF/SKT/LGT/KTM/SKM/LGM).
 - [KT agreement button — aria-checked <button> not checkbox](kt-agreement-button.md) — agreement toggles are custom <button aria-checked>, not checkboxes; text-match on div/span misses; must click the button and verify aria-checked=true with retry.
 - [SKT mpost DOM (동의/캡차)](skt-mpost-dom.md) — 전체동의 id는 certAllCheck1(1 포함, certAllCheck는 없음); label[for=certAllCheck1] 클릭으로 전체 체크; 캡차 input은 중복 ID라 visible만 골라 입력.
+- [통신사 OTP confirm은 page를 만든 automation으로](carrier-confirm-automation.md) — confirm을 carrier 기준이 아닌 session.automation으로; KT포털로 SKT 인증 시 confirm을 SKT mpost로 하면 셀렉터 불일치로 실패.

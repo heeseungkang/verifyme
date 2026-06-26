@@ -66,6 +66,14 @@ export interface LiveCarrierSession {
   context: BrowserContext;
   carrier: CarrierCode;
   params: CarrierRequestParams;
+  /**
+   * The automation that actually produced `page` (portal or fallback). OTP
+   * confirm MUST use this same automation — `page`'s DOM only matches the
+   * automation that created it. Using a carrier-based automation here breaks
+   * cross-portal flows (e.g. KT 통합 포털로 SKT 인증 시 confirm을 SKT mpost로
+   *시도하면 셀렉터 불일치로 실패).
+   */
+  automation: CarrierAutomation;
   status: "awaiting_otp" | "verified" | "failed";
   error?: string;
   expiresAt: Date;
