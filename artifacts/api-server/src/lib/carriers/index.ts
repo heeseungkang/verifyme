@@ -173,13 +173,42 @@ export async function startCarrierVerification(
       "Primary automation failed — falling back to carrier-specific page",
     );
 
-    const fallback = FALLBACK_AUTOMATIONS[params.carrier];
-    if (!fallback) throw primaryErr;
+    // ── 중간 단계: portal override가 있을 때는 캐리어 전용 primary를 먼저 시도 ──
+    // 예: portal=kt + carrier=lgu_mvno → KT 포털 실패 → lguMpostAutomation (reCAPTCHA 없음) → lguAutomation
+    // portal=kt + carrier=skt → KT 포털 실패 → sktMpostAutomation → sktAutomation
+    let dispatched = false;
+    if (params.portal) {
+      const carrierPrimary = PRIMARY_AUTOMATIONS[params.carrier];
+      if (carrierPrimary !== primaryAutomation) {
+        try {
+          setStep(sessionId, "캐리어 전용 포털로 재시도 중");
+          logger.info(
+            { sessionId, carrier: params.carrier },
+            "Portal automation failed — trying carrier primary automation",
+          );
+          ({ page, context } = await carrierPrimary.requestOtp(params, hooks));
+          usedAutomation = carrierPrimary;
+          dispatched = true;
+          logger.info({ sessionId, carrier: params.carrier }, "OTP dispatched via carrier primary automation");
+        } catch (intermediateErr) {
+          const iMsg = intermediateErr instanceof Error ? intermediateErr.message : String(intermediateErr);
+          logger.warn(
+            { sessionId, carrier: params.carrier, err: iMsg },
+            "Carrier primary also failed — trying carrier fallback",
+          );
+        }
+      }
+    }
 
-    setStep(sessionId, "대체 인증 경로로 재시도 중");
-    ({ page, context } = await fallback.requestOtp(params, hooks));
-    usedAutomation = fallback;
-    logger.info({ sessionId, carrier: params.carrier }, "OTP dispatched via fallback automation");
+    if (!dispatched) {
+      const fallback = FALLBACK_AUTOMATIONS[params.carrier];
+      if (!fallback) throw primaryErr;
+
+      setStep(sessionId, "대체 인증 경로로 재시도 중");
+      ({ page, context } = await fallback.requestOtp(params, hooks));
+      usedAutomation = fallback;
+      logger.info({ sessionId, carrier: params.carrier }, "OTP dispatched via fallback automation");
+    }
   }
 
   // Persist awaiting_otp state to DB
