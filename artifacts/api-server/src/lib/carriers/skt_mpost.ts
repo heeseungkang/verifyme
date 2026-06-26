@@ -219,14 +219,68 @@ export const sktMpostAutomation: CarrierAutomation = {
 
     // ── 전체 동의 ────────────────────────────────────────────────────
     hooks?.setStep?.("약관 동의");
-    const allCheckChecked = await page
-      .locator("#certAllCheck")
-      .isChecked()
-      .catch(() => false);
-    if (!allCheckChecked) {
-      await page.click("#certAllCheck").catch(() => {});
+    // #certAllCheck 가 체크박스 input, label, 또는 커스텀 버튼일 수 있음
+    // (1) JS로 직접 클릭 → change/click 이벤트 발생
+    await page.evaluate(() => {
+      const el = document.getElementById("certAllCheck");
+      if (!el) return;
+      // label인 경우 for 속성으로 실제 input 클릭
+      if (el.tagName === "LABEL") {
+        const forId = (el as HTMLLabelElement).htmlFor;
+        if (forId) {
+          const input = document.getElementById(forId) as HTMLInputElement | null;
+          if (input && !input.checked) {
+            input.checked = true;
+            input.dispatchEvent(new Event("change", { bubbles: true }));
+            input.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+          }
+          return;
+        }
+      }
+      // input[type=checkbox]인 경우
+      if ((el as HTMLInputElement).type === "checkbox") {
+        if (!(el as HTMLInputElement).checked) {
+          (el as HTMLInputElement).checked = true;
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+          el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        }
+        return;
+      }
+      // 그 외 (커스텀 버튼/div 등)
+      el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    }).catch(() => {});
+    await sleep(200);
+
+    // (2) 위 방법이 실패했을 때를 위한 폴백: Playwright 직접 클릭
+    const stillUnchecked = await page.evaluate(() => {
+      const el = document.getElementById("certAllCheck");
+      if (!el) return false;
+      if ((el as HTMLInputElement).type === "checkbox") {
+        return !(el as HTMLInputElement).checked;
+      }
+      // aria-checked 속성으로 확인
+      const ariaChecked = el.getAttribute("aria-checked");
+      return ariaChecked === "false" || ariaChecked === null;
+    }).catch(() => true);
+
+    if (stillUnchecked) {
+      await page.click("#certAllCheck", { force: true }).catch(() => {});
       await sleep(300);
     }
+
+    // 개별 약관 체크박스도 한 번씩 클릭 (전체동의 미동작 대비)
+    await page.evaluate(() => {
+      const checkboxes = document.querySelectorAll<HTMLInputElement>(
+        "#divSmsCertify input[type='checkbox']:not(#certAllCheck)"
+      );
+      checkboxes.forEach((cb) => {
+        if (!cb.checked) {
+          cb.checked = true;
+          cb.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      });
+    }).catch(() => {});
+    await sleep(200);
 
     // ── 캡차 해결 루프 (최대 MAX_CAPTCHA_TRIES 회) ──────────────────
     let captchaSolved = false;
@@ -269,8 +323,33 @@ export const sktMpostAutomation: CarrierAutomation = {
         continue;
       }
 
-      // 캡차 입력 — #iptCaptchaS가 hidden/visible 두 개 존재, divSmsCertify 안 visible input 사용
-      await page.fill("#divSmsCertify input[name='iptCaptchaS'][type='text']", captchaText);
+      // 캡차 입력 — JS로 직접 value 설정 + input/change 이벤트 dispatch
+      // (fill()은 hidden 요소 혼재 시 또는 framework-managed input에서 실패할 수 있음)
+      const captchaFilled = await page.evaluate((text) => {
+        // divSmsCertify 안의 iptCaptchaS 입력란 중 visible한 것 선택
+        const candidates = Array.from(
+          document.querySelectorAll<HTMLInputElement>("#divSmsCertify input[name='iptCaptchaS']")
+        );
+        const target = candidates.find(
+          (el) => el.type !== "hidden" && el.offsetParent !== null
+        ) ?? candidates[0];
+        if (!target) return false;
+        target.focus();
+        target.value = text;
+        target.dispatchEvent(new Event("input",  { bubbles: true }));
+        target.dispatchEvent(new Event("change", { bubbles: true }));
+        target.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true }));
+        return true;
+      }, captchaText);
+
+      if (!captchaFilled) {
+        // 폴백: Playwright fill
+        await page
+          .locator("#divSmsCertify input[name='iptCaptchaS']")
+          .first()
+          .fill(captchaText)
+          .catch(() => {});
+      }
       await sleep(200);
 
       // ── OTP 요청 AJAX 응답 캡처 ─────────────────────────────────
