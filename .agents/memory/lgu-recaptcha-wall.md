@@ -18,11 +18,20 @@ rejection**, NOT a stale session. Treat a 401 here as anti-bot, not session expi
 **Why it is unwinnable from the browser side (the proxy/Google dilemma):**
 - The SOCKS5 proxy cannot tunnel Google, so reCAPTCHA must be bypassed past the
   proxy or `grecaptcha.enterprise.execute()` hangs and no token is ever minted.
-- With the bypass the token IS minted, but from our datacenter egress IP (not the
+- With a *bypass* the token IS minted, but from our datacenter egress IP (not the
   Korean proxy IP the page/API use) → bad IP reputation/mismatch → low score → 401.
 
-**Ruled out (tested ~10×):** headless detection (headful via xvfb also 401), IP
-rotation (proxy exit IP is stable), and missing/incomplete form data.
+**Korean exit IP does NOT fix it (definitively tested):** built an SSH dynamic
+SOCKS5 tunnel (`ssh -D`, key auth) through a Korean gateway (210.87.223.254) and
+routed ALL browser traffic incl. Google through it (bypass=""). The reCAPTCHA token
+mints fine from the KR IP (~2297 chars), yet the SMS POST STILL returns 401. So the
+v3 Enterprise score is dominated by **browser/behavioral fingerprint (automation
+detection), not IP geography** — a reputable Korean IP is necessary-at-best, not
+sufficient. This rules out option #2 below as a standalone fix.
+
+**Ruled out (tested):** headless detection (headful via xvfb also 401), IP rotation
+(proxy exit IP is stable), missing/incomplete form data, AND minting the token from
+a reputable Korean residential-grade gateway IP with Google fully tunnelled.
 
 **What is fixable in browser automation:** nothing that defeats the wall. Do not
 keep grinding DOM/selector/stealth tweaks — the rejection is server-side scoring.
@@ -32,10 +41,12 @@ time on a carrier-specific fallback that hits the same wall.
 **Real fix requires infra/business decision (surface to user):**
 1. Official identity-verification provider/API (PASS/NICE/KCB or contracted vendor)
    — most reliable, highest setup/compliance effort. Strategic production path.
-2. KR residential/mobile sticky proxy that can ALSO tunnel Google, so the token is
-   minted from a reputable IP matching the request egress.
+2. ~~KR residential/mobile sticky proxy that can ALSO tunnel Google~~ — DONE via SSH
+   tunnel and EMPIRICALLY RULED OUT (see "Korean exit IP does NOT fix it" above). KR
+   egress alone is insufficient; the score is behavioral. Keep the tunnel only if a
+   KR egress is wanted for other carrier flows, not as the reCAPTCHA fix.
 3. reCAPTCHA Enterprise token-solving service (CapSolver/2Captcha) — fragile, ToS/
-   legal risk.
+   legal risk; even these struggle with v3 Enterprise score-based (non-checkbox) tokens.
 
 **Why:** automating around reCAPTCHA/anti-abuse plus handling carrier identity PII
 carries compliance/legal risk and needs explicit user authorization.

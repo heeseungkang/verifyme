@@ -1,5 +1,5 @@
 /**
- * SSH dynamic-forward (`ssh -D`) SOCKS5 tunnel to a Korean host.
+ * SSH dynamic-forward (`ssh -D`) SOCKS5 tunnel to a Korean gateway host.
  *
  * The carrier portals (esp. LGU+) gate their OTP dispatch behind reCAPTCHA v3
  * Enterprise scoring. A datacenter-minted reCAPTCHA token is rejected (HTTP 401)
@@ -10,29 +10,55 @@
  * The upstream authenticated SOCKS5 proxy (SOCKS5_PROXY_URL) cannot tunnel
  * Google (ERR_TUNNEL_CONNECTION_FAILED), which forced a Google bypass and left
  * the token minting from our datacenter IP. An SSH dynamic forward to a Korean
- * server does NOT have that limitation: `ssh -D` opens a local, *unauthenticated*
+ * gateway does NOT have that limitation: `ssh -D` opens a local, *unauthenticated*
  * SOCKS5 proxy that tunnels everything — Google included — out through the
  * Korean host. Chromium can use an unauthenticated SOCKS5 proxy directly and
  * performs remote (proxy-side) DNS for socks5, so DNS also resolves in Korea.
  *
- * This module spawns and supervises the `ssh -D` process and exposes the local
- * SOCKS5 endpoint for the browser pool to use.
+ * Auth is via an ed25519 private key supplied through the DOTNAME_GATEWAY_SSH_KEY
+ * secret. We materialise it to a 0600 file at startup for `ssh -i`.
  */
 
 import { spawn, type ChildProcess, execSync } from "child_process";
+import { writeFileSync } from "fs";
+import { tmpdir } from "os";
+import path from "path";
 import net from "net";
 import { logger } from "./logger";
 
-const HOST = process.env.SSH_TUNNEL_HOST || "61.72.254.201";
-const PORT = process.env.SSH_TUNNEL_PORT || "22";
-const USER = process.env.SSH_TUNNEL_USER || "dotadmin";
-const PASSWORD = process.env.DOTNAME_SMSSEND_PASS;
+const HOST = process.env.SSH_TUNNEL_HOST || "210.87.223.254";
+const PORT = process.env.SSH_TUNNEL_PORT || "65122";
+const USER = process.env.SSH_TUNNEL_USER || "gateway";
+const SSH_KEY = process.env.DOTNAME_GATEWAY_SSH_KEY;
 const LOCAL_SOCKS_PORT = Number(process.env.SSH_TUNNEL_LOCAL_PORT || "11080");
+const KEY_PATH = path.join(tmpdir(), "dotname_gateway_key");
 
 let child: ChildProcess | null = null;
 let ready = false;
 let shuttingDown = false;
 let initPromise: Promise<void> | null = null;
+
+/**
+ * Normalise an OpenSSH private key into a valid file body. Handles the common
+ * case where a secret store collapses the multi-line key into a single line
+ * (newlines replaced by spaces): we strip the armor, remove all whitespace from
+ * the base64 body, and re-wrap at 64 chars with a trailing newline.
+ */
+function normalizeOpenSshKey(raw: string): string {
+  const BEGIN = "-----BEGIN OPENSSH PRIVATE KEY-----";
+  const END = "-----END OPENSSH PRIVATE KEY-----";
+  const trimmed = raw.trim();
+  // Already multi-line and well-formed → trust it (ensure trailing newline).
+  if (trimmed.includes("\n") && trimmed.startsWith(BEGIN)) {
+    return trimmed + "\n";
+  }
+  const b = trimmed.indexOf(BEGIN);
+  const e = trimmed.indexOf(END);
+  let body = b !== -1 && e !== -1 ? trimmed.substring(b + BEGIN.length, e) : trimmed;
+  const b64 = body.replace(/\s+/g, "");
+  const wrapped = b64.match(/.{1,64}/g)?.join("\n") ?? b64;
+  return `${BEGIN}\n${wrapped}\n${END}\n`;
+}
 
 /** TCP-connect probe: resolves true once the local SOCKS port accepts a connection. */
 function probePort(timeoutMs: number): Promise<boolean> {
@@ -70,17 +96,19 @@ function killStaleTunnels(): void {
 }
 
 function spawnTunnel(): void {
-  if (!PASSWORD) {
+  if (!SSH_KEY) {
     logger.warn(
-      "DOTNAME_SMSSEND_PASS not set — SSH tunnel disabled (falling back to SOCKS5 proxy pool)",
+      "DOTNAME_GATEWAY_SSH_KEY not set — SSH tunnel disabled (falling back to SOCKS5 proxy pool)",
     );
     return;
   }
 
   const args = [
-    "-e", // read password from SSHPASS env (keeps it out of argv / `ps`)
-    "ssh",
     "-N",
+    "-i",
+    KEY_PATH,
+    "-o",
+    "IdentitiesOnly=yes",
     "-o",
     "StrictHostKeyChecking=no",
     "-o",
@@ -100,12 +128,12 @@ function spawnTunnel(): void {
     `${USER}@${HOST}`,
   ];
 
-  logger.info({ host: HOST, port: PORT, user: USER, localPort: LOCAL_SOCKS_PORT }, "Starting SSH tunnel");
+  logger.info(
+    { host: HOST, port: PORT, user: USER, localPort: LOCAL_SOCKS_PORT },
+    "Starting SSH tunnel (key auth)",
+  );
 
-  child = spawn("sshpass", args, {
-    env: { ...process.env, SSHPASS: PASSWORD },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  child = spawn("ssh", args, { stdio: ["ignore", "pipe", "pipe"] });
 
   child.stderr?.on("data", (d: Buffer) => {
     const line = d.toString().trim();
@@ -122,8 +150,17 @@ function spawnTunnel(): void {
 }
 
 async function doInit(): Promise<void> {
-  if (!PASSWORD) {
+  if (!SSH_KEY) {
     spawnTunnel(); // logs the disabled warning
+    return;
+  }
+  try {
+    writeFileSync(KEY_PATH, normalizeOpenSshKey(SSH_KEY), { mode: 0o600 });
+  } catch (err) {
+    logger.error(
+      { err: err instanceof Error ? err.message : String(err) },
+      "Failed to write SSH key file — tunnel disabled",
+    );
     return;
   }
   killStaleTunnels();

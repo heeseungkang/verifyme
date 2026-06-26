@@ -17,6 +17,17 @@ function findChromiumPath(): string {
 const CHROMIUM_PATH = findChromiumPath();
 
 /**
+ * Opt-in flag for routing browser traffic through the Korean SSH SOCKS5 tunnel.
+ *
+ * Default OFF. The tunnel works (confirmed Korean exit IP) but does NOT defeat
+ * LGU+'s reCAPTCHA v3 Enterprise 401 — that rejection is behavioral/fingerprint
+ * scoring, not IP geography (see .agents/memory/lgu-recaptcha-wall.md). Leaving it
+ * in the default path only adds a ~25s cold-start and a gateway dependency to the
+ * currently-working KT/SKT flows, so it is gated off unless explicitly enabled.
+ */
+const USE_SSH_TUNNEL = process.env.USE_SSH_TUNNEL === "1" || process.env.USE_SSH_TUNNEL === "true";
+
+/**
  * Hosts that must connect DIRECTLY (not through the SOCKS5 proxy).
  *
  * The upstream SOCKS5 proxy returns ERR_TUNNEL_CONNECTION_FAILED for Google's
@@ -96,20 +107,26 @@ class BrowserPool {
   ): Promise<BrowserContext> {
     const browser = await this.getBrowser();
 
-    // Ensure both proxy mechanisms are up before picking one. Both idempotent.
-    await Promise.all([initSshTunnel(), initLocalProxies()]);
+    // Ensure proxy mechanisms are up before picking one. Both idempotent.
+    // The SSH tunnel is opt-in (USE_SSH_TUNNEL) — it does not defeat the LGU+
+    // reCAPTCHA wall and only adds cold-start latency to the default path.
+    await Promise.all([
+      USE_SSH_TUNNEL ? initSshTunnel() : Promise.resolve(),
+      initLocalProxies(),
+    ]);
 
     // Proxy selection for auto-pick (proxy === undefined):
-    //   1. Prefer the SSH tunnel — it tunnels Google too, so the reCAPTCHA token
-    //      mints from the Korean exit IP (defeats the v3-Enterprise score 401).
-    //      Because Google IS reachable through it, no bypass is needed.
-    //   2. Otherwise fall back to the local SOCKS5 forwarder, which CANNOT tunnel
+    //   1. If USE_SSH_TUNNEL is enabled, prefer the SSH tunnel — it tunnels Google
+    //      too (no bypass needed), so the reCAPTCHA token mints from the Korean exit
+    //      IP. NOTE: this was tried as an LGU+ fix but does NOT defeat the v3
+    //      Enterprise 401 (score is behavioral, not IP). Kept as an experiment only.
+    //   2. Otherwise (default) use the local SOCKS5 forwarder, which CANNOT tunnel
     //      Google, so Google/reCAPTCHA must bypass the proxy (PROXY_BYPASS).
     // null = force direct; explicit object = use that proxy as-is.
     let proxyConfig: { server: string; username?: string; password?: string } | undefined;
     let defaultBypass = PROXY_BYPASS;
     if (proxy === undefined) {
-      const sshProxy = getSshProxy();
+      const sshProxy = USE_SSH_TUNNEL ? getSshProxy() : undefined;
       if (sshProxy) {
         proxyConfig = sshProxy;
         defaultBypass = ""; // route everything (incl. Google) through the Korean tunnel

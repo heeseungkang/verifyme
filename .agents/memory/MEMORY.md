@@ -1,5 +1,5 @@
 - [Orval codegen duplicate export fix](orval-codegen-fix.md) — codegen script must patch api-zod/src/index.ts after orval runs to avoid TS2308 ambiguity.
-- [LGU+ reCAPTCHA wall](lgu-recaptcha-wall.md) — LGU+ SMS step blocked by server-side reCAPTCHA v3 (401); fix needs proxy/captcha/official-API, not DOM tweaks.
+- [LGU+ reCAPTCHA wall](lgu-recaptcha-wall.md) — LGU+ SMS step blocked by reCAPTCHA v3 (401); KR-IP/proxy ruled out (score is behavioral); only official-API/captcha-service remain.
 - [KT/carrier reCAPTCHA proxy bypass](kt-recaptcha-proxy-bypass.md) — SOCKS5 proxy can't tunnel Google reCAPTCHA; must bypass google/gstatic/recaptcha.net or carrier OTP send fails.
 - [Chromium SOCKS5 auth workaround](chromium-socks5-auth.md) — Chromium can't do SOCKS5 auth; route it through a local proxy-chain HTTP forwarder over the authed SOCKS5 upstream.
 - [KT 통합 포털 실제 DOM 구조](kt-portal-dom.md) — 주민번호=rrn(단일필드), 전화=phoneNumber, 통신사=hidden select(KTF/SKT/LGT/KTM/SKM/LGM).
