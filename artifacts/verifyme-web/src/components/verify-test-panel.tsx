@@ -41,7 +41,7 @@ import {
 // Types
 // ---------------------------------------------------------------------------
 type VerifyMethod = "carrier" | "sms" | "email";
-type CarrierSubTab = "kt" | "lgu";
+type CarrierSubTab = "kt" | "lgu" | "skt";
 
 type PanelPhase =
   | { kind: "idle" }
@@ -74,15 +74,22 @@ type CarrierPhase =
 // Constants
 // ---------------------------------------------------------------------------
 const KT_CARRIER_OPTIONS: { value: CarrierCode; label: string }[] = [
-  { value: "kt",      label: "KT" },
-  { value: "kt_mvno", label: "KT알뜰폰" },
-  { value: "skt",     label: "SK텔레콤 (SKT)" },
-  { value: "skt_mvno",label: "SKT알뜰폰" },
+  { value: "kt",       label: "KT" },
+  { value: "kt_mvno",  label: "KT알뜰폰" },
+  { value: "skt",      label: "SK텔레콤 (SKT)" },
+  { value: "skt_mvno", label: "SKT알뜰폰" },
+  { value: "lgu",      label: "LG U+" },
+  { value: "lgu_mvno", label: "LGU+ 알뜰폰" },
 ];
 
 const LGU_CARRIER_OPTIONS: { value: CarrierCode; label: string }[] = [
   { value: "lgu_mvno", label: "LGU+ 알뜰폰" },
   { value: "lgu",      label: "LG U+ (정규)" },
+];
+
+const SKT_CARRIER_OPTIONS: { value: CarrierCode; label: string }[] = [
+  { value: "skt",      label: "SK텔레콤 (SKT)" },
+  { value: "skt_mvno", label: "SKT 알뜰폰" },
 ];
 
 const ALL_CARRIER_OPTIONS: { value: CarrierCode; label: string }[] = [
@@ -559,7 +566,7 @@ function KtCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<st
         <div className="space-y-4">
           <div className="rounded-md bg-blue-500/5 border border-blue-500/20 px-4 py-3 text-sm text-blue-700 dark:text-blue-300">
             KT 통합 포털 (accounts.kt.com)을 통해 본인인증을 진행합니다.
-            KT·SKT 및 알뜰폰을 지원합니다.
+            KT, SKT, LG U+ 및 알뜰폰 전체 통신사를 지원합니다.
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -873,14 +880,207 @@ function LguCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<s
 }
 
 // ---------------------------------------------------------------------------
-// CarrierTestPanel — KT / LG 서브탭 래퍼
+// SktCarrierSubPanel — SKT mpost 전용 패널
+// ---------------------------------------------------------------------------
+function SktCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<string, string> | null }) {
+  const [form, setForm] = useState({
+    name: "강희승",
+    gender: "남성" as "남성" | "여성",
+    birthdateDisplay: "19760201",
+    carrier: "skt" as CarrierCode,
+    phone: "01038239113",
+  });
+
+  const { phase, otp, setOtp, shot, reset, startVerify, confirmOtp } = useCarrierFlow(getAuthHeaders);
+
+  const isBusy =
+    phase.kind === "requesting" ||
+    phase.kind === "waiting_automation" ||
+    phase.kind === "confirming";
+
+  const resolveGenderDigit = (): string => {
+    const isPost2000 = form.birthdateDisplay.length === 8
+      ? parseInt(form.birthdateDisplay.slice(0, 4), 10) >= 2000
+      : false;
+    if (form.gender === "남성") return isPost2000 ? "3" : "1";
+    return isPost2000 ? "4" : "2";
+  };
+
+  const handleStart = () => {
+    const digits = form.birthdateDisplay.replace(/[^0-9]/g, "");
+    const birthdate = toYYMMDD(digits);
+    void startVerify({
+      name: form.name.trim(),
+      birthdate,
+      genderDigit: resolveGenderDigit(),
+      carrier: form.carrier,
+      phone: form.phone.trim(),
+    });
+  };
+
+  const carrierLabel = SKT_CARRIER_OPTIONS.find((o) => o.value === form.carrier)?.label ?? form.carrier;
+
+  return (
+    <div className="space-y-5">
+      {(phase.kind === "idle" || phase.kind === "error") && (
+        <div className="space-y-4">
+          <div className="rounded-md bg-blue-500/5 border border-blue-500/20 px-4 py-3 text-sm text-blue-700 dark:text-blue-300">
+            SKT 공인알림문자 포털 (mpost.sktelecom.com) — 성명·생년월일·캡차 입력 후 SMS 발송합니다.
+            캡차는 GROQ Vision AI가 자동으로 해결합니다.
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {/* 이름 */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">이름</label>
+              <Input
+                placeholder="홍길동"
+                value={form.name}
+                onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+                disabled={isBusy}
+              />
+            </div>
+
+            {/* 성별 */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">성별</label>
+              <div className="flex gap-2">
+                {(["남성", "여성"] as const).map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => setForm((f) => ({ ...f, gender: g }))}
+                    disabled={isBusy}
+                    className={`flex-1 rounded-md border px-3 py-2 text-sm font-medium transition-colors ${
+                      form.gender === g
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-input bg-background text-foreground hover:bg-muted"
+                    } disabled:opacity-50`}
+                  >
+                    {g}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 내/외국인 (내국인 고정) */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">내/외국인</label>
+              <div className="flex gap-2">
+                <div className="flex-1 rounded-md border border-primary bg-primary/10 px-3 py-2 text-sm font-medium text-primary text-center">
+                  내국인
+                </div>
+                <div className="flex-1 rounded-md border border-input bg-muted/30 px-3 py-2 text-sm text-muted-foreground text-center cursor-not-allowed">
+                  외국인
+                </div>
+              </div>
+            </div>
+
+            {/* 생년월일 YYYYMMDD */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">
+                생년월일 <span className="text-muted-foreground/60">(YYYYMMDD, 8자리)</span>
+              </label>
+              <Input
+                placeholder="19760201"
+                value={form.birthdateDisplay}
+                onChange={(e) =>
+                  setForm((f) => ({
+                    ...f,
+                    birthdateDisplay: e.target.value.replace(/[^0-9]/g, "").slice(0, 8),
+                  }))
+                }
+                maxLength={8}
+                className="font-mono"
+                disabled={isBusy}
+              />
+            </div>
+
+            {/* 통신사 */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">통신사</label>
+              <div className="relative">
+                <select
+                  value={form.carrier}
+                  onChange={(e) => setForm((f) => ({ ...f, carrier: e.target.value as CarrierCode }))}
+                  disabled={isBusy}
+                  className="w-full appearance-none rounded-md border border-input bg-background px-3 py-2 text-sm pr-8 focus:outline-none focus:ring-2 focus:ring-ring"
+                >
+                  {SKT_CARRIER_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              </div>
+            </div>
+
+            {/* 휴대폰 번호 */}
+            <div className="space-y-1.5 sm:col-span-2">
+              <label className="text-xs font-medium text-muted-foreground">휴대폰 번호 (SKT)</label>
+              <div className="flex gap-2">
+                <Input
+                  type="tel"
+                  placeholder="01012345678"
+                  value={form.phone}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, phone: e.target.value.replace(/[^0-9]/g, "").slice(0, 11) }))
+                  }
+                  maxLength={11}
+                  className="max-w-xs font-mono"
+                  disabled={isBusy}
+                  onKeyDown={(e) => { if (e.key === "Enter" && !isBusy) handleStart(); }}
+                />
+                <Button
+                  onClick={handleStart}
+                  disabled={
+                    isBusy ||
+                    !form.name.trim() ||
+                    form.birthdateDisplay.replace(/[^0-9]/g, "").length < 8 ||
+                    form.phone.length < 10 ||
+                    !getAuthHeaders()
+                  }
+                >
+                  {isBusy && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
+                  SMS 인증하기
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          {phase.kind === "error" && (
+            <div className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+              {phase.message}
+            </div>
+          )}
+        </div>
+      )}
+
+      <CarrierResultViews
+        phase={phase}
+        otp={otp}
+        setOtp={setOtp}
+        shot={shot}
+        reset={reset}
+        confirmOtp={confirmOtp}
+        portalLabel="SKT 포털"
+        formName={form.name}
+        formPhone={form.phone}
+        formCarrierLabel={carrierLabel}
+      />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// CarrierTestPanel — KT / LG U+ / SKT 서브탭 래퍼
 // ---------------------------------------------------------------------------
 function CarrierTestPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<string, string> | null }) {
   const [subTab, setSubTab] = useState<CarrierSubTab>("kt");
 
-  const SUB_TABS: { id: CarrierSubTab; label: string; color: string }[] = [
-    { id: "kt",  label: "1. KT",   color: "red" },
-    { id: "lgu", label: "2. LG U+", color: "purple" },
+  const SUB_TABS: { id: CarrierSubTab; label: string; activeClass: string }[] = [
+    { id: "kt",  label: "1. KT",    activeClass: "bg-red-500 border-red-500 text-white" },
+    { id: "lgu", label: "2. LG U+", activeClass: "bg-purple-600 border-purple-600 text-white" },
+    { id: "skt", label: "3. SKT",   activeClass: "bg-blue-500 border-blue-500 text-white" },
   ];
 
   return (
@@ -893,9 +1093,7 @@ function CarrierTestPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<str
             onClick={() => setSubTab(t.id)}
             className={`px-4 py-2 rounded-md text-sm font-semibold border transition-colors ${
               subTab === t.id
-                ? t.id === "kt"
-                  ? "bg-red-500 border-red-500 text-white"
-                  : "bg-purple-600 border-purple-600 text-white"
+                ? t.activeClass
                 : "border-border text-muted-foreground hover:text-foreground hover:bg-muted bg-background"
             }`}
           >
@@ -907,6 +1105,7 @@ function CarrierTestPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<str
       {/* 패널 */}
       {subTab === "kt"  && <KtCarrierSubPanel  getAuthHeaders={getAuthHeaders} />}
       {subTab === "lgu" && <LguCarrierSubPanel getAuthHeaders={getAuthHeaders} />}
+      {subTab === "skt" && <SktCarrierSubPanel getAuthHeaders={getAuthHeaders} />}
     </div>
   );
 }
