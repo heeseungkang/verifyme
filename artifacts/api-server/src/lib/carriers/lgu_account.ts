@@ -28,12 +28,19 @@ import { logger } from "../logger";
 const LGU_SIGNUP_URL = "https://account.lguplus.com/signup/type";
 const NAV_TIMEOUT  = 45_000;
 
+/**
+ * Samsung Internet 26.0 (Galaxy S24) — 한국 모바일 브라우저 점유율 1위.
+ * Chrome for Android 대비 reCAPTCHA 봇 탐지 프로파일이 다를 수 있어 테스트.
+ * Chrome/121 기반이므로 Playwright Chromium 138 렌더러와 WebKit 마이너 버전 차이가 있으나,
+ * UA만 바꿔서 서버 측 scoring에 영향을 주는 것이 목표.
+ */
 const MOBILE_CONTEXT_OPTIONS = {
   userAgent:
-    "Mozilla/5.0 (Linux; Android 12; SM-G991B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Mobile Safari/537.36",
-  viewport: { width: 390, height: 844 },
+    "Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/26.0 Chrome/121.0.0.0 Mobile Safari/537.36",
+  viewport: { width: 412, height: 892 },
   isMobile: true,
   hasTouch: true,
+  deviceScaleFactor: 2.625,
 };
 
 export class LguAccountError extends Error {
