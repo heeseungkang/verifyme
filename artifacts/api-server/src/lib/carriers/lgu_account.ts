@@ -25,6 +25,7 @@ import type { CarrierAutomation, CarrierRequestParams, CarrierCode, RequestOtpHo
 import { browserPool } from "../browser-pool";
 import { logger } from "../logger";
 import { humanMove, humanClick, humanType, sleep } from "../stealth";
+import { solveRecaptchaEnterprise, isCapSolverAvailable } from "../capsolver";
 
 const LGU_SIGNUP_URL = "https://account.lguplus.com/signup/type";
 const NAV_TIMEOUT  = 45_000;
@@ -507,6 +508,40 @@ export const lguAccountAutomation: CarrierAutomation = {
         logger.warn("LGU+ SMS button still disabled after agreements — proceeding anyway");
       });
 
+      // ── 8.5 CapSolver — SMS POST 네트워크 인터셉트로 토큰 교체 ────────
+      // execute() 캐시·타이밍 문제를 완전히 우회하는 방법:
+      // SMS 발송 POST가 실제로 전송되기 직전에 Playwright route로 가로채
+      // reCaptchaToken 필드를 CapSolver가 해결한 높은 점수 토큰으로 교체한다.
+      // (siteKey: 6Ld4fggp..., action "login" — 이전 런타임 인터셉트로 확인된 실제 값)
+      if (isCapSolverAvailable()) {
+        hooks?.setStep?.("reCAPTCHA 우회 토큰 준비 중 (CapSolver)");
+        await page
+          .route("**/v1/identification/sms", async (route, request) => {
+            let body: Record<string, unknown> = {};
+            try { body = JSON.parse(request.postData() ?? "{}"); } catch { /* ignore */ }
+            const origLen = String(body.reCaptchaToken ?? "").length;
+            logger.info({ origTokenLen: origLen }, "CapSolver: SMS POST 인터셉트 — 토큰 교체 시작");
+            try {
+              const newToken = await solveRecaptchaEnterprise(
+                "https://account.lguplus.com/identification?action=SIGNUP",
+                "6Ld4fggpAAAAAODGMQpX_Par556OowCjPfiJxNdf",
+                "login",
+                0.7,
+              );
+              body.reCaptchaToken = newToken;
+              smsTokenLen = newToken.length;
+              logger.info({ newTokenLen: newToken.length }, "CapSolver: 토큰 교체 완료 — SMS POST 전달");
+              await route.continue({ postData: JSON.stringify(body) });
+            } catch (capErr) {
+              logger.warn({ err: String(capErr) }, "CapSolver: 토큰 교체 실패 — 원본 요청 전달");
+              smsTokenLen = origLen;
+              await route.continue();
+            }
+          })
+          .catch((e) => logger.warn({ err: String(e) }, "LGU+ CapSolver route 설치 실패 — 기존 토큰 사용"));
+        logger.info("LGU+ CapSolver SMS 인터셉트 라우트 설치 완료");
+      }
+
       // ── 9. SMS 인증하기 클릭 ──────────────────────────────────────────
       // reCAPTCHA v3는 토큰을 이 클릭 직전/직후에 생성하므로, 가장 중요한
       // 신뢰 클릭이다. 실제 마우스 클릭을 우선하고 실패 시 JS 폴백을 쓴다.
@@ -535,7 +570,9 @@ export const lguAccountAutomation: CarrierAutomation = {
       logger.info({ url: urlBefore }, "LGU+ SMS 인증하기 clicked — waiting for OTP");
 
       // ── 10. OTP 발송 확인 ─────────────────────────────────────────────
-      const outcome = await waitForOtpOrRedirect(page, urlBefore, 25_000);
+      // CapSolver 사용 시 토큰 획득(~20-30초) + SMS 응답 대기 여유 확보
+      const otpTimeout = isCapSolverAvailable() ? 90_000 : 25_000;
+      const outcome = await waitForOtpOrRedirect(page, urlBefore, otpTimeout);
 
       // Anti-bot rejection: groot-gw /v1/identification/sms returns 401 when
       // reCAPTCHA v3 Enterprise scores the automated session too low. The page
