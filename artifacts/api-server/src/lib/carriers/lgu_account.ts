@@ -267,6 +267,15 @@ export const lguAccountAutomation: CarrierAutomation = {
       hooks?.setStep?.("LGU+ 인증 페이지 접속 중");
       await page.goto(LGU_SIGNUP_URL, { timeout: NAV_TIMEOUT, waitUntil: "domcontentloaded" });
 
+      // DEBUG: capture page state immediately after navigation
+      try {
+        const fs = await import("fs/promises");
+        await page.screenshot({ path: "/tmp/lgu_account_after_nav.png", fullPage: true });
+        const html = await page.content();
+        await fs.writeFile("/tmp/lgu_account_after_nav.html", html);
+        logger.info({ url: page.url(), htmlLen: html.length }, "LGU+ DEBUG: screenshot + HTML saved to /tmp/");
+      } catch (dbgErr) { logger.warn({ err: String(dbgErr) }, "LGU+ DEBUG screenshot failed"); }
+
       // Wait for 확인 button (JS expression — avoids fixed timeout)
       await waitForJS(page, () =>
         Array.from(document.querySelectorAll<HTMLButtonElement>("button"))

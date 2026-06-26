@@ -10,7 +10,7 @@
  * 직접 IP로 교체한다 (SOCKS5 address type 0x01 = IPv4).
  * 그 결과 SOCKS5 서버는 Cloudflare를 거치지 않고 실서버 IP에 직접 연결한다.
  *
- * groot-gw.account.lguplus.com → 13.124.101.92 (LGU+ 실서버, Cloudflare 없음)
+ * groot-gw.account.lguplus.com → 23.77.197.22 (LGU+ 실서버, Cloudflare 없음)
  *
  * 반드시 src/index.ts 최상단에서 import해야 proxy-chain보다 먼저 패치된다.
  */
@@ -19,7 +19,8 @@ import { SocksClient, type SocksClientOptions } from "socks";
 import { logger } from "./logger";
 
 const DIRECT_IP_MAP: Record<string, string> = {
-  "groot-gw.account.lguplus.com": "13.124.101.92",
+  "groot-gw.account.lguplus.com": "23.77.197.22",
+  "groot-client-production.account.lguplus.com": "23.77.197.22",
 };
 
 const origCreateConnection = SocksClient.createConnection.bind(SocksClient);
