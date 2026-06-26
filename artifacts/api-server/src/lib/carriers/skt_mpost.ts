@@ -15,7 +15,7 @@
  *   - #iptCaptchaS    캡차 입력 (최대 6자리)
  *   - reloadCaptchaS()캡차 새로고침
  *   - #celpNum        휴대폰번호 (하이픈 없이)
- *   - #certAllCheck   전체 동의
+ *   - #certAllCheck1  전체 동의 (id에 숫자 1 포함; certCheck5~8 개별 필수 약관)
  *   - #certReq        인증요청 버튼 → memEntrAtagDiable() → fnSmsReq(...)
  *   - #ctifNo         OTP 입력
  *   - OTP 확인: factorSmsAuthConfNew('frmSmsCertify', 'certCheck')
@@ -46,6 +46,7 @@ export class SktMpostError extends Error {
       | "FAILED"
       | "TIMEOUT"
       | "CAPTCHA_FAILED"
+      | "AGREEMENT_FAILED"
       | "NOT_SKT_SUBSCRIBER"
       | "PAGE_ERROR",
   ) {
@@ -219,67 +220,37 @@ export const sktMpostAutomation: CarrierAutomation = {
 
     // ── 전체 동의 ────────────────────────────────────────────────────
     hooks?.setStep?.("약관 동의");
-    // #certAllCheck 가 체크박스 input, label, 또는 커스텀 버튼일 수 있음
-    // (1) JS로 직접 클릭 → change/click 이벤트 발생
-    await page.evaluate(() => {
-      const el = document.getElementById("certAllCheck");
-      if (!el) return;
-      // label인 경우 for 속성으로 실제 input 클릭
-      if (el.tagName === "LABEL") {
-        const forId = (el as HTMLLabelElement).htmlFor;
-        if (forId) {
-          const input = document.getElementById(forId) as HTMLInputElement | null;
-          if (input && !input.checked) {
-            input.checked = true;
-            input.dispatchEvent(new Event("change", { bubbles: true }));
-            input.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-          }
-          return;
+    // 실제 mpost DOM(2026-06 확인): 전체동의 체크박스 id="certAllCheck1"
+    // (이전 코드의 "certAllCheck"는 존재하지 않아 동의 로직이 전부 무력화됐었음),
+    // 개별 필수 약관 id="certCheck5"~"certCheck8" (name="certCheck").
+    // label[for=certAllCheck1] 클릭이 onclick 핸들러를 트리거해 전체가 체크된다.
+    const SKT_REQUIRED_CHECKS = ["certCheck5", "certCheck6", "certCheck7", "certCheck8"];
+    await page.click("label[for='certAllCheck1']").catch(() => {});
+    await sleep(400);
+
+    // 검증: 개별 필수 약관이 모두 체크됐는지 확인
+    const agreeChecked = await page
+      .evaluate(
+        (ids) =>
+          ids.every((id) => (document.getElementById(id) as HTMLInputElement | null)?.checked),
+        SKT_REQUIRED_CHECKS,
+      )
+      .catch(() => false);
+
+    // 폴백: 전체동의 체크박스 직접 클릭 → 그래도 안 되면 개별 라벨 클릭
+    if (!agreeChecked) {
+      await page.click("#certAllCheck1", { force: true }).catch(() => {});
+      await sleep(200);
+      for (const id of SKT_REQUIRED_CHECKS) {
+        const unchecked = await page
+          .evaluate((cid) => !(document.getElementById(cid) as HTMLInputElement | null)?.checked, id)
+          .catch(() => false);
+        if (unchecked) {
+          await page.click(`label[for='${id}']`, { force: true }).catch(() => {});
+          await sleep(120);
         }
       }
-      // input[type=checkbox]인 경우
-      if ((el as HTMLInputElement).type === "checkbox") {
-        if (!(el as HTMLInputElement).checked) {
-          (el as HTMLInputElement).checked = true;
-          el.dispatchEvent(new Event("change", { bubbles: true }));
-          el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-        }
-        return;
-      }
-      // 그 외 (커스텀 버튼/div 등)
-      el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-    }).catch(() => {});
-    await sleep(200);
-
-    // (2) 위 방법이 실패했을 때를 위한 폴백: Playwright 직접 클릭
-    const stillUnchecked = await page.evaluate(() => {
-      const el = document.getElementById("certAllCheck");
-      if (!el) return false;
-      if ((el as HTMLInputElement).type === "checkbox") {
-        return !(el as HTMLInputElement).checked;
-      }
-      // aria-checked 속성으로 확인
-      const ariaChecked = el.getAttribute("aria-checked");
-      return ariaChecked === "false" || ariaChecked === null;
-    }).catch(() => true);
-
-    if (stillUnchecked) {
-      await page.click("#certAllCheck", { force: true }).catch(() => {});
-      await sleep(300);
     }
-
-    // 개별 약관 체크박스도 한 번씩 클릭 (전체동의 미동작 대비)
-    await page.evaluate(() => {
-      const checkboxes = document.querySelectorAll<HTMLInputElement>(
-        "#divSmsCertify input[type='checkbox']:not(#certAllCheck)"
-      );
-      checkboxes.forEach((cb) => {
-        if (!cb.checked) {
-          cb.checked = true;
-          cb.dispatchEvent(new Event("change", { bubbles: true }));
-        }
-      });
-    }).catch(() => {});
     await sleep(200);
 
     // ── 캡차 해결 루프 (최대 MAX_CAPTCHA_TRIES 회) ──────────────────
@@ -351,6 +322,40 @@ export const sktMpostAutomation: CarrierAutomation = {
           .catch(() => {});
       }
       await sleep(200);
+
+      // ── 제출 전 불변식 검증: 동의/캡차가 실제로 적용됐는지 확인 ──────
+      // (이 흐름의 원래 버그가 "동의·캡차 없이 OTP 요청"이었으므로 빠르게 실패시켜
+      //  잘못된 요청이 SKT로 나가는 것을 막는다.)
+      const preSubmit = await page.evaluate((ids) => {
+        const agreed = ids.every(
+          (id) => (document.getElementById(id) as HTMLInputElement | null)?.checked,
+        );
+        const captcha = Array.from(
+          document.querySelectorAll<HTMLInputElement>("#divSmsCertify input[name='iptCaptchaS']"),
+        ).find((el) => el.type !== "hidden" && el.offsetParent !== null);
+        return { agreed, captchaValue: (captcha?.value ?? "").trim() };
+      }, SKT_REQUIRED_CHECKS);
+
+      if (!preSubmit.agreed) {
+        logger.warn({ attempt }, "SKT mpost: 필수 약관 미동의 — 동의 재시도");
+        await page.click("label[for='certAllCheck1']", { force: true }).catch(() => {});
+        await sleep(300);
+        const reAgreed = await page
+          .evaluate(
+            (ids) => ids.every((id) => (document.getElementById(id) as HTMLInputElement | null)?.checked),
+            SKT_REQUIRED_CHECKS,
+          )
+          .catch(() => false);
+        if (!reAgreed) {
+          await context.close().catch(() => {});
+          throw new SktMpostError("필수 약관 동의 적용 실패", "AGREEMENT_FAILED");
+        }
+      }
+
+      if (!preSubmit.captchaValue) {
+        logger.warn({ attempt }, "SKT mpost: 캡차 입력값 비어있음 — 재시도");
+        continue;
+      }
 
       // ── OTP 요청 AJAX 응답 캡처 ─────────────────────────────────
       // /logIn/*.ajax 만 잡음 — /commUtil/** 는 캡차 이미지도 포함되어 중복 충돌 발생

@@ -4,3 +4,4 @@
 - [Chromium SOCKS5 auth workaround](chromium-socks5-auth.md) — Chromium can't do SOCKS5 auth; route it through a local proxy-chain HTTP forwarder over the authed SOCKS5 upstream.
 - [KT 통합 포털 실제 DOM 구조](kt-portal-dom.md) — 주민번호=rrn(단일필드), 전화=phoneNumber, 통신사=hidden select(KTF/SKT/LGT/KTM/SKM/LGM).
 - [KT agreement button — aria-checked <button> not checkbox](kt-agreement-button.md) — agreement toggles are custom <button aria-checked>, not checkboxes; text-match on div/span misses; must click the button and verify aria-checked=true with retry.
+- [SKT mpost DOM (동의/캡차)](skt-mpost-dom.md) — 전체동의 id는 certAllCheck1(1 포함, certAllCheck는 없음); label[for=certAllCheck1] 클릭으로 전체 체크; 캡차 input은 중복 ID라 visible만 골라 입력.
