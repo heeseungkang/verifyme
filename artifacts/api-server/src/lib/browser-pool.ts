@@ -2,6 +2,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import { execSync } from "child_process";
 import { logger } from "./logger";
 import { initLocalProxies, getRandomLocalProxy } from "./local-proxy";
+import { initSshTunnel, getSshProxy } from "./ssh-tunnel";
 
 function findChromiumPath(): string {
   const envPath = process.env.CHROMIUM_PATH || process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
@@ -95,16 +96,33 @@ class BrowserPool {
   ): Promise<BrowserContext> {
     const browser = await this.getBrowser();
 
-    // Ensure local SOCKS5 forwarders are up before picking a proxy. Idempotent.
-    await initLocalProxies();
+    // Ensure both proxy mechanisms are up before picking one. Both idempotent.
+    await Promise.all([initSshTunnel(), initLocalProxies()]);
 
-    // undefined = auto-pick a local forwarder; null = force direct;
-    // explicit object = use that proxy as-is.
-    const proxyConfig = proxy === undefined ? getRandomLocalProxy() : proxy ?? undefined;
+    // Proxy selection for auto-pick (proxy === undefined):
+    //   1. Prefer the SSH tunnel — it tunnels Google too, so the reCAPTCHA token
+    //      mints from the Korean exit IP (defeats the v3-Enterprise score 401).
+    //      Because Google IS reachable through it, no bypass is needed.
+    //   2. Otherwise fall back to the local SOCKS5 forwarder, which CANNOT tunnel
+    //      Google, so Google/reCAPTCHA must bypass the proxy (PROXY_BYPASS).
+    // null = force direct; explicit object = use that proxy as-is.
+    let proxyConfig: { server: string; username?: string; password?: string } | undefined;
+    let defaultBypass = PROXY_BYPASS;
+    if (proxy === undefined) {
+      const sshProxy = getSshProxy();
+      if (sshProxy) {
+        proxyConfig = sshProxy;
+        defaultBypass = ""; // route everything (incl. Google) through the Korean tunnel
+      } else {
+        proxyConfig = getRandomLocalProxy();
+      }
+    } else {
+      proxyConfig = proxy ?? undefined;
+    }
 
-    // bypassOverride: undefined = use default PROXY_BYPASS; null = no bypass
-    // (route everything, incl. Google/reCAPTCHA, through the proxy); string = use as-is.
-    const bypass = bypassOverride === undefined ? PROXY_BYPASS : bypassOverride ?? "";
+    // bypassOverride: undefined = use the selected proxy's default bypass; null = no
+    // bypass (route everything through the proxy); string = use as-is.
+    const bypass = bypassOverride === undefined ? defaultBypass : bypassOverride ?? "";
 
     if (proxyConfig) {
       logger.info(
