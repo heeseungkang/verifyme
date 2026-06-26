@@ -207,21 +207,16 @@ export const lguMpostAutomation: CarrierAutomation = {
       await sleep(300);
 
       // OTP 확인 AJAX 응답 캡처
+      // ※ requestOtp에서 이미 dialog 핸들러를 등록했으므로 여기서 중복 등록하면
+      //   "Cannot accept dialog which is already handled" 에러로 서버가 크래시됨.
+      //   dialog 핸들러는 추가하지 않고 AJAX 응답만으로 성공/실패를 판단한다.
       let otpResult: { status: string; errorMessage?: string } | null = null;
-      await page.route("**/auth/loginChkSmsNumAjax", async (route, req) => {
+      await page.route("**/auth/loginChkSmsNumAjax", async (route) => {
         const res = await route.fetch();
         const body = await res.text();
         try { otpResult = JSON.parse(body); } catch { otpResult = { status: "error", errorMessage: body }; }
         logger.info({ otpResult }, "LGU+ mpost: loginChkSmsNumAjax 응답");
         await route.fulfill({ response: res, body });
-      });
-
-      // 다이얼로그 캡처 (OTP 불일치 alert)
-      let otpDialog = "";
-      page.on("dialog", async (d) => {
-        otpDialog = d.message();
-        logger.info({ msg: otpDialog }, "LGU+ mpost: OTP 확인 dialog");
-        await d.accept();
       });
 
       // goSmsResult() 실행
@@ -236,30 +231,20 @@ export const lguMpostAutomation: CarrierAutomation = {
       while (Date.now() < deadline) {
         await sleep(400);
 
-        // 다이얼로그 에러
-        if (otpDialog) {
-          logger.warn({ otpDialog }, "LGU+ mpost: OTP 불일치 또는 에러");
-          return false;
-        }
-
-        // AJAX 응답
         if (otpResult !== null) {
           const r = otpResult;
           otpResult = null;
 
           if (r.status === "same") {
-            // form submit 후 URL 변경 대기
-            hooks?.setStep?.("본인인증 완료 처리 중");
-            const urlBefore = page.url();
+            // form submit 후 URL 변경 대기 (선택적)
             try {
               await page.waitForURL((u) => !u.toString().includes("loginInit"), { timeout: 8_000 });
               logger.info({ url: page.url() }, "LGU+ mpost: 인증 완료 (URL 변경)");
-              return true;
             } catch {
-              // URL 변경 없어도 status=same이면 성공으로 판단
-              logger.info({ urlBefore, urlAfter: page.url() }, "LGU+ mpost: status=same, URL 미변경 — 성공 처리");
-              return true;
+              // URL 변경 없어도 status=same이면 성공
+              logger.info({ url: page.url() }, "LGU+ mpost: status=same — 성공 처리");
             }
+            return true;
           }
 
           logger.warn({ r }, "LGU+ mpost: OTP 확인 실패 (status != same)");
