@@ -226,18 +226,36 @@ export async function solveRecaptchaEnterprise(
   pageAction: string,
   minScore = 0.7,
 ): Promise<string> {
-  const capsolverKey = process.env.CAPSOLVER_API_KEY;
+  const capsolverKey  = process.env.CAPSOLVER_API_KEY;
   const capmonsterKey = process.env.CAPMONSTER_API_KEY;
+  const azcaptchaKey  = process.env.AZCAPTCHA_API_KEY;
   const twocaptchaKey = process.env.TWOCAPTCHA_API_KEY;
 
-  if (!capsolverKey && !capmonsterKey && !twocaptchaKey) {
+  if (!capsolverKey && !capmonsterKey && !azcaptchaKey && !twocaptchaKey) {
     throw new CapSolverError(
-      "CAPSOLVER_API_KEY / CAPMONSTER_API_KEY / TWOCAPTCHA_API_KEY 중 하나가 필요합니다",
+      "CAPSOLVER_API_KEY / CAPMONSTER_API_KEY / AZCAPTCHA_API_KEY / TWOCAPTCHA_API_KEY 중 하나가 필요합니다",
       "NO_KEY",
     );
   }
 
-  // 1순위: CapSolver
+  // 1순위: AZCaptcha (2captcha 호환 API) — 사용자 지정 우선
+  if (azcaptchaKey) {
+    try {
+      return await solveWith2CaptchaCompatible(
+        azcaptchaKey,
+        "https://azcaptcha.com",
+        "AZCaptcha",
+        websiteURL,
+        websiteKey,
+        pageAction,
+        minScore,
+      );
+    } catch (e) {
+      logger.warn({ err: String(e) }, "AZCaptcha 실패 — 다음 서비스로 폴백");
+    }
+  }
+
+  // 2순위: CapSolver
   if (capsolverKey) {
     try {
       return await solveWithCapSolver(capsolverKey, websiteURL, websiteKey, pageAction, minScore);
@@ -246,7 +264,7 @@ export async function solveRecaptchaEnterprise(
     }
   }
 
-  // 2순위: CapMonster (2captcha 호환 API)
+  // 3순위: CapMonster (2captcha 호환 API)
   if (capmonsterKey) {
     try {
       return await solveWith2CaptchaCompatible(
@@ -263,7 +281,7 @@ export async function solveRecaptchaEnterprise(
     }
   }
 
-  // 3순위: 2captcha
+  // 4순위: 2captcha
   if (!twocaptchaKey) {
     throw new CapSolverError("모든 캡차 서비스 실패 — 사용 가능한 키 없음", "NO_KEY");
   }
