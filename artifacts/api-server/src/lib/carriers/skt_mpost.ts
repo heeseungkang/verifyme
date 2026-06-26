@@ -36,7 +36,9 @@ import { sleep } from "../stealth";
 
 const SKT_MPOST_URL = "https://mpost.sktelecom.com/logIn";
 const GROQ_VISION_URL = "https://api.groq.com/openai/v1/chat/completions";
-const MAX_CAPTCHA_TRIES = 4;
+const GEMINI_VISION_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+const OPENAI_VISION_URL = "https://api.openai.com/v1/chat/completions";
+const MAX_CAPTCHA_TRIES = 6; // GROQ→Gemini→OpenAI 각 2회씩
 const NAV_TIMEOUT = 40_000;
 
 export class SktMpostError extends Error {
@@ -69,57 +71,105 @@ function toSexClcd(genderDigit: string): "1" | "2" {
   return gd === 1 || gd === 3 ? "1" : "2";
 }
 
+type CaptchaSolver = "groq" | "gemini" | "openai";
+
+const CAPTCHA_PROMPT = "이 보안문자 이미지에 있는 문자를 읽어주세요. 숫자와 영문자만 포함합니다. 해당 문자만 답하고 다른 설명은 하지 마세요.";
+
 /** GROQ Vision API로 캡차 이미지 텍스트 추출 */
 async function solveCaptchaWithGroq(imageBuffer: Buffer): Promise<string> {
   const apiKey = process.env.GROQ_API_KEY;
-  if (!apiKey) {
-    throw new SktMpostError(
-      "GROQ_API_KEY 환경변수가 설정되지 않았습니다. 캡차 해결 불가.",
-      "CAPTCHA_FAILED",
-    );
-  }
+  if (!apiKey) throw new SktMpostError("GROQ_API_KEY 미설정", "CAPTCHA_FAILED");
 
   const base64 = imageBuffer.toString("base64");
-
   const resp = await fetch(GROQ_VISION_URL, {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       model: "meta-llama/llama-4-scout-17b-16e-instruct",
-      messages: [
-        {
-          role: "user",
-          content: [
-            {
-              type: "image_url",
-              image_url: { url: `data:image/png;base64,${base64}` },
-            },
-            {
-              type: "text",
-              text: "이 보안문자 이미지에 있는 문자를 읽어주세요. 숫자와 영문자만 포함합니다. 해당 문자만 답하고 다른 설명은 하지 마세요.",
-            },
-          ],
-        },
-      ],
+      messages: [{
+        role: "user",
+        content: [
+          { type: "image_url", image_url: { url: `data:image/png;base64,${base64}` } },
+          { type: "text", text: CAPTCHA_PROMPT },
+        ],
+      }],
       max_tokens: 20,
       temperature: 0.05,
     }),
   });
-
   if (!resp.ok) {
     const errBody = await resp.text().catch(() => "");
     throw new SktMpostError(`GROQ API 오류 ${resp.status}: ${errBody}`, "CAPTCHA_FAILED");
   }
+  const data = (await resp.json()) as { choices: Array<{ message: { content: string } }> };
+  return (data.choices[0]?.message?.content ?? "").trim().replace(/[^a-zA-Z0-9]/g, "");
+}
 
+/** Google Gemini Vision API로 캡차 이미지 텍스트 추출 */
+async function solveCaptchaWithGemini(imageBuffer: Buffer): Promise<string> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new SktMpostError("GEMINI_API_KEY 미설정", "CAPTCHA_FAILED");
+
+  const base64 = imageBuffer.toString("base64");
+  const resp = await fetch(`${GEMINI_VISION_URL}?key=${apiKey}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [{
+        parts: [
+          { inline_data: { mime_type: "image/png", data: base64 } },
+          { text: CAPTCHA_PROMPT },
+        ],
+      }],
+      generationConfig: { maxOutputTokens: 20, temperature: 0.05 },
+    }),
+  });
+  if (!resp.ok) {
+    const errBody = await resp.text().catch(() => "");
+    throw new SktMpostError(`Gemini API 오류 ${resp.status}: ${errBody}`, "CAPTCHA_FAILED");
+  }
   const data = (await resp.json()) as {
-    choices: Array<{ message: { content: string } }>;
+    candidates: Array<{ content: { parts: Array<{ text?: string }> } }>;
   };
-  const raw = data.choices[0]?.message?.content ?? "";
-  // 공백·특수문자 제거, 영숫자만
+  const raw = data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
   return raw.trim().replace(/[^a-zA-Z0-9]/g, "");
+}
+
+/** OpenAI Vision API로 캡차 이미지 텍스트 추출 */
+async function solveCaptchaWithOpenAI(imageBuffer: Buffer): Promise<string> {
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) throw new SktMpostError("OPENAI_API_KEY 미설정", "CAPTCHA_FAILED");
+
+  const base64 = imageBuffer.toString("base64");
+  const resp = await fetch(OPENAI_VISION_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: "gpt-4o-mini",
+      messages: [{
+        role: "user",
+        content: [
+          { type: "image_url", image_url: { url: `data:image/png;base64,${base64}` } },
+          { type: "text", text: CAPTCHA_PROMPT },
+        ],
+      }],
+      max_tokens: 20,
+      temperature: 0.05,
+    }),
+  });
+  if (!resp.ok) {
+    const errBody = await resp.text().catch(() => "");
+    throw new SktMpostError(`OpenAI API 오류 ${resp.status}: ${errBody}`, "CAPTCHA_FAILED");
+  }
+  const data = (await resp.json()) as { choices: Array<{ message: { content: string } }> };
+  return (data.choices[0]?.message?.content ?? "").trim().replace(/[^a-zA-Z0-9]/g, "");
+}
+
+/** 지정 솔버로 캡차 풀기 */
+async function solveCaptcha(imageBuffer: Buffer, solver: CaptchaSolver): Promise<string> {
+  if (solver === "gemini") return solveCaptchaWithGemini(imageBuffer);
+  if (solver === "openai") return solveCaptchaWithOpenAI(imageBuffer);
+  return solveCaptchaWithGroq(imageBuffer);
 }
 
 /** 에러 메시지 분류 */
@@ -253,12 +303,16 @@ export const sktMpostAutomation: CarrierAutomation = {
     }
     await sleep(200);
 
-    // ── 캡차 해결 루프 (최대 MAX_CAPTCHA_TRIES 회) ──────────────────
+    // ── 캡차 해결 루프 ──────────────────────────────────────────────
+    // 솔버 순서: GROQ → Gemini (불일치 1회) → OpenAI (불일치 2회)
+    // 불일치 dialog가 오면 솔버를 업그레이드하고 캡차를 새로 받아 재시도
     let captchaSolved = false;
     let otpSent = false;
+    let currentSolver: CaptchaSolver = "groq";
+    let captchaMismatchCount = 0; // 불일치 dialog 누적 횟수
 
     for (let attempt = 1; attempt <= MAX_CAPTCHA_TRIES; attempt++) {
-      hooks?.setStep?.(`캡차 해결 중 (${attempt}/${MAX_CAPTCHA_TRIES})`);
+      hooks?.setStep?.(`캡차 해결 중 (${attempt}/${MAX_CAPTCHA_TRIES}, solver=${currentSolver})`);
 
       // 캡차 이미지 새로고침 (1회차 제외)
       if (attempt > 1) {
@@ -278,13 +332,13 @@ export const sktMpostAutomation: CarrierAutomation = {
         const captchaEl = page.locator("#imgCaptchaS");
         await captchaEl.waitFor({ timeout: 8_000 });
         const imgBuffer = await captchaEl.screenshot({ type: "png" });
-        captchaText = await solveCaptchaWithGroq(imgBuffer);
-        logger.info({ attempt, captchaText }, "SKT mpost: 캡차 인식");
+        captchaText = await solveCaptcha(imgBuffer, currentSolver);
+        logger.info({ attempt, solver: currentSolver, captchaText }, "SKT mpost: 캡차 인식");
       } catch (e) {
-        logger.warn({ attempt, err: String(e) }, "SKT mpost: 캡차 인식 실패");
+        logger.warn({ attempt, solver: currentSolver, err: String(e) }, "SKT mpost: 캡차 인식 실패");
         if (attempt === MAX_CAPTCHA_TRIES) {
           await context.close().catch(() => {});
-          throw new SktMpostError("캡차 인식 실패 (GROQ)", "CAPTCHA_FAILED");
+          throw new SktMpostError(`캡차 인식 실패 (${currentSolver})`, "CAPTCHA_FAILED");
         }
         continue;
       }
@@ -416,12 +470,27 @@ export const sktMpostAutomation: CarrierAutomation = {
         if (dialogMsg) {
           const msg = dialogMsg;
           dialogMsg = "";
-          logger.warn({ attempt, msg }, "SKT mpost: 인증요청 dialog 에러");
+          logger.warn({ attempt, solver: currentSolver, msg }, "SKT mpost: 인증요청 dialog 에러");
 
-          // 캡차 오류면 재시도 가능
-          if (msg.includes("보안문자") || msg.includes("자동입력") || msg.includes("captcha")) {
+          // 캡차 이미지 불일치 → 솔버 업그레이드 후 재시도
+          const isCaptchaMismatch =
+            msg.includes("이미지에 나오는 문자와 입력한 문자가 불일치") ||
+            msg.includes("보안문자") ||
+            msg.includes("자동입력") ||
+            msg.includes("captcha");
+
+          if (isCaptchaMismatch) {
+            captchaMismatchCount++;
+            // 불일치 1회 → Gemini, 불일치 2회 이상 → OpenAI
+            if (captchaMismatchCount === 1 && currentSolver === "groq") {
+              currentSolver = "gemini";
+              logger.info({ attempt }, "SKT mpost: 캡차 불일치 — Gemini로 솔버 전환");
+            } else if (captchaMismatchCount >= 2 && currentSolver !== "openai") {
+              currentSolver = "openai";
+              logger.info({ attempt }, "SKT mpost: 캡차 불일치 반복 — OpenAI로 솔버 전환");
+            }
             await page.unroute("**/logIn/*.ajax", routeHandler).catch(() => {});
-            break; // 다음 캡차 시도
+            break; // 다음 attempt에서 새 솔버로 재시도
           }
 
           // 그 외 오류 (SKT 가입자 아님 등) → 즉시 실패
