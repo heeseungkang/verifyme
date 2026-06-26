@@ -621,41 +621,22 @@ export const lguAccountAutomation: CarrierAutomation = {
               }
             }
 
-            // ── Node.js fetch로 직접 SMS API 호출 ────────────────────────────
-            // route.continue()는 Playwright 브라우저(CDP 자동화 TLS)를 통해 요청이 나가
-            // Cloudflare Bot Management가 탐지한다.
-            // Node.js fetch로 직접 보내면 TLS fingerprint가 달라지고,
-            // 같은 세션 쿠키를 사용하므로 차단 원인(CF vs 오리진)을 진단할 수 있다.
+            // ── route.continue()로 Playwright 브라우저(SSH 터널, 한국 IP) 경유 전송 ──
+            // 진단 결과: Cloudflare Bot Management는 통과됨 (cf-cache-status: DYNAMIC).
+            // LGU+ 오리진이 reCAPTCHA 토큰의 발급 IP와 요청 IP를 비교한다.
+            // 2captcha proxy(한국 SOCKS5)로 발급한 토큰 + SSH 터널(한국 IP) 경유 전송
+            // → IP 일치 → 높은 점수 → 201 성공 기대.
             const finalToken = String(body.reCaptchaToken ?? "");
+            // origin 헤더 명시적 포함 (route.continue+postData 시 Playwright가 스트립할 수 있음)
+            const continuedHeaders: Record<string, string> = {
+              ...hdrs,
+              "origin": "https://account.lguplus.com",
+            };
             logger.info(
-              { tokenLen: finalToken.length, source: presolvedToken ? "presolved" : "original" },
-              "CapSolver: 토큰 교체 완료 — Node.js fetch로 직접 전송",
+              { tokenLen: finalToken.length, source: presolvedToken ? "presolved" : "original", hasOrigin: !!continuedHeaders["origin"] },
+              "CapSolver: 토큰 교체 완료 — route.continue() (SSH 터널 한국 IP 경유)",
             );
-            try {
-              const fetchRes = await fetch(request.url(), {
-                method: "POST",
-                headers: {
-                  ...hdrs,
-                  "content-type": "application/json",
-                },
-                body: JSON.stringify(body),
-              });
-              const resBody = await fetchRes.arrayBuffer();
-              const resHeaders: Record<string, string> = {};
-              fetchRes.headers.forEach((v: string, k: string) => { resHeaders[k] = v; });
-              logger.info(
-                { status: fetchRes.status, cfRay: resHeaders["cf-ray"] ?? "NONE", contentLen: resBody.byteLength },
-                "CapSolver: Node.js fetch SMS 응답",
-              );
-              await route.fulfill({
-                status: fetchRes.status,
-                headers: resHeaders,
-                body: Buffer.from(resBody),
-              });
-            } catch (fetchErr) {
-              logger.warn({ err: String(fetchErr) }, "CapSolver: Node.js fetch 실패 — route.continue() 폴백");
-              await route.continue({ postData: JSON.stringify(body) });
-            }
+            await route.continue({ postData: JSON.stringify(body), headers: continuedHeaders });
           })
           .catch((e) => logger.warn({ err: String(e) }, "LGU+ CapSolver route 설치 실패"));
 
