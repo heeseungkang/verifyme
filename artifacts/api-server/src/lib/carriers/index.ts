@@ -3,7 +3,7 @@
  *
  * Primary automations:
  *   kt/kt_mvno   → ktAccountsAutomation  (accounts.kt.com 통합 포털)
- *   skt/skt_mvno → ktAccountsAutomation  (KT 포털에서 SKT 선택)
+ *   skt/skt_mvno → sktMpostAutomation    (mpost.sktelecom.com 공인알림문자 포털, GROQ Vision 캡차)
  *   lgu/lgu_mvno → lguMpostAutomation    (mpost.uplus.co.kr 공인알림문자 포털)
  *
  * Fallback automations (primary 실패 시):
@@ -29,22 +29,23 @@ import { ktAutomation } from "./kt";
 import { sktAutomation } from "./skt";
 import { lguAutomation } from "./lgu";
 import { lguMpostAutomation } from "./lgu_mpost";
+import { sktMpostAutomation } from "./skt_mpost";
 import { logger } from "../logger";
 import { startCapture, setStep, stopCapture } from "../carrier-shots";
 
 /**
  * Per-carrier primary automations.
  *
- *   kt, kt_mvno, skt, skt_mvno → ktAccountsAutomation (통합 KT 포털)
- *   lgu, lgu_mvno              → lguAccountAutomation  (LG U+ 계정 포털)
- *
- * SKT 전용 포털은 추후 추가 예정.
+ *   kt, kt_mvno                → ktAccountsAutomation  (통합 KT 포털)
+ *   skt, skt_mvno              → sktMpostAutomation    (SKT 공인알림문자 포털)
+ *   lgu, lgu_mvno              → lguMpostAutomation    (LG U+ 공인알림문자 포털)
  */
 const PRIMARY_AUTOMATIONS: Record<CarrierCode, CarrierAutomation> = {
   kt:       ktAccountsAutomation,
   kt_mvno:  ktAccountsAutomation,
-  skt:      ktAccountsAutomation,
-  skt_mvno: ktAccountsAutomation,
+  // SKT 공인알림문자 포털 (mpost.sktelecom.com) — GROQ Vision 캡차 해결
+  skt:      sktMpostAutomation,
+  skt_mvno: sktMpostAutomation,
   // LGU+ 공인알림문자 포털 (mpost.uplus.co.kr) — reCAPTCHA 없음, SOCKS5 프록시 사용
   lgu:      lguMpostAutomation,
   lgu_mvno: lguMpostAutomation,

@@ -1,0 +1,448 @@
+/**
+ * SKT 공인알림문자 포털 본인인증 자동화
+ *
+ * 대상: https://mpost.sktelecom.com/logIn
+ *
+ * DOM 분석 (2026-06-26):
+ *   폼: #divSmsCertify > form#frmSmsCertify
+ *   - #name           성명
+ *   - #frnYn          내/외국인 select (Y=내국인, N=외국인)
+ *   - #ssnoFronBrdt   생년월일 YYYYMMDD 8자리
+ *   - #sexClcd        성별코드 hidden (1=남, 2=여)
+ *   - #radioMen1      남 라디오
+ *   - #radioGirl1     여 라디오
+ *   - #imgCaptchaS    캡차 이미지 (src=/captchaImg.do)
+ *   - #iptCaptchaS    캡차 입력 (최대 6자리)
+ *   - reloadCaptchaS()캡차 새로고침
+ *   - #celpNum        휴대폰번호 (하이픈 없이)
+ *   - #certAllCheck   전체 동의
+ *   - #certReq        인증요청 버튼 → memEntrAtagDiable() → fnSmsReq(...)
+ *   - #ctifNo         OTP 입력
+ *   - OTP 확인: factorSmsAuthConfNew('frmSmsCertify', 'certCheck')
+ *   - 인증 AJAX: /logIn/smsCerfCertify.ajax
+ *
+ * 캡차: GROQ Vision API (llama-3.2-11b-vision-preview)
+ *   환경변수: GROQ_API_KEY
+ *   캡차 오류 시 최대 MAX_CAPTCHA_TRIES 회 재시도
+ *
+ * 프록시: SOCKS5_PROXY_URL (한국 거주용 IP)
+ */
+
+import type { Page, BrowserContext } from "playwright";
+import type { CarrierAutomation, CarrierRequestParams, RequestOtpHooks } from "./types";
+import { browserPool } from "../browser-pool";
+import { logger } from "../logger";
+import { sleep } from "../stealth";
+
+const SKT_MPOST_URL = "https://mpost.sktelecom.com/logIn";
+const GROQ_VISION_URL = "https://api.groq.com/openai/v1/chat/completions";
+const MAX_CAPTCHA_TRIES = 4;
+const NAV_TIMEOUT = 40_000;
+
+export class SktMpostError extends Error {
+  constructor(
+    message: string,
+    public readonly code:
+      | "FAILED"
+      | "TIMEOUT"
+      | "CAPTCHA_FAILED"
+      | "NOT_SKT_SUBSCRIBER"
+      | "PAGE_ERROR",
+  ) {
+    super(message);
+    this.name = "SktMpostError";
+  }
+}
+
+/** YYMMDD(6자리) 또는 YYYYMMDD(8자리) → YYYYMMDD */
+function toBirthday8(birthdate: string, genderDigit: string): string {
+  if (birthdate.length === 8) return birthdate;
+  const gd = Number(genderDigit);
+  const prefix = gd === 3 || gd === 4 ? "20" : "19";
+  return prefix + birthdate.slice(0, 6);
+}
+
+/** genderDigit → sexClcd (1=남, 2=여) */
+function toSexClcd(genderDigit: string): "1" | "2" {
+  const gd = Number(genderDigit);
+  return gd === 1 || gd === 3 ? "1" : "2";
+}
+
+/** GROQ Vision API로 캡차 이미지 텍스트 추출 */
+async function solveCaptchaWithGroq(imageBuffer: Buffer): Promise<string> {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) {
+    throw new SktMpostError(
+      "GROQ_API_KEY 환경변수가 설정되지 않았습니다. 캡차 해결 불가.",
+      "CAPTCHA_FAILED",
+    );
+  }
+
+  const base64 = imageBuffer.toString("base64");
+
+  const resp = await fetch(GROQ_VISION_URL, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: "llama-3.2-11b-vision-preview",
+      messages: [
+        {
+          role: "user",
+          content: [
+            {
+              type: "image_url",
+              image_url: { url: `data:image/png;base64,${base64}` },
+            },
+            {
+              type: "text",
+              text: "이 보안문자 이미지에 있는 문자를 읽어주세요. 숫자와 영문자만 포함합니다. 해당 문자만 답하고 다른 설명은 하지 마세요.",
+            },
+          ],
+        },
+      ],
+      max_tokens: 20,
+      temperature: 0.05,
+    }),
+  });
+
+  if (!resp.ok) {
+    const errBody = await resp.text().catch(() => "");
+    throw new SktMpostError(`GROQ API 오류 ${resp.status}: ${errBody}`, "CAPTCHA_FAILED");
+  }
+
+  const data = (await resp.json()) as {
+    choices: Array<{ message: { content: string } }>;
+  };
+  const raw = data.choices[0]?.message?.content ?? "";
+  // 공백·특수문자 제거, 영숫자만
+  return raw.trim().replace(/[^a-zA-Z0-9]/g, "");
+}
+
+/** 에러 메시지 분류 */
+function classifyMsg(msg: string): SktMpostError {
+  const m = msg.toLowerCase();
+  if (m.includes("skt") || m.includes("가입자") || m.includes("스케이텔레콤")) {
+    return new SktMpostError(`SKT 가입자가 아닙니다: ${msg}`, "NOT_SKT_SUBSCRIBER");
+  }
+  if (m.includes("보안문자") || m.includes("captcha") || m.includes("자동입력방지")) {
+    return new SktMpostError(`캡차 오류: ${msg}`, "CAPTCHA_FAILED");
+  }
+  return new SktMpostError(msg, "FAILED");
+}
+
+export const sktMpostAutomation: CarrierAutomation = {
+  carrier: "skt" as const,
+
+  async requestOtp(
+    params: CarrierRequestParams,
+    hooks?: RequestOtpHooks,
+  ): Promise<{ page: Page; context: BrowserContext }> {
+    const phone = params.phone.replace(/-/g, "");
+    const name = params.name ?? "";
+    const genderDigit = params.genderDigit ?? "1";
+    const birthday8 = toBirthday8(params.birthdate ?? "", genderDigit);
+    const sexClcd = toSexClcd(genderDigit);
+
+    const { page, context } = await browserPool.newPage();
+    hooks?.onPage?.(page);
+    hooks?.setStep?.("mpost.sktelecom.com 접속 중");
+
+    // ── dialog 이벤트 캡처 ────────────────────────────────────────────
+    let dialogMsg = "";
+    page.on("dialog", async (dialog) => {
+      const msg = dialog.message();
+      logger.info({ msg }, "SKT mpost: dialog");
+      dialogMsg = msg;
+      await dialog.accept();
+    });
+
+    // ── 페이지 로드 ───────────────────────────────────────────────────
+    try {
+      await page.goto(SKT_MPOST_URL, {
+        timeout: NAV_TIMEOUT,
+        waitUntil: "domcontentloaded",
+      });
+    } catch (e) {
+      await context.close().catch(() => {});
+      throw new SktMpostError(`페이지 로드 실패: ${e}`, "PAGE_ERROR");
+    }
+    await sleep(1200);
+
+    hooks?.setStep?.("정보 입력 중");
+
+    // ── SMS 탭 확인 (기본 탭이 SMS여야 함) ───────────────────────────
+    // #divSmsCertify가 보이는지 확인
+    const smsVisible = await page
+      .locator("#divSmsCertify")
+      .isVisible()
+      .catch(() => false);
+    if (!smsVisible) {
+      // SMS 탭 버튼 클릭 시도
+      await page
+        .locator("a:has-text('SMS'), button:has-text('SMS'), [onclick*=\"sms\"]")
+        .first()
+        .click()
+        .catch(() => {});
+      await sleep(600);
+    }
+
+    // ── 성명 ─────────────────────────────────────────────────────────
+    await page.fill("#divSmsCertify #name", name);
+    await sleep(150);
+
+    // ── 내/외국인 (내국인 고정) ───────────────────────────────────────
+    await page.selectOption("#divSmsCertify #frnYn", "Y").catch(() => {});
+    await sleep(100);
+
+    // ── 생년월일 ─────────────────────────────────────────────────────
+    await page.fill("#divSmsCertify #ssnoFronBrdt", birthday8);
+    await sleep(150);
+
+    // ── 성별 라디오 & sexClcd hidden 필드 ────────────────────────────
+    if (sexClcd === "1") {
+      await page.check("#radioMen1").catch(() => {});
+    } else {
+      await page.check("#radioGirl1").catch(() => {});
+    }
+    await page.evaluate((v) => {
+      const el = document.getElementById("sexClcd") as HTMLInputElement | null;
+      if (el) el.value = v;
+    }, sexClcd);
+    await sleep(100);
+
+    // ── 전화번호 ─────────────────────────────────────────────────────
+    await page.fill("#divSmsCertify #celpNum", phone);
+    await sleep(200);
+
+    // ── 전체 동의 ────────────────────────────────────────────────────
+    hooks?.setStep?.("약관 동의");
+    const allCheckChecked = await page
+      .locator("#certAllCheck")
+      .isChecked()
+      .catch(() => false);
+    if (!allCheckChecked) {
+      await page.click("#certAllCheck").catch(() => {});
+      await sleep(300);
+    }
+
+    // ── 캡차 해결 루프 (최대 MAX_CAPTCHA_TRIES 회) ──────────────────
+    let captchaSolved = false;
+    let otpSent = false;
+
+    for (let attempt = 1; attempt <= MAX_CAPTCHA_TRIES; attempt++) {
+      hooks?.setStep?.(`캡차 해결 중 (${attempt}/${MAX_CAPTCHA_TRIES})`);
+
+      // 캡차 이미지 새로고침 (1회차 제외)
+      if (attempt > 1) {
+        await page
+          .evaluate(() => {
+            if (typeof (window as unknown as Record<string, unknown>).reloadCaptchaS === "function") {
+              (window as unknown as Record<string, () => void>).reloadCaptchaS();
+            }
+          })
+          .catch(() => {});
+        await sleep(1000);
+      }
+
+      // 캡차 이미지 스크린샷
+      let captchaText = "";
+      try {
+        const captchaEl = page.locator("#imgCaptchaS");
+        await captchaEl.waitFor({ timeout: 8_000 });
+        const imgBuffer = await captchaEl.screenshot({ type: "png" });
+        captchaText = await solveCaptchaWithGroq(imgBuffer);
+        logger.info({ attempt, captchaText }, "SKT mpost: 캡차 인식");
+      } catch (e) {
+        logger.warn({ attempt, err: String(e) }, "SKT mpost: 캡차 인식 실패");
+        if (attempt === MAX_CAPTCHA_TRIES) {
+          await context.close().catch(() => {});
+          throw new SktMpostError("캡차 인식 실패 (GROQ)", "CAPTCHA_FAILED");
+        }
+        continue;
+      }
+
+      if (!captchaText) {
+        logger.warn({ attempt }, "SKT mpost: 캡차 텍스트 빈 값");
+        continue;
+      }
+
+      // 캡차 입력
+      await page.fill("#iptCaptchaS", captchaText);
+      await sleep(200);
+
+      // ── OTP 요청 AJAX 응답 캡처 ─────────────────────────────────
+      let ajaxResult: Record<string, unknown> | null = null;
+      const routeHandler = async (route: import("playwright").Route) => {
+        const res = await route.fetch();
+        const body = await res.text();
+        try {
+          ajaxResult = JSON.parse(body) as Record<string, unknown>;
+        } catch {
+          ajaxResult = { raw: body };
+        }
+        logger.info({ ajaxResult }, "SKT mpost: OTP 요청 AJAX 응답");
+        await route.fulfill({ response: res, body });
+      };
+      await page.route("**/logIn/**ajax**", routeHandler);
+      await page.route("**/commUtil/**", routeHandler);
+
+      hooks?.setStep?.("인증요청 중");
+      dialogMsg = "";
+
+      // 인증요청 버튼 클릭
+      await page.click("#certReq");
+
+      // 버튼 onclick이 memEntrAtagDiable()만 호출하는 경우 fnSmsReq를 직접 실행
+      await sleep(800);
+      const otpFieldActive = await page.evaluate(() => {
+        const el = document.getElementById("ctifNo") as HTMLInputElement | null;
+        return el && !el.disabled && (el.value !== undefined);
+      });
+      if (!otpFieldActive) {
+        // 직접 fnSmsReq 실행 시도
+        await page
+          .evaluate(() => {
+            const w = window as unknown as Record<string, (...args: string[]) => void>;
+            if (typeof w.fnSmsReq === "function") {
+              w.fnSmsReq("frmSmsCertify", "certCheck", "N", "Y");
+            }
+          })
+          .catch(() => {});
+      }
+
+      // 응답 대기 (최대 15초)
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline) {
+        await sleep(400);
+
+        // dialog 에러
+        if (dialogMsg) {
+          const msg = dialogMsg;
+          dialogMsg = "";
+          logger.warn({ attempt, msg }, "SKT mpost: 인증요청 dialog 에러");
+
+          // 캡차 오류면 재시도 가능
+          if (msg.includes("보안문자") || msg.includes("자동입력") || msg.includes("captcha")) {
+            await page.unroute("**/logIn/**ajax**", routeHandler).catch(() => {});
+            await page.unroute("**/commUtil/**", routeHandler).catch(() => {});
+            break; // 다음 캡차 시도
+          }
+
+          // 그 외 오류 (SKT 가입자 아님 등) → 즉시 실패
+          await page.unroute("**/logIn/**ajax**", routeHandler).catch(() => {});
+          await page.unroute("**/commUtil/**", routeHandler).catch(() => {});
+          await context.close().catch(() => {});
+          throw classifyMsg(msg);
+        }
+
+        // OTP 타이머 시작 확인 (#timer 가 활성화되거나 #ctifNo가 입력 가능)
+        const timerActive = await page.evaluate(() => {
+          const timer = document.getElementById("timer");
+          const ctifNo = document.getElementById("ctifNo") as HTMLInputElement | null;
+          return (timer && timer.textContent && timer.textContent.trim() !== "") ||
+            (ctifNo && !ctifNo.disabled && ctifNo.offsetParent !== null);
+        });
+
+        if (timerActive) {
+          logger.info({ attempt }, "SKT mpost: OTP 타이머 시작 — SMS 발송 성공");
+          captchaSolved = true;
+          otpSent = true;
+          await page.unroute("**/logIn/**ajax**", routeHandler).catch(() => {});
+          await page.unroute("**/commUtil/**", routeHandler).catch(() => {});
+          break;
+        }
+
+        // AJAX 응답이 왔고 성공 코드인 경우
+        if (ajaxResult !== null) {
+          const r = ajaxResult;
+          ajaxResult = null;
+          const rc = String(r["resultCd"] ?? r["code"] ?? r["result"] ?? "");
+          if (rc === "00" || rc === "0" || rc === "success") {
+            logger.info({ attempt, rc }, "SKT mpost: OTP 요청 성공 (AJAX)");
+            captchaSolved = true;
+            otpSent = true;
+          } else {
+            logger.warn({ attempt, r }, "SKT mpost: OTP 요청 실패 (AJAX)");
+          }
+          await page.unroute("**/logIn/**ajax**", routeHandler).catch(() => {});
+          await page.unroute("**/commUtil/**", routeHandler).catch(() => {});
+          if (otpSent) break;
+          // 실패 → 다음 캡차 시도
+          break;
+        }
+      }
+
+      if (otpSent) break;
+    }
+
+    if (!otpSent) {
+      await context.close().catch(() => {});
+      throw new SktMpostError(
+        `캡차 ${MAX_CAPTCHA_TRIES}회 시도 후에도 인증요청 실패`,
+        "CAPTCHA_FAILED",
+      );
+    }
+
+    hooks?.setStep?.("OTP 대기 중");
+    return { page, context };
+  },
+
+  async confirmOtp(page: Page, code: string): Promise<boolean> {
+    try {
+      // OTP 입력
+      await page.fill("#ctifNo", code.trim());
+      await sleep(300);
+
+      // OTP 확인 AJAX 응답 캡처
+      let otpResult: Record<string, unknown> | null = null;
+      await page.route("**/logIn/smsCerfCertify.ajax", async (route) => {
+        const res = await route.fetch();
+        const body = await res.text();
+        try {
+          otpResult = JSON.parse(body) as Record<string, unknown>;
+        } catch {
+          otpResult = { raw: body };
+        }
+        logger.info({ otpResult }, "SKT mpost: smsCerfCertify.ajax 응답");
+        await route.fulfill({ response: res, body });
+      });
+
+      // factorSmsAuthConfNew 실행
+      await page.evaluate(() => {
+        const w = window as unknown as Record<string, (...args: string[]) => void>;
+        if (typeof w.factorSmsAuthConfNew === "function") {
+          w.factorSmsAuthConfNew("frmSmsCertify", "certCheck");
+        }
+      });
+
+      // AJAX 응답 대기 (최대 15초)
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline) {
+        await sleep(400);
+
+        if (otpResult !== null) {
+          const r = otpResult;
+          otpResult = null;
+
+          const rc = String(r["resultCd"] ?? r["code"] ?? r["result"] ?? "");
+          if (rc === "00" || rc === "0" || rc === "success") {
+            logger.info({ rc }, "SKT mpost: OTP 확인 성공");
+            return true;
+          }
+
+          logger.warn({ r }, "SKT mpost: OTP 확인 실패");
+          return false;
+        }
+      }
+
+      logger.warn("SKT mpost: OTP 확인 타임아웃");
+      return false;
+    } catch (e) {
+      logger.warn({ err: String(e) }, "SKT mpost: confirmOtp 에러");
+      return false;
+    }
+  },
+};
