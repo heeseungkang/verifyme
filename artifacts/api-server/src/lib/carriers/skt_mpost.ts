@@ -482,12 +482,20 @@ export const sktMpostAutomation: CarrierAutomation = {
 
   async confirmOtp(page: Page, code: string): Promise<boolean> {
     try {
+      // 현재 URL 기억 — 내비게이션 여부 판단에 사용
+      const otpPageUrl = page.url();
+
       // OTP 입력
       await page.fill("#ctifNo", code.trim());
       await sleep(300);
 
-      // OTP 확인 AJAX 응답 캡처
+      // 결과 수집 채널
+      // (1) AJAX 응답: resultCd 기반
+      // (2) 페이지 내비게이션: 올바른 코드 입력 시 SKT mpost는 AJAX 대신
+      //     회원가입 페이지로 바로 이동할 수 있음 → 내비게이션 감지 = 성공
       let otpResult: Record<string, unknown> | null = null;
+      let navigated = false;
+
       await page.route("**/logIn/smsCerfCertify.ajax", async (route) => {
         const res = await route.fetch();
         const body = await res.text();
@@ -500,6 +508,14 @@ export const sktMpostAutomation: CarrierAutomation = {
         await route.fulfill({ response: res, body });
       });
 
+      // 페이지 내비게이션 감지 — OTP 페이지에서 벗어나면 성공으로 간주
+      const navPromise = page
+        .waitForURL((url) => url.href !== otpPageUrl, { timeout: 15_000 })
+        .then(() => {
+          navigated = true;
+        })
+        .catch(() => {});
+
       // factorSmsAuthConfNew 실행
       await page.evaluate(() => {
         const w = window as unknown as Record<string, (...args: string[]) => void>;
@@ -508,24 +524,42 @@ export const sktMpostAutomation: CarrierAutomation = {
         }
       });
 
-      // AJAX 응답 대기 (최대 15초)
+      // AJAX 응답 또는 내비게이션 대기 (최대 15초)
       const deadline = Date.now() + 15_000;
       while (Date.now() < deadline) {
         await sleep(400);
 
+        // 페이지가 OTP 폼에서 다른 URL로 이동 → 인증 성공
+        if (navigated || page.url() !== otpPageUrl) {
+          logger.info({ newUrl: page.url() }, "SKT mpost: OTP 후 페이지 이동 감지 — 인증 성공");
+          await page.unroute("**/logIn/smsCerfCertify.ajax").catch(() => {});
+          return true;
+        }
+
         if (otpResult !== null) {
           const r = otpResult;
           otpResult = null;
+          await page.unroute("**/logIn/smsCerfCertify.ajax").catch(() => {});
 
           const rc = String(r["resultCd"] ?? r["code"] ?? r["result"] ?? "");
           if (rc === "00" || rc === "0" || rc === "success") {
-            logger.info({ rc }, "SKT mpost: OTP 확인 성공");
+            logger.info({ rc }, "SKT mpost: OTP 확인 성공 (AJAX)");
             return true;
           }
 
-          logger.warn({ r }, "SKT mpost: OTP 확인 실패");
+          logger.warn({ r }, "SKT mpost: OTP 확인 실패 (AJAX)");
+          // 인증번호 불일치 다이얼로그가 뜨는 경우 추가 대기 없이 즉시 실패 반환
           return false;
         }
+      }
+
+      await navPromise; // cleanup
+      await page.unroute("**/logIn/smsCerfCertify.ajax").catch(() => {});
+
+      // 마지막으로 URL 재확인 (루프 직후 내비게이션 경우)
+      if (page.url() !== otpPageUrl) {
+        logger.info({ newUrl: page.url() }, "SKT mpost: 루프 후 페이지 이동 확인 — 인증 성공");
+        return true;
       }
 
       logger.warn("SKT mpost: OTP 확인 타임아웃");
