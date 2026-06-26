@@ -24,23 +24,27 @@ import type { Page, BrowserContext } from "playwright";
 import type { CarrierAutomation, CarrierRequestParams, CarrierCode, RequestOtpHooks } from "./types";
 import { browserPool } from "../browser-pool";
 import { logger } from "../logger";
+import { humanMove, humanClick, humanType, sleep } from "../stealth";
 
 const LGU_SIGNUP_URL = "https://account.lguplus.com/signup/type";
 const NAV_TIMEOUT  = 45_000;
 
 /**
- * Samsung Internet 26.0 (Galaxy S24) — 한국 모바일 브라우저 점유율 1위.
- * Chrome for Android 대비 reCAPTCHA 봇 탐지 프로파일이 다를 수 있어 테스트.
- * Chrome/121 기반이므로 Playwright Chromium 138 렌더러와 WebKit 마이너 버전 차이가 있으나,
- * UA만 바꿔서 서버 측 scoring에 영향을 주는 것이 목표.
+ * 데스크톱 Windows Chrome 프로파일 (reCAPTCHA v3 Enterprise 대응).
+ *
+ * 기존 모바일 Samsung 프로파일(순수 JS 인젝션, 신뢰 입력 0건)은 401을 못 뚫었다.
+ * reCAPTCHA v3는 마우스 궤적/타이핑 같은 "신뢰 입력 이벤트"를 핵심 신호로 본다.
+ * 데스크톱 프로파일은 (1) 사용자가 제공한 우회 문서와 일치하고, (2) 실제 마우스
+ * 이동을 가능하게 하며, (3) browser-pool 기본 UA(Windows Chrome) + stealth.ts의
+ * ANGLE/Intel WebGL·Win32 platform 과 일관된 지문을 만든다.
+ *
+ * userAgent/locale/timezone/viewport 는 browser-pool.newContext 기본값(데스크톱
+ * Windows Chrome 138, ko-KR, Asia/Seoul, 1280x800)을 그대로 쓰고, 서울 좌표의
+ * geolocation 만 추가로 부여한다.
  */
-const MOBILE_CONTEXT_OPTIONS = {
-  userAgent:
-    "Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/26.0 Chrome/121.0.0.0 Mobile Safari/537.36",
-  viewport: { width: 412, height: 892 },
-  isMobile: true,
-  hasTouch: true,
-  deviceScaleFactor: 2.625,
+const DESKTOP_LGU_OPTIONS = {
+  geolocation: { latitude: 37.5665, longitude: 126.978 }, // 서울시청
+  permissions: ["geolocation"],
 };
 
 export class LguAccountError extends Error {
@@ -98,6 +102,41 @@ async function jsClick(page: Page, selector: string): Promise<boolean> {
     el.dispatchEvent(new Event("change", { bubbles: true }));
     return true;
   }, selector);
+}
+
+/**
+ * 버튼 텍스트로 실제 신뢰 클릭(trusted click)을 수행한다.
+ * 화면 밖이면 중앙으로 스크롤한 뒤 마우스를 인간답게 이동시켜 좌표 클릭한다.
+ * reCAPTCHA v3가 점수화하는 isTrusted=true 이벤트를 생성하는 것이 핵심.
+ * 좌표를 못 구하면 false 반환 → 호출 측이 JS 폴백을 쓸 수 있다.
+ */
+async function realClickByText(
+  page: Page,
+  text: string,
+  exact = false,
+): Promise<boolean> {
+  const box = await page.evaluate(
+    ({ text, exact }) => {
+      const btn = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((b) => {
+        const t = (b.innerText || "").trim();
+        return (exact ? t === text : t.includes(text)) && b.offsetParent !== null && !b.disabled;
+      });
+      if (!btn) return null;
+      btn.scrollIntoView({ block: "center", inline: "center" });
+      const r = btn.getBoundingClientRect();
+      return { x: r.x, y: r.y, w: r.width, h: r.height };
+    },
+    { text, exact },
+  );
+  if (!box || box.w === 0 || box.h === 0) return false;
+  const tx = box.x + box.w / 2 + (Math.random() * 6 - 3);
+  const ty = box.y + box.h / 2 + (Math.random() * 4 - 2);
+  await humanMove(page, tx, ty);
+  await sleep(60 + Math.random() * 150);
+  await page.mouse.down();
+  await sleep(30 + Math.random() * 80);
+  await page.mouse.up();
+  return true;
 }
 
 /**
@@ -186,7 +225,12 @@ export const lguAccountAutomation: CarrierAutomation = {
     params: CarrierRequestParams,
     hooks?: RequestOtpHooks,
   ): Promise<{ page: Page; context: BrowserContext }> {
-    const { page, context } = await browserPool.newPage(undefined, undefined, MOBILE_CONTEXT_OPTIONS);
+    const { page, context } = await browserPool.newPage(
+      undefined,
+      undefined,
+      DESKTOP_LGU_OPTIONS,
+      true, // stealth: comprehensive reCAPTCHA-evasion init script (LGU+ only)
+    );
     hooks?.onPage?.(page);
 
     // Capture the SMS dispatch request/response. The carrier authorises the
@@ -229,13 +273,24 @@ export const lguAccountAutomation: CarrierAutomation = {
         10_000,
       );
 
-      // ── 1. 확인 클릭 ────────────────────────────────────────────────────
+      // 사람처럼 페이지를 둘러보는 마우스 활동 — reCAPTCHA v3는 페이지 진입 직후의
+      // 마우스 궤적/체류 시간을 신뢰 신호로 본다. 클릭 전에 자연스러운 움직임을 만든다.
+      await humanMove(page, 320 + Math.random() * 200, 220 + Math.random() * 160);
+      await sleep(280 + Math.random() * 320);
+      await humanMove(page, 540 + Math.random() * 220, 360 + Math.random() * 160);
+      await sleep(220 + Math.random() * 260);
+
+      // ── 1. 확인 클릭 (실제 신뢰 클릭, 실패 시 JS 폴백) ──────────────────
       hooks?.setStep?.("본인인증 방식 선택 중");
-      await page.evaluate(() => {
-        const btn = Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
-          .find((b) => (b.innerText || "").trim() === "확인");
-        btn?.click();
-      });
+      const confirmClicked = await realClickByText(page, "확인", true);
+      if (!confirmClicked) {
+        await page.evaluate(() => {
+          const btn = Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
+            .find((b) => (b.innerText || "").trim() === "확인");
+          btn?.click();
+        });
+        logger.debug("LGU+ 확인 클릭: JS 폴백 사용");
+      }
 
       // Wait for identification form
       await waitForJS(page, () => !!document.querySelector("input[name='userName']"), 10_000);
@@ -245,9 +300,24 @@ export const lguAccountAutomation: CarrierAutomation = {
       await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {});
       logger.debug({ url: page.url() }, "LGU+ identification form ready + session initialized");
 
-      // ── 2-5. 개인정보 일괄 입력 (연속 실행, wait 없음) ─────────────────
+      // ── 2-5. 개인정보 입력 (실제 신뢰 입력 우선, JS 보정 폴백) ─────────
       hooks?.setStep?.("개인정보 입력 중");
 
+      // 이름: 실제 키 입력 (keydown/input 이벤트 생성 — reCAPTCHA 행동 점수 핵심)
+      await humanType(page, "input[name='userName']", params.name);
+      await sleep(180 + Math.random() * 260);
+
+      // 성별 / 내국인 radio: label 실제 클릭 시도 (커스텀 스타일이면 뒤 JS 폴백이 보정)
+      await humanClick(page, `label[for='${genderId}']`, 1_500);
+      await sleep(120 + Math.random() * 200);
+      await humanClick(page, "label[for='DOMESTIC']", 1_500);
+      await sleep(120 + Math.random() * 200);
+
+      // 생년월일: 실제 키 입력
+      await humanType(page, "input[name='birthday']", birthdate8);
+      await sleep(150 + Math.random() * 220);
+
+      // JS 폴백: 위 실제 입력이 반영되지 않은 항목만 보정 (idempotent — 이미 채워진 값은 건드리지 않음)
       const filled = await page.evaluate(
         ({ name, genderId, birthdate8 }) => {
           const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
@@ -260,27 +330,33 @@ export const lguAccountAutomation: CarrierAutomation = {
           };
           const results: Record<string, boolean> = {};
 
-          // 이름
+          // 이름 (비어 있을 때만 보정)
           const nameEl = document.querySelector<HTMLInputElement>("input[name='userName']");
-          if (nameEl) { rSet(nameEl, name); results.name = true; }
+          if (nameEl) { if (!nameEl.value) rSet(nameEl, name); results.name = !!nameEl.value; }
 
-          // 성별 radio
+          // 성별 radio (미선택 시에만 클릭)
           const genderEl = document.querySelector<HTMLInputElement>(`input[id='${genderId}'], input[value='${genderId}']`);
-          if (genderEl) { genderEl.click(); genderEl.dispatchEvent(new Event("change", { bubbles: true })); results.gender = true; }
+          if (genderEl) {
+            if (!genderEl.checked) { genderEl.click(); genderEl.dispatchEvent(new Event("change", { bubbles: true })); }
+            results.gender = genderEl.checked;
+          }
 
-          // 내국인 radio
+          // 내국인 radio (미선택 시에만 클릭)
           const domesticEl = document.querySelector<HTMLInputElement>("input[id='DOMESTIC'], input[value='DOMESTIC']");
-          if (domesticEl) { domesticEl.click(); domesticEl.dispatchEvent(new Event("change", { bubbles: true })); results.national = true; }
+          if (domesticEl) {
+            if (!domesticEl.checked) { domesticEl.click(); domesticEl.dispatchEvent(new Event("change", { bubbles: true })); }
+            results.national = domesticEl.checked;
+          }
 
-          // 생년월일
+          // 생년월일 (비어 있을 때만 보정)
           const birdayEl = document.querySelector<HTMLInputElement>("input[name='birthday']");
-          if (birdayEl) { rSet(birdayEl, birthdate8); results.birthday = true; }
+          if (birdayEl) { if (!birdayEl.value) rSet(birdayEl, birthdate8); results.birthday = !!birdayEl.value; }
 
           return results;
         },
         { name: params.name, genderId, birthdate8 },
       );
-      logger.debug({ filled }, "LGU+ personal info filled");
+      logger.debug({ filled }, "LGU+ personal info filled (real input + JS fallback)");
 
       // ── 6. 통신사 선택 ─────────────────────────────────────────────────
       // DOM analysis: input[name='carrier'] is readOnly (tabIndex=-1).
@@ -339,30 +415,35 @@ export const lguAccountAutomation: CarrierAutomation = {
 
       // ── 7. 휴대폰 번호 입력 ───────────────────────────────────────────
       // input[name='phoneNumber'], type=tel, maxLen=13, placeholder='010-0000-0000'
-      // Filling with raw 11 digits auto-formats to 010-XXXX-XXXX
+      // 실제 키 입력 시 입력값이 자동으로 010-XXXX-XXXX 로 포매팅된다.
       hooks?.setStep?.("휴대폰 번호 입력 중");
 
-      const phoneFilled = await reactFill(page, "input[name='phoneNumber']", params.phone);
-      if (!phoneFilled) {
-        // Fallback: type via Playwright (slower but compatible)
-        for (const sel of [
-          "input[name='phoneNumber']", "input[type='tel']",
-          "input[name='mblNum']", "input[name='phoneNum']",
-        ]) {
-          try {
-            const el = page.locator(sel).first();
-            await el.waitFor({ state: "visible", timeout: 2_000 });
-            await el.click();
-            await el.fill(params.phone);
-            logger.debug({ sel }, "LGU+ phone filled via Playwright locator");
-            break;
-          } catch { /* try next */ }
+      // 실제 키 입력 우선 (신뢰 입력 이벤트), 값 미반영 시 reactFill/locator 폴백
+      await humanType(page, "input[name='phoneNumber']", params.phone);
+      await sleep(150 + Math.random() * 220);
+      const phoneOk = await page.evaluate(
+        () => ((document.querySelector<HTMLInputElement>("input[name='phoneNumber']"))?.value ?? "").replace(/\D/g, "").length >= 10,
+      );
+      if (!phoneOk) {
+        const phoneFilled = await reactFill(page, "input[name='phoneNumber']", params.phone);
+        if (!phoneFilled) {
+          for (const sel of [
+            "input[name='phoneNumber']", "input[type='tel']",
+            "input[name='mblNum']", "input[name='phoneNum']",
+          ]) {
+            try {
+              const el = page.locator(sel).first();
+              await el.waitFor({ state: "visible", timeout: 2_000 });
+              await el.click();
+              await el.fill(params.phone);
+              logger.debug({ sel }, "LGU+ phone filled via Playwright locator");
+              break;
+            } catch { /* try next */ }
+          }
         }
+        logger.debug("LGU+ phone: JS 폴백 사용 (실제 타이핑 미반영)");
       } else {
-        const phoneVal = await page.evaluate(
-          () => (document.querySelector<HTMLInputElement>("input[name='phoneNumber']"))?.value ?? "",
-        );
-        logger.debug({ phoneVal }, "LGU+ phone filled via reactFill");
+        logger.debug("LGU+ phone filled via real typing");
       }
 
       // ── 8. 전체동의 ────────────────────────────────────────────────────
@@ -370,11 +451,34 @@ export const lguAccountAutomation: CarrierAutomation = {
       // Clicking all 4 enables the SMS button. Confirmed by DOM analysis.
       hooks?.setStep?.("동의 항목 선택 중");
 
+      // 실제 신뢰 클릭으로 각 동의 토글을 누른다 (좌표 클릭). 위치를 못 구하면 JS 폴백.
+      const agreeBoxes: { x: number; y: number; w: number; h: number }[] = await page.evaluate(() => {
+        const btns = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).filter(
+          (el) => el.offsetParent !== null && (el.className || "").toString().includes("e1r0tkjj4"),
+        );
+        return btns.map((b) => {
+          b.scrollIntoView({ block: "center" });
+          const r = b.getBoundingClientRect();
+          return { x: r.x, y: r.y, w: r.width, h: r.height };
+        });
+      });
+      for (const b of agreeBoxes) {
+        if (b.w === 0 || b.h === 0) continue;
+        await humanMove(page, b.x + b.w / 2 + (Math.random() * 4 - 2), b.y + b.h / 2 + (Math.random() * 4 - 2));
+        await sleep(80 + Math.random() * 160);
+        await page.mouse.down();
+        await sleep(25 + Math.random() * 70);
+        await page.mouse.up();
+        await sleep(120 + Math.random() * 220);
+      }
+
+      // JS 폴백: 실제 클릭으로 토글되지 않은(aria-checked=false) 동의 항목 보정
       const agreementCount = await page.evaluate(() => {
         const btns = Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
           .filter((el) => {
             if (!el.offsetParent) return false;
-            return (el.className || "").toString().includes("e1r0tkjj4");
+            if (!(el.className || "").toString().includes("e1r0tkjj4")) return false;
+            return el.getAttribute("aria-checked") !== "true"; // 이미 체크된 건 건드리지 않음
           });
         btns.forEach((b) => b.click());
         return btns.length;
@@ -404,10 +508,14 @@ export const lguAccountAutomation: CarrierAutomation = {
       });
 
       // ── 9. SMS 인증하기 클릭 ──────────────────────────────────────────
+      // reCAPTCHA v3는 토큰을 이 클릭 직전/직후에 생성하므로, 가장 중요한
+      // 신뢰 클릭이다. 실제 마우스 클릭을 우선하고 실패 시 JS 폴백을 쓴다.
       hooks?.setStep?.("SMS 인증 요청 중");
       const urlBefore = page.url();
+      await sleep(300 + Math.random() * 400); // 제출 전 잠깐 멈칫 (사람다운 호흡)
 
-      const smsClicked = await page.evaluate(() => {
+      const smsRealClicked = await realClickByText(page, "SMS 인증하기", false);
+      const smsClicked = smsRealClicked || await page.evaluate(() => {
         const sms = Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
           .find((b) => (b.innerText || "").trim().includes("SMS 인증하기") && !b.disabled);
         if (sms) { sms.click(); return true; }

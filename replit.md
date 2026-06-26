@@ -34,7 +34,7 @@ _Describe the high-level user-facing capabilities of this app once they exist._
 
 ## User preferences
 
-_Populate as you build — explicit user instructions worth remembering across sessions._
+- 모든 채팅 응답·진행 상황 메시지는 한국어로 작성한다 (Always communicate with the user in Korean — chat replies and progress messages).
 
 ## Gotchas
 

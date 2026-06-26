@@ -1,0 +1,167 @@
+Playwright 브라우저 런타임 신호 우회 전략
+각 신호별로 해결 방법을 정리해드릴게요.
+1. window.chrome / chrome.runtime
+javascriptawait page.addInitScript(() => {
+  // chrome 객체 완전히 재구성
+  window.chrome = {
+    app: {
+      isInstalled: false,
+      InstallState: { DISABLED: 'disabled', INSTALLED: 'installed', NOT_INSTALLED: 'not_installed' },
+      RunningState: { CANNOT_RUN: 'cannot_run', READY_TO_RUN: 'ready_to_run', RUNNING: 'running' }
+    },
+    runtime: {
+      OnInstalledReason: { CHROME_UPDATE: 'chrome_update', INSTALL: 'install', SHARED_MODULE_UPDATE: 'shared_module_update', UPDATE: 'update' },
+      OnRestartRequiredReason: { APP_UPDATE: 'app_update', OS_UPDATE: 'os_update', PERIODIC: 'periodic' },
+      PlatformArch: { ARM: 'arm', ARM64: 'arm64', MIPS: 'mips', MIPS64: 'mips64', X86_32: 'x86-32', X86_64: 'x86-64' },
+      PlatformNaclArch: { ARM: 'arm', MIPS: 'mips', MIPS64: 'mips64', X86_32: 'x86-32', X86_64: 'x86-64' },
+      PlatformOs: { ANDROID: 'android', CROS: 'cros', LINUX: 'linux', MAC: 'mac', OPENBSD: 'openbsd', WIN: 'win' },
+      RequestUpdateCheckStatus: { NO_UPDATE: 'no_update', THROTTLED: 'throttled', UPDATE_AVAILABLE: 'update_available' },
+      // 핵심: 빈 함수지만 존재해야 함
+      connect: () => {},
+      sendMessage: () => {},
+    },
+    csi: () => {},
+    loadTimes: () => ({
+      commitLoadTime: Date.now() / 1000 - Math.random() * 3,
+      connectionInfo: 'h2',
+      finishDocumentLoadTime: 0,
+      finishLoadTime: 0,
+      firstPaintAfterLoadTime: 0,
+      firstPaintTime: Date.now() / 1000 - Math.random(),
+      navigationType: 'Other',
+      npnNegotiatedProtocol: 'h2',
+      requestTime: Date.now() / 1000 - Math.random() * 5,
+      startLoadTime: Date.now() / 1000 - Math.random() * 4,
+      wasAlternateProtocolAvailable: false,
+      wasFetchedViaSpdy: true,
+      wasNpnNegotiated: true,
+    }),
+  };
+});
+2. navigator.plugins (삼성 인터넷 타겟이면 비우기)
+javascriptawait page.addInitScript(() => {
+  // 일반 Chrome 기준 실제 플러그인 목록 모사
+  const pluginData = [
+    { name: 'PDF Viewer', filename: 'internal-pdf-viewer', description: 'Portable Document Format' },
+    { name: 'Chrome PDF Viewer', filename: 'internal-pdf-viewer', description: '' },
+    { name: 'Chromium PDF Viewer', filename: 'internal-pdf-viewer', description: '' },
+    { name: 'Microsoft Edge PDF Viewer', filename: 'internal-pdf-viewer', description: '' },
+    { name: 'WebKit built-in PDF', filename: 'internal-pdf-viewer', description: '' },
+  ];
+
+  // PluginArray 프로토타입 유지하면서 덮어쓰기
+  const fakePlugins = Object.create(PluginArray.prototype);
+  pluginData.forEach((p, i) => {
+    const plugin = Object.create(Plugin.prototype);
+    Object.defineProperties(plugin, {
+      name: { value: p.name, enumerable: true },
+      filename: { value: p.filename, enumerable: true },
+      description: { value: p.description, enumerable: true },
+      length: { value: 1 },
+    });
+    fakePlugins[i] = plugin;
+  });
+  Object.defineProperty(fakePlugins, 'length', { value: pluginData.length });
+
+  Object.defineProperty(navigator, 'plugins', {
+    get: () => fakePlugins,
+    configurable: true,
+  });
+});
+3. navigator.permissions.query
+javascriptawait page.addInitScript(() => {
+  const originalQuery = window.navigator.permissions.query.bind(navigator.permissions);
+  navigator.permissions.query = (parameters) => {
+    // 자동화 환경에서 'denied' 반환되는 패턴 차단
+    if (parameters.name === 'notifications') {
+      return Promise.resolve({ state: Notification.permission, onchange: null });
+    }
+    if (parameters.name === 'clipboard-read' || parameters.name === 'clipboard-write') {
+      return Promise.resolve({ state: 'granted', onchange: null });
+    }
+    return originalQuery(parameters);
+  };
+});
+4. WebGL vendor/renderer
+javascriptawait page.addInitScript(() => {
+  const getParameter = WebGLRenderingContext.prototype.getParameter;
+  WebGLRenderingContext.prototype.getParameter = function(parameter) {
+    // UNMASKED_VENDOR_WEBGL
+    if (parameter === 37445) return 'Intel Inc.';
+    // UNMASKED_RENDERER_WEBGL  
+    if (parameter === 37446) return 'Intel Iris OpenGL Engine';
+    return getParameter.call(this, parameter);
+  };
+
+  // WebGL2도 동일하게
+  const getParameter2 = WebGL2RenderingContext.prototype.getParameter;
+  WebGL2RenderingContext.prototype.getParameter = function(parameter) {
+    if (parameter === 37445) return 'Intel Inc.';
+    if (parameter === 37446) return 'Intel Iris OpenGL Engine';
+    return getParameter2.call(this, parameter);
+  };
+});
+5. 마우스 이동 / 입력 타이밍 (핵심)
+reCAPTCHA v3는 행동 패턴을 점수화하기 때문에 가장 중요합니다.
+javascript// 인간다운 마우스 이동 (베지어 곡선)
+async function humanMove(page, fromX, fromY, toX, toY) {
+  const steps = 20 + Math.floor(Math.random() * 15);
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    // 이징 + 약간의 노이즈
+    const eased = t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
+    const noise = (Math.random() - 0.5) * 3;
+    const x = fromX + (toX - fromX) * eased + noise;
+    const y = fromY + (toY - fromY) * eased + noise;
+    await page.mouse.move(x, y);
+    await sleep(8 + Math.random() * 12); // 8~20ms 간격
+  }
+}
+
+// 인간다운 타이핑
+async function humanType(page, selector, text) {
+  await page.click(selector);
+  await sleep(300 + Math.random() * 200);
+  for (const char of text) {
+    await page.type(selector, char, { delay: 50 + Math.random() * 100 });
+    // 가끔 살짝 멈춤 (생각하는 것처럼)
+    if (Math.random() < 0.05) await sleep(300 + Math.random() * 400);
+  }
+}
+
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+6. 종합 컨텍스트 설정
+javascriptconst { chromium } = require('playwright');
+
+const browser = await chromium.launch({
+  headless: true,
+  args: [
+    '--disable-blink-features=AutomationControlled', // 핵심
+    '--no-sandbox',
+    '--disable-setuid-sandbox',
+    '--disable-dev-shm-usage',
+    '--disable-accelerated-2d-canvas',
+    '--no-first-run',
+    '--no-zygote',
+    '--disable-gpu',
+  ],
+});
+
+const context = await browser.newContext({
+  userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+  viewport: { width: 1280, height: 800 },
+  locale: 'ko-KR',
+  timezoneId: 'Asia/Seoul',
+  geolocation: { longitude: 126.9784, latitude: 37.5665 }, // 서울
+  permissions: ['geolocation'],
+  // 헤더도 실제 브라우저처럼
+  extraHTTPHeaders: {
+    'Accept-Language': 'ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7',
+    'Accept-Encoding': 'gzip, deflate, br',
+  },
+});
+
+우선순위 요약
+신호난이도reCAPTCHA v3 영향도window.chrome 재구성중높음마우스/타이핑 패턴중매우 높음--disable-blink-features=AutomationControlled낮높음WebGL vendor낮중간permissions.query낮중간plugins낮낮음
+
+Replit 환경 주의: 헤드리스 서버에서 WebGL이 소프트웨어 렌더러(SwiftShader)로 뜨는 경우가 있어 vendor 패치가 특히 중요합니다. --use-gl=swiftshader 대신 --use-gl=egl 또는 --use-angle=gl 시도해보세요.

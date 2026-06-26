@@ -3,6 +3,7 @@ import { execSync } from "child_process";
 import { logger } from "./logger";
 import { initLocalProxies, getRandomLocalProxy } from "./local-proxy";
 import { initSshTunnel, getSshProxy } from "./ssh-tunnel";
+import { stealthInitScript } from "./stealth";
 
 function findChromiumPath(): string {
   const envPath = process.env.CHROMIUM_PATH || process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
@@ -99,11 +100,15 @@ class BrowserPool {
    *               Pass `null` explicitly to force a direct (no-proxy) connection.
    * @param bypassOverride  Override for the proxy bypass list.
    * @param extraContextOptions  Additional Playwright context options (e.g. viewport, userAgent for mobile).
+   * @param stealth  When true, inject the comprehensive reCAPTCHA-evasion init
+   *                 script (LGU+ only). When false/omitted, only the minimal
+   *                 legacy fingerprint hiding is applied (KT/SKT — do not regress).
    */
   async newContext(
     proxy?: { server: string; username?: string; password?: string } | null,
     bypassOverride?: string | null,
     extraContextOptions?: Record<string, unknown>,
+    stealth?: boolean,
   ): Promise<BrowserContext> {
     const browser = await this.getBrowser();
 
@@ -161,13 +166,20 @@ class BrowserPool {
       ...extraContextOptions,
     });
 
-    // Hide automation fingerprint — runs before every page navigation
-    await context.addInitScript(() => {
-      Object.defineProperty(navigator, "webdriver", { get: () => undefined });
-      // Overwrite the plugins / languages to look like a real Chrome browser
-      Object.defineProperty(navigator, "plugins", { get: () => [1, 2, 3, 4, 5] });
-      Object.defineProperty(navigator, "languages", { get: () => ["ko-KR", "ko", "en-US", "en"] });
-    });
+    // Hide automation fingerprint — runs before every page navigation.
+    if (stealth) {
+      // LGU+ only: comprehensive, coherent desktop-Windows evasion (window.chrome,
+      // realistic PluginArray, permissions.query, WebGL vendor/renderer, platform).
+      await context.addInitScript(stealthInitScript);
+    } else {
+      // KT/SKT legacy minimal hiding — kept verbatim to avoid regressing flows
+      // that currently work.
+      await context.addInitScript(() => {
+        Object.defineProperty(navigator, "webdriver", { get: () => undefined });
+        Object.defineProperty(navigator, "plugins", { get: () => [1, 2, 3, 4, 5] });
+        Object.defineProperty(navigator, "languages", { get: () => ["ko-KR", "ko", "en-US", "en"] });
+      });
+    }
 
     return context;
   }
@@ -183,8 +195,9 @@ class BrowserPool {
     proxy?: { server: string; username?: string; password?: string } | null,
     bypassOverride?: string | null,
     extraContextOptions?: Record<string, unknown>,
+    stealth?: boolean,
   ): Promise<{ page: Page; context: BrowserContext }> {
-    const context = await this.newContext(proxy, bypassOverride, extraContextOptions);
+    const context = await this.newContext(proxy, bypassOverride, extraContextOptions, stealth);
     const page = await context.newPage();
     return { page, context };
   }

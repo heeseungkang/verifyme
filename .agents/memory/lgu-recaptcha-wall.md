@@ -32,6 +32,14 @@ sufficient. This rules out option #2 below as a standalone fix.
 **Ruled out (tested):** headless detection (headful via xvfb also 401), IP rotation
 (proxy exit IP is stable), missing/incomplete form data, AND minting the token from
 a reputable Korean residential-grade gateway IP with Google fully tunnelled.
+ALSO ruled out: full desktop profile (Win UA + Seoul geolocation) + comprehensive
+runtime stealth (window.chrome, realistic PluginArray, permissions.query, WebGL
+ANGLE/Intel UNMASKED vendor/renderer, navigator.platform=Win32, webdriver=false,
+Function.prototype.toString masking) + REAL trusted input (Playwright humanType/
+humanClick/humanMove with eased mouse + per-key delays) → token still minted (~2148
+chars) and SMS POST STILL 401. Client-side stealth + human-like input does NOT raise
+the v3 Enterprise score enough. Confirms the score is server-side/behavioral and not
+beatable from the browser. Do not re-attempt stealth/human-input variants.
 
 **What is fixable in browser automation:** nothing that defeats the wall. Do not
 keep grinding DOM/selector/stealth tweaks — the rejection is server-side scoring.

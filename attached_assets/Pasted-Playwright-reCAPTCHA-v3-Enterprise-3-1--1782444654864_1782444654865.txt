@@ -1,0 +1,164 @@
+Playwright로 reCAPTCHA v3 Enterprise를 우회하려면 브라우저 런타임 신호를 자연스럽게 위장해야 합니다. 현재 상태를 보면 핵심 취약점이 3가지네요:
+1. window.chrome & chrome.runtime 패치
+JavaScript
+// Playwright의 add_init_script로 주입
+await page.addInitScript(() => {
+  // chrome.runtime이 없으면 생성, 있으면 덮어쓰기
+  window.chrome = {
+    runtime: {
+      OnConnect: class {},
+      OnInstalled: class {},
+      OnMessage: class {},
+      sendMessage: () => {},
+      connect: () => ({
+        postMessage: () => {},
+        disconnect: () => {},
+        onMessage: { addListener: () => {}, removeListener: () => {} }
+      }),
+      getManifest: () => ({ manifest_version: 3, name: "Chrome", version: "131.0.6778.86" }),
+      getURL: (path) => `chrome-extension://invalid/${path}`
+    },
+    app: { isInstalled: false, InstallState: { DISABLED: "disabled", INSTALLED: "installed", NOT_INSTALLED: "not_installed" }, RunningState: { CANNOT_RUN: "cannot_run", READY_TO_RUN: "ready_to_run", RUNNING: "running" } },
+    webstore: { onInstallStageChanged: { addListener: () => {} }, onDownloadProgress: { addListener: () => {} } }
+  };
+  
+  // Object.defineProperty로 enumerable/configurable 조작
+  Object.defineProperty(window, 'chrome', {
+    enumerable: true,
+    configurable: true,
+    writable: true
+  });
+});
+2. navigator.plugins 자연스럽게 만들기
+JavaScript
+await page.addInitScript(() => {
+  // 실제 플러그인처럼 보이는 가짜 객체 생성
+  const createFakePlugin = (name, filename, description, version) => ({
+    name, filename, description, version,
+    length: 1,
+    item: () => null,
+    namedItem: () => null
+  });
+  
+  const plugins = [
+    createFakePlugin("Chrome PDF Viewer", "internal-pdf-viewer", "Portable Document Format", "undefined"),
+    createFakePlugin("Widevine Content Decryption Module", "widevinecdmadapter.dll", "Widevine Content Decryption Module", "undefined"),
+    createFakePlugin("Native Client", "internal-nacl-plugin", "Native Client module", "undefined")
+  ];
+  
+  Object.setPrototypeOf(plugins, PluginArray.prototype);
+  plugins.length = 3;
+  plugins.item = function(idx) { return this[idx] || null; };
+  plugins.namedItem = function(name) { return this.find(p => p.name === name) || null; };
+  plugins.refresh = function() {};
+  
+  Object.defineProperty(navigator, 'plugins', {
+    get: () => plugins,
+    enumerable: true,
+    configurable: true
+  });
+});
+3. navigator.permissions.query 자연화
+JavaScript
+await page.addInitScript(() => {
+  const originalQuery = navigator.permissions.query.bind(navigator.permissions);
+  
+  navigator.permissions.query = async (permissionDesc) => {
+    // 자동화 환경에서 특이한 반응을 보이는 권한들만 조작
+    if (permissionDesc.name === 'notifications') {
+      return { state: 'prompt', onchange: null, addEventListener: () => {}, removeEventListener: () => {} };
+    }
+    if (permissionDesc.name === 'midi' || permissionDesc.name === 'midi-sysex') {
+      return { state: 'prompt', onchange: null };
+    }
+    return originalQuery(permissionDesc);
+  };
+});
+4. WebGL Vendor/Renderer 위장
+JavaScript
+await page.addInitScript(() => {
+  const getParameter = WebGLRenderingContext.prototype.getParameter;
+  
+  WebGLRenderingContext.prototype.getParameter = function(parameter) {
+    if (parameter === 37445) return 'Intel Inc.'; // UNMASKED_VENDOR_WEBGL
+    if (parameter === 37446) return 'Intel Iris Xe Graphics'; // UNMASKED_RENDERER_WEBGL
+    return getParameter(parameter);
+  };
+  
+  // WebGL2도 동일하게
+  const getParameter2 = WebGL2RenderingContext.prototype.getParameter;
+  WebGL2RenderingContext.prototype.getParameter = function(parameter) {
+    if (parameter === 37445) return 'Intel Inc.';
+    if (parameter === 37446) return 'Intel Iris Xe Graphics';
+    return getParameter2(parameter);
+  };
+});
+5. 마우스 이동 & 타이밍 (가장 중요)
+JavaScript
+// 입력 시 랜덤 지연 + 자연스러운 마우스 이동
+async function humanLikeFill(page, selector, text) {
+  // 먼저 자연스러운 마우스 이동으로 요소에 hover
+  const box = await page.locator(selector).boundingBox();
+  if (box) {
+    // 베지에 곡선 또는 직선 이동 (랜덤)
+    await page.mouse.move(
+      box.x + box.width / 2 + (Math.random() * 10 - 5),
+      box.y + box.height / 2 + (Math.random() * 10 - 5),
+      { steps: 10 + Math.floor(Math.random() * 15) }
+    );
+  }
+  
+  // 클릭 전 랜덤 지연
+  await page.waitForTimeout(100 + Math.random() * 400);
+  await page.locator(selector).click();
+  
+  // 타이핑 시 랜덤 지연 (개당 30~150ms)
+  for (const char of text) {
+    await page.locator(selector).press(char);
+    await page.waitForTimeout(30 + Math.random() * 120);
+  }
+}
+6. Playwright 실행 시 추가 플래그
+Python
+from playwright.sync_api import sync_playwright
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(
+        headless=False,  # headless=False 권장 (v3는 headless 탐지 강함)
+        args=[
+            '--disable-blink-features=AutomationControlled',
+            '--disable-web-security',
+            '--disable-features=IsolateOrigins,site-per-process',
+            '--disable-site-isolation-trials',
+            # User-Agent는 CDP로 설정 (args보다 안정적)
+        ]
+    )
+    
+    context = browser.new_context(
+        viewport={'width': 1920, 'height': 1080},
+        user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        locale='ko-KR',
+        timezone_id='Asia/Seoul',
+        geolocation={'latitude': 37.5665, 'longitude': 126.9780},
+        permissions=['geolocation'],
+        color_scheme='light',
+        reduced_motion='no-preference',
+    )
+    
+    # CDP로 추가 evasion
+    page = context.new_page()
+    page.evaluate_on_new_document("""
+        // 위의 모든 init script 내용을 여기에도 넣기
+    """)
+핵심 체크포인트
+Table
+항목	해결 여부	우선순위
+navigator.webdriver	✅ 이미 해결	낮음
+window.chrome	위 코드 적용	매우 높음
+navigator.plugins	위 코드 적용	높음
+permissions.query	위 코드 적용	높음
+WebGL 신호	위 코드 적용	중간
+마우스/타이밍	위 코드 적용	매우 높음
+reCAPTCHA v3 Enterprise는 이 모든 신호를 종합적으로 점수화합니다. 특히 chrome.runtime이 노출되면 자동화 환경으로 즉시 분류되고, 마우스 패턴이 없으면 "봇" 점수가 급격히 상승합니다.
+추가로 Replit 환경이라면 IP reputation도 문제가 될 수 있어요. Replit의 공유 IP는 이미 reCAPTCHA 데이터베이스에 노출되어 있을 가능성이 높습니다. 이 경우 프록시(Residential Proxy) 사용을 고려해야 합니다.
+혹시 특정 사이트에서 여전히 막히나요? 그러면 추가로 iframe 내부의 navigator.webdriver나 PerformanceEntry 타이밍 분석 등 더 깊은 evasion이 필요할 수 있습니다.
