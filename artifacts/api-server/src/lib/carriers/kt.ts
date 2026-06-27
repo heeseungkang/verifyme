@@ -16,6 +16,10 @@ import { logger } from "../logger";
 const KT_AUTH_URL = "https://hauth.kt.com/auth/realName/input";
 const NAV_TIMEOUT = 30_000;
 const ACT_TIMEOUT = 15_000;
+/** 셀렉터 폴백 탐색 시 각 후보의 존재 여부를 빠르게 확인하는 짧은 타임아웃 */
+const PROBE_TIMEOUT = 1_500;
+/** confirmOtp 이벤트 기반 대기 최대 시간 */
+const CONFIRM_TIMEOUT = 10_000;
 
 export class KtCarrierError extends Error {
   constructor(
@@ -31,7 +35,7 @@ async function fillField(page: Page, selectorList: string[], value: string): Pro
   for (const sel of selectorList) {
     try {
       const el = page.locator(sel).first();
-      await el.waitFor({ state: "visible", timeout: ACT_TIMEOUT });
+      await el.waitFor({ state: "visible", timeout: PROBE_TIMEOUT });
       await el.fill(value);
       return;
     } catch {
@@ -45,7 +49,7 @@ async function clickButton(page: Page, selectorList: string[]): Promise<void> {
   for (const sel of selectorList) {
     try {
       const el = page.locator(sel).first();
-      await el.waitFor({ state: "visible", timeout: ACT_TIMEOUT });
+      await el.waitFor({ state: "visible", timeout: PROBE_TIMEOUT });
       await el.click();
       return;
     } catch {
@@ -53,6 +57,73 @@ async function clickButton(page: Page, selectorList: string[]): Promise<void> {
     }
   }
   throw new KtCarrierError(`No matching button found: ${selectorList.join(", ")}`, "PAGE_CHANGED");
+}
+
+/**
+ * 확인 버튼 클릭 후 성공/실패 신호를 이벤트 기반으로 대기한다.
+ * 최대 CONFIRM_TIMEOUT(10초) 내에 결과가 나타나면 즉시 반환하고,
+ * 타임아웃 시에는 true를 반환(기존 동작 유지).
+ */
+async function waitForConfirmResult(page: Page): Promise<boolean> {
+  type Signal = "success" | "failure" | "timeout";
+
+  const result = await Promise.race<Signal>([
+    page
+      .waitForFunction(
+        /* browser-context string — avoids dom-lib TS errors */
+        `() => {
+          const t = document.body ? document.body.innerText : "";
+          return t.includes("본인인증이 완료") || t.includes("인증이 완료") ||
+                 t.includes("인증되었습니다") || t.includes("완료되었습니다");
+        }`,
+        undefined,
+        { timeout: CONFIRM_TIMEOUT },
+      )
+      .then(() => "success" as Signal)
+      .catch(() => "timeout" as Signal),
+
+    page
+      .waitForFunction(
+        /* browser-context string — avoids dom-lib TS errors */
+        `() => {
+          const t = document.body ? document.body.innerText : "";
+          const hasErrText = t.includes("인증번호가 올바르지") ||
+                             t.includes("인증번호를 확인") ||
+                             t.includes("일치하지 않습니다");
+          const hasErrEl = !!document.querySelector(".error-msg, .err-msg, [class*='error']");
+          return hasErrText || hasErrEl;
+        }`,
+        undefined,
+        { timeout: CONFIRM_TIMEOUT },
+      )
+      .then(() => "failure" as Signal)
+      .catch(() => "timeout" as Signal),
+  ]);
+
+  if (result === "success") return true;
+  if (result === "failure") return false;
+
+  // 타임아웃: 현재 DOM을 마지막으로 한 번 확인
+  const bodyText = await page.locator("body").innerText().catch(() => "");
+  if (
+    bodyText.includes("본인인증이 완료") ||
+    bodyText.includes("인증이 완료") ||
+    bodyText.includes("인증되었습니다") ||
+    bodyText.includes("완료되었습니다")
+  ) {
+    return true;
+  }
+  if (
+    bodyText.includes("인증번호가 올바르지") ||
+    bodyText.includes("인증번호를 확인") ||
+    bodyText.includes("일치하지 않습니다")
+  ) {
+    return false;
+  }
+  const errorCount = await page.locator(".error-msg, .err-msg, [class*='error']").count();
+  if (errorCount > 0) return false;
+
+  return true;
 }
 
 export const ktAutomation: CarrierAutomation = {
@@ -138,29 +209,6 @@ export const ktAutomation: CarrierAutomation = {
       "#confirmBtn",
     ]);
 
-    await page.waitForTimeout(2_000);
-
-    const bodyText = await page.locator("body").innerText().catch(() => "");
-    if (
-      bodyText.includes("본인인증이 완료") ||
-      bodyText.includes("인증이 완료") ||
-      bodyText.includes("인증되었습니다") ||
-      bodyText.includes("완료되었습니다")
-    ) {
-      return true;
-    }
-    if (
-      bodyText.includes("인증번호가 올바르지") ||
-      bodyText.includes("인증번호를 확인") ||
-      bodyText.includes("일치하지 않습니다")
-    ) {
-      return false;
-    }
-
-    const errorCount = await page.locator(".error-msg, .err-msg, [class*='error']").count();
-    if (errorCount > 0) {
-      return false;
-    }
-    return true;
+    return waitForConfirmResult(page);
   },
 };
