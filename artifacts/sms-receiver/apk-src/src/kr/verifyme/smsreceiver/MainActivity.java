@@ -2,8 +2,10 @@ package kr.verifyme.smsreceiver;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -23,13 +25,23 @@ import javax.crypto.spec.SecretKeySpec;
 
 public class MainActivity extends Activity {
     private static final int SMS_PERM_CODE = 100;
+    private static final int NOTIF_PERM_CODE = 101;
     private static final String PREFS = "sms_receiver_prefs";
+    private static final long LOG_REFRESH_INTERVAL_MS = 2000;
 
     private EditText etWebhookUrl, etSecret;
     private TextView tvStatus, tvLog;
     private SharedPreferences prefs;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+    private final Runnable logRefresher = new Runnable() {
+        @Override
+        public void run() {
+            refreshLog();
+            mainHandler.postDelayed(this, LOG_REFRESH_INTERVAL_MS);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -42,7 +54,6 @@ public class MainActivity extends Activity {
         tvStatus = findViewById(R.id.tvStatus);
         tvLog = findViewById(R.id.tvLog);
 
-        // 저장된 값 불러오기
         etWebhookUrl.setText(prefs.getString("webhook_url", ""));
         etSecret.setText(prefs.getString("webhook_secret", ""));
 
@@ -52,20 +63,25 @@ public class MainActivity extends Activity {
         Button btnTest = findViewById(R.id.btnTest);
         btnTest.setOnClickListener(v -> sendTestWebhook());
 
-        requestSmsPermission();
-        refreshLog();
+        requestPermissions();
+        startForegroundService();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        refreshLog();
+        mainHandler.post(logRefresher);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        mainHandler.removeCallbacks(logRefresher);
     }
 
     private void refreshLog() {
-        String log = prefs.getString("recent_log", "(없음)");
-        if (log.isEmpty()) log = "(없음)";
-        tvLog.setText(log);
+        String log = prefs.getString("recent_log", "");
+        tvLog.setText(log.isEmpty() ? "(수신된 SMS 없음)" : log);
     }
 
     private void saveSettings() {
@@ -77,6 +93,15 @@ public class MainActivity extends Activity {
             .apply();
         Toast.makeText(this, "저장되었습니다", Toast.LENGTH_SHORT).show();
         setStatus("설정 저장됨 — SMS 수신 대기 중", "#E8F5E9");
+    }
+
+    private void startForegroundService() {
+        Intent intent = new Intent(this, SmsForwarderService.class);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(intent);
+        } else {
+            startService(intent);
+        }
     }
 
     private void sendTestWebhook() {
@@ -121,12 +146,18 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
-    private void requestSmsPermission() {
+    private void requestPermissions() {
+        java.util.List<String> needed = new java.util.ArrayList<>();
         if (checkSelfPermission(Manifest.permission.RECEIVE_SMS) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{
-                Manifest.permission.RECEIVE_SMS,
-                Manifest.permission.READ_SMS
-            }, SMS_PERM_CODE);
+            needed.add(Manifest.permission.RECEIVE_SMS);
+            needed.add(Manifest.permission.READ_SMS);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS);
+        }
+        if (!needed.isEmpty()) {
+            requestPermissions(needed.toArray(new String[0]), SMS_PERM_CODE);
         } else {
             setStatus("SMS 권한 허용됨 — 수신 대기 중", "#E8F5E9");
         }
@@ -135,8 +166,16 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         if (requestCode == SMS_PERM_CODE) {
-            boolean granted = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
-            setStatus(granted ? "SMS 권한 허용됨 — 수신 대기 중" : "⚠ SMS 권한 없음 — 수신 불가", granted ? "#E8F5E9" : "#FFEBEE");
+            boolean smsGranted = false;
+            for (int i = 0; i < permissions.length; i++) {
+                if (Manifest.permission.RECEIVE_SMS.equals(permissions[i]) &&
+                    results[i] == PackageManager.PERMISSION_GRANTED) {
+                    smsGranted = true;
+                }
+            }
+            setStatus(smsGranted ? "SMS 권한 허용됨 — 수신 대기 중" : "⚠ SMS 권한 없음 — 수신 불가",
+                      smsGranted ? "#E8F5E9" : "#FFEBEE");
+            if (smsGranted) startForegroundService();
         }
     }
 
