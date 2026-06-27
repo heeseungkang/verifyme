@@ -6,9 +6,10 @@
  *  2. 서버 → { sessionId, targetEmail: "01012345678@verime.kr", code: "A7K2", expiresAt }
  *  3. 사용자가 폰 문자앱에서 수신자를 01012345678@verime.kr, 내용에 A7K2 입력해 문자(SMS) 발송
  *     → 통신사가 자동으로 MMS-to-Email 변환
- *  4. Resend Inbound → POST /v1/email/inbound/resend  (Bearer 토큰)
- *  5. 서버: toPhone + bodyCode → 세션 조회 → 통신사 검증 → verified 업데이트
- *  6. 고객 앱 → GET /v1/verify/email/status/:sessionId → { status: "verified" }
+ *  4. Resend 이메일 수신 → email.received 웹훅 → POST /v1/email/inbound/resend
+ *  5. 서버: email_id → resend.emails.receiving.get() → from/to/text 파싱
+ *  6. toPhone + bodyCode → 세션 조회 → 통신사 검증 → verified 업데이트
+ *  7. 고객 앱 → GET /v1/verify/email/status/:sessionId → { status: "verified" }
  *
  * 수신 이메일 도메인: verime.kr
  * 수신 이메일 형식: {전화번호}@verime.kr  (예: 01012345678@verime.kr)
@@ -23,12 +24,16 @@
 import { Router } from "express";
 import { z } from "zod";
 import crypto from "crypto";
+import { Resend } from "resend";
 import { db, verificationSessionsTable } from "@workspace/db";
 import { eq, and, sql } from "drizzle-orm";
 import { requireApiKey, logUsage, type ApiKeyRequest } from "../middlewares/requireApiKey";
 import { logger } from "../lib/logger";
 
 const router = Router();
+
+/** Resend 클라이언트 (verime.kr 전용 키) */
+const resend = new Resend(process.env.RESEND_VERIME_API_KEY ?? process.env.RESEND_API_KEY);
 
 /** 수신 이메일 도메인 */
 const TARGET_DOMAIN = process.env.EMAIL_TARGET_DOMAIN ?? "verime.kr";
@@ -91,38 +96,24 @@ function generateCode(): string {
 }
 
 /**
- * Cloudflare Worker → 서버 HMAC 서명 검증 (레거시 지원)
+ * 이메일 본문/제목에서 4자리 영숫자 인증코드를 추출한다.
  */
-function verifyInboundSignature(rawBody: string, signature: string): boolean {
-  const secret = process.env.EMAIL_INBOUND_SECRET;
-  if (!secret) {
-    logger.warn("EMAIL_INBOUND_SECRET is not set — inbound signature verification skipped in dev");
-    return process.env.NODE_ENV !== "production";
+function extractCode(subject?: string | null, text?: string | null): string | null {
+  const CODE_RE = /\b([A-HJ-NP-Z2-9]{4})\b/;
+  for (const src of [subject, text]) {
+    if (!src) continue;
+    const m = src.toUpperCase().match(CODE_RE);
+    if (m) return m[1]!;
   }
-  const expected = "sha256=" + crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
-  try {
-    return crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
-  } catch {
-    return false;
-  }
+  return null;
 }
 
 /**
- * Resend Inbound 웹훅 Bearer 토큰 검증
- * Authorization: Bearer <EMAIL_INBOUND_SECRET>
+ * 이메일 주소에서 표시명 제거: "Name <addr@domain>" → "addr@domain"
  */
-function verifyResendBearer(authHeader: string): boolean {
-  const secret = process.env.EMAIL_INBOUND_SECRET;
-  if (!secret) {
-    logger.warn("EMAIL_INBOUND_SECRET not set — Resend bearer skipped in dev");
-    return process.env.NODE_ENV !== "production";
-  }
-  const token = authHeader.replace(/^Bearer\s+/i, "").trim();
-  try {
-    return crypto.timingSafeEqual(Buffer.from(token), Buffer.from(secret));
-  } catch {
-    return false;
-  }
+function cleanEmailAddr(addr: string): string {
+  const m = addr.match(/<([^>]+)>/);
+  return (m ? m[1]! : addr).trim().toLowerCase();
 }
 
 // ---------------------------------------------------------------------------
@@ -134,7 +125,7 @@ async function matchAndVerify(params: {
   toPhone: string;
   bodyCode: string | null | undefined;
   receivedAt?: string;
-}): Promise<{ ok: boolean; reason: string; carrier?: string; phone?: string; sessionId?: string }> {
+}): Promise<{ ok: boolean; reason: string; carrier?: string; phone?: string }> {
   const { from, to, toPhone, bodyCode, receivedAt } = params;
 
   const fromCarrier = detectCarrierFromEmail(from);
@@ -200,21 +191,7 @@ async function matchAndVerify(params: {
   await logUsage(matchedSession.userId, matchedSession.apiKeyId!, "email", "success").catch(() => {});
   logger.info({ sessionId: matchedSession.id, from, carrier: fromCarrier, toPhone }, "Email verification succeeded");
 
-  return { ok: true, reason: "matched", carrier: fromCarrier, phone: toPhone, sessionId: matchedSession.id };
-}
-
-/**
- * 이메일 본문/제목에서 4자리 영숫자 인증코드를 추출한다.
- * 우선순위: subject → text body
- */
-function extractCode(subject?: string, text?: string): string | null {
-  const CODE_RE = /\b([A-Z0-9]{4})\b/;
-  for (const src of [subject, text]) {
-    if (!src) continue;
-    const m = src.toUpperCase().match(CODE_RE);
-    if (m) return m[1]!;
-  }
-  return null;
+  return { ok: true, reason: "matched", carrier: fromCarrier, phone: toPhone };
 }
 
 // ---------------------------------------------------------------------------
@@ -323,47 +300,71 @@ router.get(
 );
 
 // ---------------------------------------------------------------------------
-// POST /v1/email/inbound/resend  ← Resend Inbound 웹훅 (새 경로)
+// POST /v1/email/inbound/resend  ← Resend email.received 웹훅
 // ---------------------------------------------------------------------------
 router.post("/v1/email/inbound/resend", async (req, res) => {
-  // Bearer 토큰 인증 (EMAIL_INBOUND_SECRET)
-  const authHeader = String(req.headers["authorization"] ?? "");
-  if (!verifyResendBearer(authHeader)) {
-    logger.warn({ ip: req.ip }, "Resend inbound bearer verification failed");
-    res.status(401).json({ error: "Unauthorized" });
+  const rawBody = req.rawBody?.toString("utf8") ?? JSON.stringify(req.body);
+  const webhookSecret = process.env.RESEND_WEBHOOK_SECRET;
+
+  // ① Resend 웹훅 서명 검증 (standardwebhooks 기반)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let event: any;
+  if (webhookSecret) {
+    try {
+      event = resend.webhooks.verify({
+        payload: rawBody,
+        headers: {
+          "svix-id":        String(req.headers["svix-id"] ?? ""),
+          "svix-timestamp": String(req.headers["svix-timestamp"] ?? ""),
+          "svix-signature": String(req.headers["svix-signature"] ?? ""),
+        },
+        secret: webhookSecret,
+      });
+    } catch (err) {
+      logger.warn({ ip: req.ip, err }, "Resend webhook signature verification failed");
+      res.status(401).json({ error: "Invalid webhook signature" });
+      return;
+    }
+  } else {
+    // RESEND_WEBHOOK_SECRET 미설정 시 개발 환경에서만 허용
+    if (process.env.NODE_ENV === "production") {
+      logger.error("RESEND_WEBHOOK_SECRET is not set in production");
+      res.status(401).json({ error: "Webhook secret not configured" });
+      return;
+    }
+    event = req.body;
+    logger.warn("Resend webhook signature verification SKIPPED (dev mode)");
+  }
+
+  // ② email.received 이벤트만 처리
+  if (event?.type !== "email.received") {
+    logger.info({ type: event?.type }, "Resend webhook: ignored non-inbound event");
+    res.json({ ok: true, ignored: true });
     return;
   }
 
-  // Resend 웹훅 payload 파싱
-  // 형식 A: { type: "email.received", created_at: "...", data: { from, to, subject, text, html, ... } }
-  // 형식 B: flat { from, to, subject, text, html, ... }
-  const raw = req.body as Record<string, unknown>;
-  const emailData = (raw["data"] as Record<string, unknown>) ?? raw;
+  const emailId: string = event.data?.email_id ?? event.data?.id ?? "";
+  logger.info({ emailId }, "Resend inbound: retrieving email");
 
-  const fromRaw = String(emailData["from"] ?? "");
-  const toRaw   = emailData["to"];
-  const subject = String(emailData["subject"] ?? "");
-  const text    = String(emailData["text"] ?? emailData["body_text"] ?? "");
+  // ③ Resend Receiving API로 전체 이메일 내용 조회
+  const { data: email, error: fetchError } = await resend.emails.receiving.get(emailId);
 
-  // to: 배열 또는 문자열
-  let toAddress = "";
-  if (Array.isArray(toRaw)) {
-    toAddress = String(toRaw[0] ?? "");
-  } else {
-    toAddress = String(toRaw ?? "");
+  if (fetchError || !email) {
+    logger.error({ emailId, fetchError }, "Failed to retrieve inbound email from Resend");
+    res.status(502).json({ error: "Failed to retrieve email from Resend" });
+    return;
   }
 
-  // "Display Name <addr@domain>" 형식 처리
-  const cleanEmail = (addr: string) => {
-    const m = addr.match(/<([^>]+)>/);
-    return m ? m[1]! : addr.trim();
-  };
-  const from = cleanEmail(fromRaw);
-  const to   = cleanEmail(toAddress);
+  // ④ from / to / text 파싱
+  const from = cleanEmailAddr(email.from ?? "");
+  const toRaw = Array.isArray(email.to) ? (email.to[0] ?? "") : (email.to ?? "");
+  const to    = cleanEmailAddr(toRaw);
+  const subject = email.subject ?? "";
+  const text    = email.text ?? "";
 
-  logger.info({ from, to, subject, textPreview: text.slice(0, 80) }, "Resend inbound received");
+  logger.info({ from, to, subject, textPreview: text.slice(0, 80) }, "Resend inbound: email retrieved");
 
-  // 수신 주소에서 전화번호 추출 (예: 01044309113@verime.kr → 01044309113)
+  // ⑤ 수신 주소에서 전화번호 추출 (예: 01044309113@verime.kr → 01044309113)
   const toPhone = extractPhoneFromEmail(to);
   if (!toPhone) {
     logger.warn({ to }, "Cannot extract phone from To address");
@@ -371,10 +372,16 @@ router.post("/v1/email/inbound/resend", async (req, res) => {
     return;
   }
 
-  // 본문/제목에서 코드 추출
+  // ⑥ 본문·제목에서 인증코드 추출 후 세션 매칭
   const bodyCode = extractCode(subject, text);
 
-  const result = await matchAndVerify({ from, to, toPhone, bodyCode, receivedAt: String(raw["created_at"] ?? "") });
+  const result = await matchAndVerify({
+    from,
+    to,
+    toPhone,
+    bodyCode,
+    receivedAt: email.created_at,
+  });
 
   res.json({ matched: result.ok, reason: result.reason, carrier: result.carrier, phone: result.phone });
 });
@@ -386,8 +393,16 @@ router.post("/v1/email/inbound", async (req, res) => {
   const rawBody  = req.rawBody?.toString("utf8") ?? JSON.stringify(req.body);
   const signature = String(req.headers["x-inbound-signature"] ?? "");
 
-  if (!verifyInboundSignature(rawBody, signature)) {
-    logger.warn({ ip: req.ip }, "Email inbound signature verification failed");
+  const secret = process.env.EMAIL_INBOUND_SECRET;
+  let valid = false;
+  if (secret) {
+    const expected = "sha256=" + crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
+    try { valid = crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected)); } catch { valid = false; }
+  } else {
+    valid = process.env.NODE_ENV !== "production";
+  }
+
+  if (!valid) {
     res.status(401).json({ error: "Invalid inbound signature" });
     return;
   }
@@ -399,20 +414,17 @@ router.post("/v1/email/inbound", async (req, res) => {
       toPhone:   z.string().min(9).max(15),
       bodyCode:  z.string().min(1).max(8).nullable().optional(),
       carrier:   z.string(),
-      phone:     z.string().min(9).max(15).optional(),
       subject:   z.string().optional(),
       receivedAt: z.string().datetime().optional(),
     })
     .safeParse(req.body);
 
   if (!parsed.success) {
-    logger.warn({ errors: parsed.error.issues }, "Email inbound invalid payload");
     res.status(400).json({ error: "Invalid inbound payload" });
     return;
   }
 
   const { from, to, toPhone, bodyCode, receivedAt } = parsed.data;
-
   const result = await matchAndVerify({ from, to, toPhone, bodyCode, receivedAt });
   res.json({ matched: result.ok, reason: result.reason, carrier: result.carrier, phone: result.phone });
 });
