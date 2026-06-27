@@ -9,6 +9,7 @@
  */
 
 import { useState, useEffect, useRef, useCallback } from "react";
+import { validateCarrierSelect } from "@/lib/carrier-validation";
 import {
   smsVerifyRequest,
   smsVerifyStatus,
@@ -130,25 +131,6 @@ function toYYMMDD(v: string): string {
   return digits.slice(0, 6);
 }
 
-/**
- * 드롭다운에서 선택된 값을 허용 목록(options)과 대조해 유효한 CarrierCode를 반환한다.
- * 목록에 없는 값이 들어오면(브라우저 자동완성·외부 조작 등) 첫 번째 옵션으로 폴백,
- * 표시값과 제출값의 불일치를 방지한다.
- */
-function pickValidCarrier(
-  raw: string,
-  options: { value: CarrierCode; label: string }[],
-): CarrierCode {
-  const match = options.find((o) => o.value === raw);
-  if (!match) {
-    console.warn(
-      `[carrier-select] "${raw}"은(는) 허용된 통신사 목록에 없습니다. ` +
-      `"${options[0].value}"(으)로 초기화합니다.`,
-    );
-    return options[0].value;
-  }
-  return match.value;
-}
 
 // ---------------------------------------------------------------------------
 // CopyButton
@@ -559,6 +541,7 @@ function AutoCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<
     carrier: "kt" as CarrierCode,
     phone: "",
   });
+  const [carrierMismatch, setCarrierMismatch] = useState<string | null>(null);
 
   const { phase, otp, setOtp, shot, reset, startVerify, confirmOtp } = useCarrierFlow(getAuthHeaders);
 
@@ -576,12 +559,7 @@ function AutoCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<
   };
 
   const handleStart = () => {
-    // 제출 전 마지막 검증: state 값이 허용 목록을 벗어난 경우 드롭다운을 리셋
-    const validCarrier = pickValidCarrier(form.carrier, ALL_CARRIER_OPTIONS);
-    if (validCarrier !== form.carrier) {
-      setForm((f) => ({ ...f, carrier: validCarrier }));
-      return;
-    }
+    if (carrierMismatch) return;
     const digits = form.birthdateDisplay.replace(/[^0-9]/g, "");
     const birthdate = toYYMMDD(digits);
     void startVerify({
@@ -673,9 +651,17 @@ function AutoCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<
               <div className="relative">
                 <select
                   value={form.carrier}
-                  onChange={(e) => setForm((f) => ({ ...f, carrier: pickValidCarrier(e.target.value, ALL_CARRIER_OPTIONS) }))}
+                  onChange={(e) => {
+                    const { code, mismatch } = validateCarrierSelect(
+                      e.target.value,
+                      e.target.selectedOptions[0]?.text ?? "",
+                      ALL_CARRIER_OPTIONS,
+                    );
+                    setCarrierMismatch(mismatch);
+                    setForm((f) => ({ ...f, carrier: code as CarrierCode }));
+                  }}
                   disabled={isBusy}
-                  className="w-full appearance-none rounded-md border border-input bg-background px-3 py-2 text-sm pr-8 focus:outline-none focus:ring-2 focus:ring-ring"
+                  className={`w-full appearance-none rounded-md border bg-background px-3 py-2 text-sm pr-8 focus:outline-none focus:ring-2 focus:ring-ring ${carrierMismatch ? "border-destructive" : "border-input"}`}
                 >
                   {ALL_CARRIER_OPTIONS.map((o) => (
                     <option key={o.value} value={o.value}>{o.label}</option>
@@ -683,6 +669,9 @@ function AutoCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<
                 </select>
                 <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               </div>
+              {carrierMismatch && (
+                <p className="text-xs text-destructive mt-1">{carrierMismatch}</p>
+              )}
             </div>
 
             <div className="space-y-1.5 sm:col-span-2">
@@ -704,6 +693,7 @@ function AutoCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<
                   onClick={handleStart}
                   disabled={
                     isBusy ||
+                    !!carrierMismatch ||
                     !form.name.trim() ||
                     form.birthdateDisplay.replace(/[^0-9]/g, "").length < 6 ||
                     form.phone.length < 10 ||
@@ -752,6 +742,7 @@ function KtCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<st
     carrier: "kt" as CarrierCode,
     phone: "",
   });
+  const [carrierMismatch, setCarrierMismatch] = useState<string | null>(null);
 
   const { phase, otp, setOtp, shot, reset, startVerify, confirmOtp } = useCarrierFlow(getAuthHeaders);
 
@@ -764,11 +755,7 @@ function KtCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<st
     phase.kind !== "idle" && phase.kind !== "error";
 
   const handleStart = () => {
-    const validCarrier = pickValidCarrier(form.carrier, KT_CARRIER_OPTIONS);
-    if (validCarrier !== form.carrier) {
-      setForm((f) => ({ ...f, carrier: validCarrier }));
-      return;
-    }
+    if (carrierMismatch) return;
     void startVerify({
       name: form.name.trim(),
       birthdate: form.birthdate.trim(),
@@ -838,9 +825,17 @@ function KtCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<st
               <div className="relative">
                 <select
                   value={form.carrier}
-                  onChange={(e) => setForm((f) => ({ ...f, carrier: pickValidCarrier(e.target.value, KT_CARRIER_OPTIONS) }))}
+                  onChange={(e) => {
+                    const { code, mismatch } = validateCarrierSelect(
+                      e.target.value,
+                      e.target.selectedOptions[0]?.text ?? "",
+                      KT_CARRIER_OPTIONS,
+                    );
+                    setCarrierMismatch(mismatch);
+                    setForm((f) => ({ ...f, carrier: code as CarrierCode }));
+                  }}
                   disabled={isBusy}
-                  className="w-full appearance-none rounded-md border border-input bg-background px-3 py-2 text-sm pr-8 focus:outline-none focus:ring-2 focus:ring-ring"
+                  className={`w-full appearance-none rounded-md border bg-background px-3 py-2 text-sm pr-8 focus:outline-none focus:ring-2 focus:ring-ring ${carrierMismatch ? "border-destructive" : "border-input"}`}
                 >
                   {KT_CARRIER_OPTIONS.map((o) => (
                     <option key={o.value} value={o.value}>{o.label}</option>
@@ -848,6 +843,9 @@ function KtCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<st
                 </select>
                 <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               </div>
+              {carrierMismatch && (
+                <p className="text-xs text-destructive mt-1">{carrierMismatch}</p>
+              )}
             </div>
 
             <div className="space-y-1.5 sm:col-span-2">
@@ -869,6 +867,7 @@ function KtCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<st
                   onClick={handleStart}
                   disabled={
                     isBusy ||
+                    !!carrierMismatch ||
                     !form.name.trim() ||
                     form.birthdate.length !== 6 ||
                     form.phone.length < 10 ||
@@ -917,6 +916,7 @@ function LguCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<s
     carrier: "lgu_mvno" as CarrierCode,
     phone: "01044309113",
   });
+  const [carrierMismatch, setCarrierMismatch] = useState<string | null>(null);
 
   const { phase, otp, setOtp, shot, reset, startVerify, confirmOtp } = useCarrierFlow(getAuthHeaders);
 
@@ -936,11 +936,7 @@ function LguCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<s
   };
 
   const handleStart = () => {
-    const validCarrier = pickValidCarrier(form.carrier, LGU_CARRIER_OPTIONS);
-    if (validCarrier !== form.carrier) {
-      setForm((f) => ({ ...f, carrier: validCarrier }));
-      return;
-    }
+    if (carrierMismatch) return;
     const digits = form.birthdateDisplay.replace(/[^0-9]/g, "");
     const birthdate = toYYMMDD(digits);
     void startVerify({
@@ -1037,9 +1033,17 @@ function LguCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<s
               <div className="relative">
                 <select
                   value={form.carrier}
-                  onChange={(e) => setForm((f) => ({ ...f, carrier: pickValidCarrier(e.target.value, LGU_CARRIER_OPTIONS) }))}
+                  onChange={(e) => {
+                    const { code, mismatch } = validateCarrierSelect(
+                      e.target.value,
+                      e.target.selectedOptions[0]?.text ?? "",
+                      LGU_CARRIER_OPTIONS,
+                    );
+                    setCarrierMismatch(mismatch);
+                    setForm((f) => ({ ...f, carrier: code as CarrierCode }));
+                  }}
                   disabled={isBusy}
-                  className="w-full appearance-none rounded-md border border-input bg-background px-3 py-2 text-sm pr-8 focus:outline-none focus:ring-2 focus:ring-ring"
+                  className={`w-full appearance-none rounded-md border bg-background px-3 py-2 text-sm pr-8 focus:outline-none focus:ring-2 focus:ring-ring ${carrierMismatch ? "border-destructive" : "border-input"}`}
                 >
                   {LGU_CARRIER_OPTIONS.map((o) => (
                     <option key={o.value} value={o.value}>{o.label}</option>
@@ -1047,6 +1051,9 @@ function LguCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<s
                 </select>
                 <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               </div>
+              {carrierMismatch && (
+                <p className="text-xs text-destructive mt-1">{carrierMismatch}</p>
+              )}
             </div>
 
             {/* 휴대폰 번호 */}
@@ -1069,6 +1076,7 @@ function LguCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<s
                   onClick={handleStart}
                   disabled={
                     isBusy ||
+                    !!carrierMismatch ||
                     !form.name.trim() ||
                     form.birthdateDisplay.replace(/[^0-9]/g, "").length < 6 ||
                     form.phone.length < 10 ||
@@ -1117,6 +1125,7 @@ function SktCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<s
     carrier: "skt" as CarrierCode,
     phone: "01038239113",
   });
+  const [carrierMismatch, setCarrierMismatch] = useState<string | null>(null);
 
   const { phase, otp, setOtp, shot, reset, startVerify, confirmOtp } = useCarrierFlow(getAuthHeaders);
 
@@ -1134,11 +1143,7 @@ function SktCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<s
   };
 
   const handleStart = () => {
-    const validCarrier = pickValidCarrier(form.carrier, SKT_CARRIER_OPTIONS);
-    if (validCarrier !== form.carrier) {
-      setForm((f) => ({ ...f, carrier: validCarrier }));
-      return;
-    }
+    if (carrierMismatch) return;
     const digits = form.birthdateDisplay.replace(/[^0-9]/g, "");
     const birthdate = toYYMMDD(digits);
     void startVerify({
@@ -1235,9 +1240,17 @@ function SktCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<s
               <div className="relative">
                 <select
                   value={form.carrier}
-                  onChange={(e) => setForm((f) => ({ ...f, carrier: pickValidCarrier(e.target.value, SKT_CARRIER_OPTIONS) }))}
+                  onChange={(e) => {
+                    const { code, mismatch } = validateCarrierSelect(
+                      e.target.value,
+                      e.target.selectedOptions[0]?.text ?? "",
+                      SKT_CARRIER_OPTIONS,
+                    );
+                    setCarrierMismatch(mismatch);
+                    setForm((f) => ({ ...f, carrier: code as CarrierCode }));
+                  }}
                   disabled={isBusy}
-                  className="w-full appearance-none rounded-md border border-input bg-background px-3 py-2 text-sm pr-8 focus:outline-none focus:ring-2 focus:ring-ring"
+                  className={`w-full appearance-none rounded-md border bg-background px-3 py-2 text-sm pr-8 focus:outline-none focus:ring-2 focus:ring-ring ${carrierMismatch ? "border-destructive" : "border-input"}`}
                 >
                   {SKT_CARRIER_OPTIONS.map((o) => (
                     <option key={o.value} value={o.value}>{o.label}</option>
@@ -1245,6 +1258,9 @@ function SktCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<s
                 </select>
                 <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               </div>
+              {carrierMismatch && (
+                <p className="text-xs text-destructive mt-1">{carrierMismatch}</p>
+              )}
             </div>
 
             {/* 휴대폰 번호 */}
@@ -1267,6 +1283,7 @@ function SktCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<s
                   onClick={handleStart}
                   disabled={
                     isBusy ||
+                    !!carrierMismatch ||
                     !form.name.trim() ||
                     form.birthdateDisplay.replace(/[^0-9]/g, "").length < 8 ||
                     form.phone.length < 10 ||
