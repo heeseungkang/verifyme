@@ -2,9 +2,9 @@
  * Carrier dispatcher + in-memory live-session store.
  *
  * Primary automations:
- *   kt/kt_mvno   → ktAccountsAutomation  (accounts.kt.com 통합 포털)
- *   skt/skt_mvno → sktMpostAutomation    (mpost.sktelecom.com 공인알림문자 포털, GROQ Vision 캡차)
- *   lgu/lgu_mvno → lguMpostAutomation    (mpost.uplus.co.kr 공인알림문자 포털)
+ *   kt/kt_mvno/skt_mvno/lgu_mvno → ktAccountsAutomation  (accounts.kt.com 통합 포털)
+ *   skt                           → sktMpostAutomation    (mpost.sktelecom.com 공인알림문자 포털, GROQ Vision 캡차)
+ *   lgu                           → lguMpostAutomation    (mpost.uplus.co.kr 공인알림문자 포털)
  *
  * Fallback automations (primary 실패 시):
  *   kt/kt_mvno   → ktAutomation    (hauth.kt.com)
@@ -36,19 +36,20 @@ import { startCapture, setStep, stopCapture } from "../carrier-shots";
 /**
  * Per-carrier primary automations (portal 미지정 시 carrier 코드 기반 기본값).
  *
- *   kt, kt_mvno                → ktAccountsAutomation  (통합 KT 포털)
- *   skt, skt_mvno              → sktMpostAutomation    (SKT 공인알림문자 포털)
- *   lgu, lgu_mvno              → lguMpostAutomation    (LG U+ 공인알림문자 포털)
+ *   kt, kt_mvno, skt_mvno, lgu_mvno → ktAccountsAutomation  (통합 KT 포털)
+ *   skt                             → sktMpostAutomation    (SKT 공인알림문자 포털)
+ *   lgu                             → lguMpostAutomation    (LG U+ 공인알림문자 포털)
  */
 const PRIMARY_AUTOMATIONS: Record<CarrierCode, CarrierAutomation> = {
+  // KT 통합 포털 (accounts.kt.com) — KT 본회선 + 모든 알뜰폰(SKT망/LGU+망 포함)
   kt:       ktAccountsAutomation,
   kt_mvno:  ktAccountsAutomation,
-  // SKT 공인알림문자 포털 (mpost.sktelecom.com) — GROQ Vision 캡차 해결
+  skt_mvno: ktAccountsAutomation,
+  lgu_mvno: ktAccountsAutomation,
+  // SKT 공인알림문자 포털 (mpost.sktelecom.com) — SKT 본회선 전용
   skt:      sktMpostAutomation,
-  skt_mvno: sktMpostAutomation,
-  // LGU+ 공인알림문자 포털 (mpost.uplus.co.kr) — reCAPTCHA 없음, SOCKS5 프록시 사용
+  // LGU+ 공인알림문자 포털 (mpost.uplus.co.kr) — LGU+ 본회선 전용
   lgu:      lguMpostAutomation,
-  lgu_mvno: lguMpostAutomation,
 };
 
 /**
