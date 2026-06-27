@@ -46,3 +46,7 @@ SSH_GATEWAY_KEY_B64 = "LS0tLS1CRUdJTiBPUEVOU1NIIFBSSVZBVEUgS0VZLS0tLS0KYjNCbGJuT
 USE_SSH_TUNNEL = "1"
 
 [userenv.development]
+APP_DOMAIN = "5c9d88a8-835c-4741-9a54-2c30636070ad-00-1tkjpm53usob6.sisko.replit.dev:3000"
+
+[userenv.production]
+APP_DOMAIN = "verifyme.kr"
