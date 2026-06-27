@@ -154,7 +154,10 @@ router.get(
 router.post("/v1/sms/webhook", async (req, res) => {
   // app.ts의 verify 콜백이 보존한 원시 바이트로 HMAC 검증 (byte-exact)
   const rawBody = req.rawBody?.toString("utf8") ?? JSON.stringify(req.body);
-  const signature = String(req.headers["x-webhook-signature"] ?? "");
+  // APK는 "X-Signature" 헤더로 전송 (x-webhook-signature는 구버전 이름)
+  const signature = String(
+    req.headers["x-signature"] ?? req.headers["x-webhook-signature"] ?? ""
+  );
 
   if (!verifyWebhookSignature(rawBody, signature)) {
     logger.warn({ ip: req.ip }, "Webhook signature verification failed");
@@ -166,7 +169,8 @@ router.post("/v1/sms/webhook", async (req, res) => {
     .object({
       from: z.string().min(10).max(20),
       body: z.string().min(1).max(500),
-      receivedAt: z.string().datetime().optional(),
+      // APK는 Unix ms 숫자로 전송; 문자열 ISO도 허용
+      receivedAt: z.union([z.number(), z.string()]).optional(),
     })
     .safeParse(req.body);
 
