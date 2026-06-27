@@ -1,14 +1,16 @@
 ---
-name: Production routing does not reach api-server
-description: Which domains reach the api-server in prod vs dev — webhook only works on the dev URL.
+name: Production routing reaches api-server via /api path
+description: Which domains/paths reach api-server in prod; path-based router; prod runs a stale webhook secret.
 ---
 
 # Production routing for api-server
 
-As of 2026-06-27, **no production domain routes to `api-server`**:
-- `https://verifyme-kr.replit.app/...` → 404 on every path (GET & POST).
-- `https://api.verify.me.kr/...` → returns the **verifyme-web SPA HTML** (200) for all paths, including `/v1/sms/webhook`. It is NOT the API server despite the name.
+The deployment uses Replit's **path-based application router** (each artifact `artifact.toml` has `router = "path"` with `paths`). All custom domains share the same path routing — there is NO per-subdomain routing. So `api.verify.me.kr` is just an alias of the same deployment, not a separate API host.
 
-The only endpoint that actually reaches `api-server` is the **dev URL**: `https://$REPLIT_DEV_DOMAIN/api/v1/sms/webhook` (routes mounted at `/api` for dev and `/` for prod in `api-server/src/app.ts`). Verified end-to-end: valid HMAC → `200 {matched:false,reason:no_session_match}`, bad sig → `401`.
+Path mapping (verified): `/` → verifyme-web SPA; `/api/...` → api-server (paths=["/api"]); `/admin-web/` → admin-web.
 
-**Implication:** anything depending on a reachable webhook (the SMS Receiver APK) must use the dev URL until a stable prod route to `api-server` is set up. Don't trust `verifyme-kr.replit.app` or `api.verify.me.kr` as the API base in prod without re-verifying routing.
+**Reachable webhook in prod:** `https://<stable-domain>/api/v1/sms/webhook` (e.g. `api.verify.me.kr` or `verify.me.kr`). Verified: `/api/healthz` → 200 `{"status":"ok"}`; webhook bad HMAC → 401 JSON from api-server. The `/` mount in `app.ts` is effectively dead in prod because the router sends `/` to verifyme-web, never api-server. Use the `/api` prefix.
+
+**APK default webhook URL** is `https://api.verify.me.kr/api/v1/sms/webhook` (set in `scripts/build-apk.sh`). Do not default to `$REPLIT_DEV_DOMAIN` — it disappears when the workspace sleeps.
+
+**Prod runs a STALE webhook secret.** Secrets are global, but the autoscale deployment snapshots them at publish time. A correctly-signed request using the *current* dev-container `SMS_WEBHOOK_SECRET` returns **200 locally** but **401 in prod** — proof prod was published before the current secret. Any APK rebuild (which bakes the current secret) requires a **re-publish** so prod's runtime secret matches the APK. Without re-publishing, the webhook 401s regardless of routing.

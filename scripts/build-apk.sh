@@ -25,9 +25,12 @@ mkdir -p "$WORK_SRC"
 cp -r "$SRC_DIR/." "$WORK_SRC/"
 
 echo "=== 0. webhook URL/secret 주입 ==="
-# Webhook URL: WEBHOOK_URL 환경변수 우선, 없으면 현재 dev 도메인 사용.
-# (운영 라우팅이 api-server로 연결되면 WEBHOOK_URL을 운영 주소로 지정해 재빌드)
-WEBHOOK_URL="${WEBHOOK_URL:-https://${REPLIT_DEV_DOMAIN}/api/v1/sms/webhook}"
+# Webhook URL: WEBHOOK_URL 환경변수 우선, 없으면 안정 운영 도메인 사용.
+# 운영 라우팅은 path 기반: <stable-domain>/api/v1/... → api-server 로 연결됨
+# (검증: api.verify.me.kr/api/healthz → 200, 잘못된 HMAC → 401).
+# dev 도메인은 워크스페이스가 잠들면 사라지므로 기본값으로 쓰지 않는다.
+DEFAULT_WEBHOOK_URL="https://api.verify.me.kr/api/v1/sms/webhook"
+WEBHOOK_URL="${WEBHOOK_URL:-$DEFAULT_WEBHOOK_URL}"
 URL_ESCAPED=$(printf '%s' "$WEBHOOK_URL" | sed -e 's/[\/&|]/\\&/g')
 find "$WORK_SRC/src" -name "*.java" -exec sed -i "s|__WEBHOOK_URL__|$URL_ESCAPED|g" {} +
 echo "  ✓ Webhook URL 주입: $WEBHOOK_URL"
