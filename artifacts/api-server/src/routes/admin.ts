@@ -201,14 +201,13 @@ router.post("/admin/impersonate/:userId", async (req: AuthRequest, res) => {
 
   // Issue a short-lived token (2 hours) carrying the target user's identity
   // We embed an impersonatedBy field so the main app can show a banner
-  const token = (await import("jsonwebtoken")).default.sign(
+  const token = signToken(
     {
       userId: target.id,
       email: target.email,
       impersonatedBy: req.userEmail,
     },
-    process.env["JWT_SECRET"] ?? "verifyme-dev-secret-DO-NOT-USE-IN-PROD",
-    { expiresIn: "2h" },
+    "2h",
   );
 
   res.json({

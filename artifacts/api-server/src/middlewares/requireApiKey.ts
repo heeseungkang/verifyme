@@ -4,6 +4,15 @@ import { db, apiKeysTable, usersTable, usageLogsTable } from "@workspace/db";
 import { eq, and, sql, count } from "drizzle-orm";
 import { verifyToken } from "../lib/jwt";
 
+/**
+ * 주어진 문자열을 PostgreSQL advisory lock용 53비트 정수로 변환한다.
+ * BigInt 연산으로 해시 전체 범위를 사용하되 Number 안전 범위 내로 자른다.
+ */
+function toLockKey(str: string): number {
+  const hex = createHash("sha256").update(str).digest("hex").slice(0, 14);
+  return Number(BigInt("0x" + hex) % BigInt(Number.MAX_SAFE_INTEGER));
+}
+
 export interface ApiKeyRequest extends Request {
   apiKeyId?: string;
   apiUserId?: string;
@@ -96,21 +105,31 @@ export function requireApiKey(
         const now = new Date();
         const periodStart = new Date(now.getFullYear(), now.getMonth(), 1);
         const plan = BILLING_PLANS[keyRow.planId] ?? BILLING_PLANS["starter"];
-
-        const [usageRow] = await db
-          .select({ cnt: count(usageLogsTable.id) })
-          .from(usageLogsTable)
-          .where(
-            and(
-              eq(usageLogsTable.userId, keyRow.userId),
-              eq(usageLogsTable.method, "carrier"),
-              eq(usageLogsTable.status, "success"),
-              sql`${usageLogsTable.createdAt} >= ${periodStart}`,
-            ),
-          );
-
-        const used = Number(usageRow?.cnt ?? 0);
         const safetyHardCap = plan.includedRequests * 5;
+
+        // Race condition 방지: 동일 userId × 월 조합에 대해 PostgreSQL advisory lock으로
+        // 할당량 체크를 직렬화한다. 이 lock은 체크 완료 직후 해제하고, 실제 인증 처리는
+        // lock 밖에서 비동기로 진행되므로 throughput에 영향을 최소화한다.
+        const lockKey = toLockKey(`quota:${keyRow.userId}:${now.getFullYear()}-${now.getMonth()}`);
+        await db.execute(sql`SELECT pg_advisory_lock(${lockKey})`);
+
+        let used = 0;
+        try {
+          const [usageRow] = await db
+            .select({ cnt: count(usageLogsTable.id) })
+            .from(usageLogsTable)
+            .where(
+              and(
+                eq(usageLogsTable.userId, keyRow.userId),
+                eq(usageLogsTable.method, "carrier"),
+                eq(usageLogsTable.status, "success"),
+                sql`${usageLogsTable.createdAt} >= ${periodStart}`,
+              ),
+            );
+          used = Number(usageRow?.cnt ?? 0);
+        } finally {
+          await db.execute(sql`SELECT pg_advisory_unlock(${lockKey})`);
+        }
 
         if (used >= safetyHardCap) {
           res.status(429).json({

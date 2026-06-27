@@ -12,7 +12,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { db, verificationSessionsTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
 import crypto from "crypto";
 import { requireApiKey, logUsage, type ApiKeyRequest } from "../middlewares/requireApiKey";
 import {
@@ -284,8 +284,17 @@ router.post(
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg === "SESSION_NOT_FOUND") {
+        // 인메모리 세션이 소실된 경우(서버 재기동 등) DB 상태를 failed로 마킹해
+        // 해당 세션이 pending으로 영구 잔류하지 않도록 한다.
+        await db
+          .update(verificationSessionsTable)
+          .set({ status: "failed", metadata: JSON.stringify({ error: "SESSION_LOST", detail: "Server restarted while session was in progress" }) })
+          .where(and(eq(verificationSessionsTable.id, sessionId), eq(verificationSessionsTable.status, "pending")))
+          .catch(() => {});
+        if (req.apiKeyId) await logUsage(req.apiUserId!, req.apiKeyId, "carrier", "failed").catch(() => {});
         res.status(404).json({
           error: "Carrier session not found — server may have restarted. Please start a new verification session.",
+          code: "SESSION_LOST",
         });
         return;
       }
