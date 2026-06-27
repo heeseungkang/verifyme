@@ -2,10 +2,8 @@ package kr.verifyme.smsreceiver;
 
 import android.Manifest;
 import android.app.Activity;
-import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -25,7 +23,6 @@ import javax.crypto.spec.SecretKeySpec;
 
 public class MainActivity extends Activity {
     private static final int SMS_PERM_CODE = 100;
-    private static final int NOTIF_PERM_CODE = 101;
     private static final String PREFS = "sms_receiver_prefs";
     private static final long LOG_REFRESH_INTERVAL_MS = 2000;
 
@@ -79,7 +76,6 @@ public class MainActivity extends Activity {
         btnTest.setOnClickListener(v -> sendTestWebhook());
 
         requestPermissions();
-        startForegroundService();
     }
 
     @Override
@@ -108,15 +104,6 @@ public class MainActivity extends Activity {
             .apply();
         Toast.makeText(this, "저장되었습니다", Toast.LENGTH_SHORT).show();
         setStatus("설정 저장됨 — SMS 수신 대기 중", "#E8F5E9");
-    }
-
-    private void startForegroundService() {
-        Intent intent = new Intent(this, SmsForwarderService.class);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(intent);
-        } else {
-            startService(intent);
-        }
     }
 
     private void sendTestWebhook() {
@@ -167,10 +154,6 @@ public class MainActivity extends Activity {
             needed.add(Manifest.permission.RECEIVE_SMS);
             needed.add(Manifest.permission.READ_SMS);
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            needed.add(Manifest.permission.POST_NOTIFICATIONS);
-        }
         if (!needed.isEmpty()) {
             requestPermissions(needed.toArray(new String[0]), SMS_PERM_CODE);
         } else {
@@ -190,7 +173,6 @@ public class MainActivity extends Activity {
             }
             setStatus(smsGranted ? "SMS 권한 허용됨 — 수신 대기 중" : "⚠ SMS 권한 없음 — 수신 불가",
                       smsGranted ? "#E8F5E9" : "#FFEBEE");
-            if (smsGranted) startForegroundService();
         }
     }
 
