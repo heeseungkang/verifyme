@@ -130,6 +130,26 @@ function toYYMMDD(v: string): string {
   return digits.slice(0, 6);
 }
 
+/**
+ * 드롭다운에서 선택된 값을 허용 목록(options)과 대조해 유효한 CarrierCode를 반환한다.
+ * 목록에 없는 값이 들어오면(브라우저 자동완성·외부 조작 등) 첫 번째 옵션으로 폴백,
+ * 표시값과 제출값의 불일치를 방지한다.
+ */
+function pickValidCarrier(
+  raw: string,
+  options: { value: CarrierCode; label: string }[],
+): CarrierCode {
+  const match = options.find((o) => o.value === raw);
+  if (!match) {
+    console.warn(
+      `[carrier-select] "${raw}"은(는) 허용된 통신사 목록에 없습니다. ` +
+      `"${options[0].value}"(으)로 초기화합니다.`,
+    );
+    return options[0].value;
+  }
+  return match.value;
+}
+
 // ---------------------------------------------------------------------------
 // CopyButton
 // ---------------------------------------------------------------------------
@@ -556,6 +576,12 @@ function AutoCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<
   };
 
   const handleStart = () => {
+    // 제출 전 마지막 검증: state 값이 허용 목록을 벗어난 경우 드롭다운을 리셋
+    const validCarrier = pickValidCarrier(form.carrier, ALL_CARRIER_OPTIONS);
+    if (validCarrier !== form.carrier) {
+      setForm((f) => ({ ...f, carrier: validCarrier }));
+      return;
+    }
     const digits = form.birthdateDisplay.replace(/[^0-9]/g, "");
     const birthdate = toYYMMDD(digits);
     void startVerify({
@@ -647,7 +673,7 @@ function AutoCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<
               <div className="relative">
                 <select
                   value={form.carrier}
-                  onChange={(e) => setForm((f) => ({ ...f, carrier: e.target.value as CarrierCode }))}
+                  onChange={(e) => setForm((f) => ({ ...f, carrier: pickValidCarrier(e.target.value, ALL_CARRIER_OPTIONS) }))}
                   disabled={isBusy}
                   className="w-full appearance-none rounded-md border border-input bg-background px-3 py-2 text-sm pr-8 focus:outline-none focus:ring-2 focus:ring-ring"
                 >
@@ -738,6 +764,11 @@ function KtCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<st
     phase.kind !== "idle" && phase.kind !== "error";
 
   const handleStart = () => {
+    const validCarrier = pickValidCarrier(form.carrier, KT_CARRIER_OPTIONS);
+    if (validCarrier !== form.carrier) {
+      setForm((f) => ({ ...f, carrier: validCarrier }));
+      return;
+    }
     void startVerify({
       name: form.name.trim(),
       birthdate: form.birthdate.trim(),
@@ -807,7 +838,7 @@ function KtCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<st
               <div className="relative">
                 <select
                   value={form.carrier}
-                  onChange={(e) => setForm((f) => ({ ...f, carrier: e.target.value as CarrierCode }))}
+                  onChange={(e) => setForm((f) => ({ ...f, carrier: pickValidCarrier(e.target.value, KT_CARRIER_OPTIONS) }))}
                   disabled={isBusy}
                   className="w-full appearance-none rounded-md border border-input bg-background px-3 py-2 text-sm pr-8 focus:outline-none focus:ring-2 focus:ring-ring"
                 >
@@ -905,6 +936,11 @@ function LguCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<s
   };
 
   const handleStart = () => {
+    const validCarrier = pickValidCarrier(form.carrier, LGU_CARRIER_OPTIONS);
+    if (validCarrier !== form.carrier) {
+      setForm((f) => ({ ...f, carrier: validCarrier }));
+      return;
+    }
     const digits = form.birthdateDisplay.replace(/[^0-9]/g, "");
     const birthdate = toYYMMDD(digits);
     void startVerify({
@@ -1001,7 +1037,7 @@ function LguCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<s
               <div className="relative">
                 <select
                   value={form.carrier}
-                  onChange={(e) => setForm((f) => ({ ...f, carrier: e.target.value as CarrierCode }))}
+                  onChange={(e) => setForm((f) => ({ ...f, carrier: pickValidCarrier(e.target.value, LGU_CARRIER_OPTIONS) }))}
                   disabled={isBusy}
                   className="w-full appearance-none rounded-md border border-input bg-background px-3 py-2 text-sm pr-8 focus:outline-none focus:ring-2 focus:ring-ring"
                 >
@@ -1098,6 +1134,11 @@ function SktCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<s
   };
 
   const handleStart = () => {
+    const validCarrier = pickValidCarrier(form.carrier, SKT_CARRIER_OPTIONS);
+    if (validCarrier !== form.carrier) {
+      setForm((f) => ({ ...f, carrier: validCarrier }));
+      return;
+    }
     const digits = form.birthdateDisplay.replace(/[^0-9]/g, "");
     const birthdate = toYYMMDD(digits);
     void startVerify({
@@ -1194,7 +1235,7 @@ function SktCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<s
               <div className="relative">
                 <select
                   value={form.carrier}
-                  onChange={(e) => setForm((f) => ({ ...f, carrier: e.target.value as CarrierCode }))}
+                  onChange={(e) => setForm((f) => ({ ...f, carrier: pickValidCarrier(e.target.value, SKT_CARRIER_OPTIONS) }))}
                   disabled={isBusy}
                   className="w-full appearance-none rounded-md border border-input bg-background px-3 py-2 text-sm pr-8 focus:outline-none focus:ring-2 focus:ring-ring"
                 >
