@@ -309,11 +309,11 @@ router.post("/v1/email/inbound/resend", async (req, res) => {
       event = resend.webhooks.verify({
         payload: rawBody,
         headers: {
-          "svix-id":        String(req.headers["svix-id"] ?? ""),
-          "svix-timestamp": String(req.headers["svix-timestamp"] ?? ""),
-          "svix-signature": String(req.headers["svix-signature"] ?? ""),
+          id:        String(req.headers["svix-id"] ?? ""),
+          timestamp: String(req.headers["svix-timestamp"] ?? ""),
+          signature: String(req.headers["svix-signature"] ?? ""),
         },
-        secret: webhookSecret,
+        webhookSecret,
       });
     } catch (err) {
       logger.warn({ ip: req.ip, err }, "Resend webhook signature verification failed");
