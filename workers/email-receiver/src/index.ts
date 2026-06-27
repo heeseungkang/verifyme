@@ -1,15 +1,17 @@
 /**
  * Cloudflare Email Worker — Verifyme.kr 이메일 본인인증
  *
- * Cloudflare Email Routing에서 수신 이메일을 처리한다:
+ * verime.kr 도메인으로 수신된 이메일을 처리한다:
  *  1. 발신 주소(from)에서 전화번호·통신사를 추출한다.
- *  2. 수신 주소(to)에서 세션코드를 추출한다. (형식: verify-{8hex}@verifyme.kr)
- *  3. HMAC-SHA256 서명을 생성하고 백엔드 서버 /v1/email/inbound 로 전달한다.
+ *  2. 수신 주소(to)에서 세션코드를 추출한다.
+ *     - 새 형식: {4자리숫자}@verime.kr  (예: 9542@verime.kr)
+ *     - 구 형식: verify-{8hex}@verifyme.kr  (하위 호환)
+ *  3. HMAC-SHA256 서명을 생성하고 백엔드 서버 /api/v1/email/inbound 로 전달한다.
  *
- * 배포: wrangler deploy
- * 환경변수 (wrangler.toml 또는 Cloudflare 대시보드):
- *   BACKEND_URL      — 백엔드 서버 URL (예: https://api.verifyme.kr)
- *   INBOUND_SECRET   — 서버의 EMAIL_INBOUND_SECRET 과 동일한 값
+ * 배포: wrangler deploy --env production
+ * 환경변수 (Cloudflare 대시보드 or wrangler secret):
+ *   BACKEND_URL    — 백엔드 서버 URL (예: https://api.verifyme.kr)
+ *   INBOUND_SECRET — 서버의 EMAIL_INBOUND_SECRET 과 동일한 값
  */
 
 export interface Env {
@@ -50,12 +52,26 @@ function extractPhone(emailAddress: string): string | null {
 
 /**
  * 수신 이메일 주소에서 세션코드를 추출한다.
- * 형식: verify-{8hex}@verifyme.kr → 8자리 hex
+ *
+ * 새 형식: {2-6자리 숫자}@verime.kr → 숫자 문자열 반환
+ *   예: "9542@verime.kr" → "9542"
+ *
+ * 구 형식 (하위 호환): verify-{8hex}@verifyme.kr → 8자리 hex 반환
+ *   예: "verify-a3f9x2k1@verifyme.kr" → "a3f9x2k1"
  */
 function extractSessionCode(toAddress: string): string | null {
   const local = toAddress.split("@")[0] ?? "";
+
+  // 새 형식: 2~6자리 순수 숫자
+  if (/^\d{2,6}$/.test(local)) {
+    return local;
+  }
+
+  // 구 형식: verify-{8hex}
   const match = local.match(/^verify-([0-9a-f]{8})$/i);
-  return match ? match[1]!.toLowerCase() : null;
+  if (match) return match[1]!.toLowerCase();
+
+  return null;
 }
 
 /**
@@ -104,13 +120,15 @@ export default {
       return;
     }
 
-    // 3. 수신 주소에서 세션코드 추출
+    // 3. 수신 주소에서 세션코드 추출 (새 형식 우선, 구 형식 폴백)
     const sessionCode = extractSessionCode(to);
     if (!sessionCode) {
       console.warn(`[email-receiver] Invalid To address format: ${to}`);
       message.setReject("Invalid verification address format");
       return;
     }
+
+    console.log(`[email-receiver] from=${from} to=${to} sessionCode=${sessionCode} carrier=${carrier}`);
 
     // 4. 백엔드 서버로 전달
     const payloadObj = {

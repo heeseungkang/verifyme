@@ -3,16 +3,22 @@
  *
  * 동작 흐름:
  *  1. 고객 앱 → POST /v1/verify/email/request { phone: "01012345678" }
- *  2. 서버 → { sessionId, targetEmail: "verify-{code}@verifyme.kr", carrier, expiresAt, message }
- *  3. 사용자가 통신사 이메일(01012345678@7.co.kr 등)에서 verify-{code}@verifyme.kr 로 이메일 발송
- *  4. Cloudflare Email Worker → POST /v1/email/inbound { from, to, sessionCode, carrier, receivedAt } + HMAC
+ *  2. 서버 → { sessionId, targetEmail: "9542@verime.kr", expiresAt, ... }
+ *  3. 사용자가 폰 문자앱에서 수신자를 9542@verime.kr 로 입력해 문자(SMS) 발송
+ *     → 통신사가 자동으로 MMS-to-Email 변환 (발신: 01012345678@7.co.kr 등)
+ *  4. Cloudflare Email Worker → POST /v1/email/inbound { from, to, sessionCode, ... } + HMAC
  *  5. 서버: 세션코드 → 세션 조회 → 발신번호·통신사 검증 → verified 업데이트
  *  6. 고객 앱 → GET /v1/verify/email/status/:sessionId → { status: "verified" }
  *
- * 통신사 이메일 도메인:
+ * 수신 이메일 도메인: verime.kr  (짧은 코드 @ 짧은 도메인)
+ * 세션 코드 형식: 4자리 숫자 (예: 9542@verime.kr)
+ *
+ * 통신사 발신 이메일 도메인:
  *  SK Telecom: 7.co.kr, vmms.nate.com, sktmlms.co.kr
- *  LG U+:      mmsmail.uplus.co.kr
- *  KT:         ktfmms.magicn.com, lge.co.kr
+ *  SK MVNO:    freemms.co.kr
+ *  LG U+:      mmsmail.uplus.co.kr, mmsmailnxxx.uplus.co.kr
+ *  KT:         ktfmms.magicn.com
+ *  KT MVNO:    lge.co.kr
  */
 
 import { Router } from "express";
@@ -25,8 +31,8 @@ import { logger } from "../lib/logger";
 
 const router = Router();
 
-/** 수신 이메일 도메인 (@verifyme.kr) */
-const TARGET_DOMAIN = process.env.EMAIL_TARGET_DOMAIN ?? "verifyme.kr";
+/** 수신 이메일 도메인 — 짧은 숫자코드를 받는 도메인 */
+const TARGET_DOMAIN = process.env.EMAIL_TARGET_DOMAIN ?? "verime.kr";
 
 /** 세션 TTL: 15분 */
 const SESSION_TTL_MS = 15 * 60 * 1000;
@@ -41,7 +47,7 @@ export const CARRIER_EMAIL_DOMAINS: Record<string, string> = {
   "sktmlms.co.kr":   "skt",
   "freemms.co.kr":   "skt_mvno",
   // LG U+
-  "mmsmail.uplus.co.kr": "lgu",
+  "mmsmail.uplus.co.kr":     "lgu",
   "mmsmailnxxx.uplus.co.kr": "lgu",
   // KT (및 KT 계열 MVNO)
   "ktfmms.magicn.com": "kt",
@@ -72,11 +78,11 @@ export function extractPhoneFromEmail(email: string): string | null {
 }
 
 /**
- * 세션코드로 사용할 8자리 hex 문자열을 생성한다.
- * targetEmail: verify-{code}@verifyme.kr
+ * 4자리 숫자 세션코드 생성 (1000–9999)
+ * targetEmail 형식: {code}@verime.kr  (예: 9542@verime.kr)
  */
 function generateSessionCode(): string {
-  return crypto.randomBytes(4).toString("hex");
+  return String(Math.floor(Math.random() * 9000) + 1000);
 }
 
 /**
@@ -118,7 +124,8 @@ router.post("/v1/verify/email/request", requireApiKey("email"), async (req: ApiK
   const sessionCode = generateSessionCode();
   const sessionId = crypto.randomUUID();
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
-  const targetEmail = `verify-${sessionCode}@${TARGET_DOMAIN}`;
+  // 짧은 숫자코드 형식: 9542@verime.kr
+  const targetEmail = `${sessionCode}@${TARGET_DOMAIN}`;
 
   await db.insert(verificationSessionsTable).values({
     id: sessionId,
@@ -133,26 +140,25 @@ router.post("/v1/verify/email/request", requireApiKey("email"), async (req: ApiK
 
   logger.info({ sessionId, phone: phone.slice(-4), targetEmail }, "Email verification session created");
 
-  const carrierHints = Object.entries(CARRIER_EMAIL_DOMAINS)
-    .filter(([, v]) => ["skt", "lgu", "kt"].includes(v))
-    .map(([domain]) => `${phone}@${domain}`)
-    .slice(0, 3);
-
   res.status(201).json({
     sessionId,
     targetEmail,
     expiresAt: expiresAt.toISOString(),
-    carrierEmailExamples: carrierHints,
+    carrierEmailExamples: [
+      `${phone}@7.co.kr`,
+      `${phone}@mmsmail.uplus.co.kr`,
+      `${phone}@ktfmms.magicn.com`,
+    ],
     message:
-      `통신사 이메일 앱에서 ${targetEmail} 으로 이메일을 발송해 주세요.\n` +
-      `(SK: ${phone}@7.co.kr, LG: ${phone}@mmsmail.uplus.co.kr, KT: ${phone}@ktfmms.magicn.com)`,
+      `문자 앱에서 수신자를 ${targetEmail} 로 설정해 전송하면 통신사가 자동으로 이메일로 변환합니다.\n` +
+      `(SK 발신: ${phone}@7.co.kr, LG: ${phone}@mmsmail.uplus.co.kr, KT: ${phone}@ktfmms.magicn.com)`,
     instructions: {
       ko:
-        `휴대폰 이메일 앱을 열고 수신자를 "${targetEmail}"로 설정한 후 빈 이메일을 발송하세요.` +
-        " 발신 주소는 통신사에서 자동으로 설정됩니다.",
+        `폰 문자 앱(SMS/MMS)을 열고 수신자를 "${targetEmail}"로 입력한 뒤 내용 없이 발송하세요.` +
+        " 통신사가 자동으로 이메일로 변환해 발송하며, 발신 주소로 통신사를 확인합니다.",
       en:
-        `Open your carrier email app and send an empty email to "${targetEmail}".` +
-        " The sender address will be set automatically by your carrier.",
+        `Open your phone's messaging app, set the recipient to "${targetEmail}", and send an empty message.` +
+        " Your carrier automatically converts SMS to email using your carrier email address.",
     },
   });
 });
@@ -226,7 +232,9 @@ router.post("/v1/email/inbound", async (req, res) => {
     .object({
       from: z.string().email(),
       to: z.string().email(),
-      sessionCode: z.string().length(8),
+      // 새 형식: 4자리 숫자 (예: "9542")
+      // 구 형식: 8자리 hex (예: "a3f9x2k1") — 하위 호환성 유지
+      sessionCode: z.string().min(2).max(8),
       subject: z.string().optional(),
       receivedAt: z.string().datetime().optional(),
     })
@@ -239,7 +247,7 @@ router.post("/v1/email/inbound", async (req, res) => {
 
   const { from, to, sessionCode, receivedAt } = parsed.data;
 
-  // 통신사 화이트리스트 검증 (carrier 체크가 phone 추출보다 먼저 이뤄져야 403이 올바르게 반환됨)
+  // 통신사 화이트리스트 검증
   const fromCarrier = detectCarrierFromEmail(from);
   if (!fromCarrier) {
     logger.warn({ from }, "Sender domain not in carrier whitelist — rejected");
@@ -256,7 +264,6 @@ router.post("/v1/email/inbound", async (req, res) => {
   }
 
   // 세션코드로 pending 세션 조회 (JSON 메타데이터 내 sessionCode 매칭)
-  // 가장 최근 세션 하나만 처리 (중복 수신 방지)
   const now = new Date();
   const sessions = await db
     .select()

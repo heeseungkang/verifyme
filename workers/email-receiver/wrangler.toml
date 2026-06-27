@@ -4,9 +4,11 @@ compatibility_date = "2024-09-23"
 compatibility_flags = ["nodejs_compat"]
 
 # Email Routing 핸들러 활성화
+# verime.kr 도메인의 Catch-all 라우팅 → 이 Worker로 전달
+
 [env.production]
 vars = { BACKEND_URL = "https://api.verifyme.kr" }
-# INBOUND_SECRET 은 `wrangler secret put INBOUND_SECRET` 으로 설정
+# INBOUND_SECRET 은 `wrangler secret put INBOUND_SECRET --env production` 으로 설정
 
 [env.staging]
 vars = { BACKEND_URL = "https://staging-api.verifyme.kr" }

@@ -1330,36 +1330,57 @@ function EmailTestPanel({
       {phase.kind === "polling" && phase.emailInfo && (
         <div className="rounded-lg border border-border bg-muted/30 p-4 space-y-4">
           <StatusBadge phase={phase} expiresAt={phase.expiresAt} />
+
+          {/* 발송 대상 주소 */}
           <div className="space-y-1">
-            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">이메일 수신 주소</p>
+            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">문자 수신자 주소</p>
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-mono text-base font-semibold text-primary break-all">{phase.emailInfo.targetEmail}</span>
+              <span className="font-mono text-lg font-bold text-primary break-all">{phase.emailInfo.targetEmail}</span>
               <CopyButton text={phase.emailInfo.targetEmail} />
             </div>
           </div>
-          {phase.emailInfo.carrierEmailExamples.length > 0 && (
-            <div className="rounded-md bg-background border border-border p-3 space-y-2">
-              <p className="text-xs text-muted-foreground font-medium">통신사별 발신 주소 예시</p>
+
+          {/* 발송 안내 */}
+          <div className="rounded-md bg-background border border-border p-3 space-y-3">
+            <div className="flex items-start gap-2">
+              <span className="flex-shrink-0 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground text-[10px] font-bold mt-0.5">1</span>
+              <p className="text-sm text-foreground">
+                폰 <span className="font-semibold">문자앱(SMS/MMS)</span>을 열어 주세요.
+              </p>
+            </div>
+            <div className="flex items-start gap-2">
+              <span className="flex-shrink-0 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground text-[10px] font-bold mt-0.5">2</span>
+              <p className="text-sm text-foreground">
+                수신자를{" "}
+                <span className="font-mono font-semibold text-primary">{phase.emailInfo.targetEmail}</span>
+                으로 입력하고, 내용 없이 전송하세요.
+              </p>
+            </div>
+            <div className="flex items-start gap-2">
+              <span className="flex-shrink-0 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground text-[10px] font-bold mt-0.5">3</span>
+              <p className="text-sm text-foreground">
+                통신사가 자동으로 이메일로 변환해 발송합니다.<br />
+                <span className="text-xs text-muted-foreground">발신 주소(통신사 이메일)로 통신사를 확인합니다.</span>
+              </p>
+            </div>
+            <div className="pt-1 border-t border-border">
+              <p className="text-xs text-muted-foreground font-medium mb-1">통신사별 자동 발신 주소 예시</p>
               {[
                 { label: "SK", example: phone + "@7.co.kr" },
                 { label: "LG", example: phone + "@mmsmail.uplus.co.kr" },
                 { label: "KT", example: phone + "@ktfmms.magicn.com" },
               ].map(({ label, example }) => (
-                <div key={label} className="flex items-center gap-2 text-sm">
+                <div key={label} className="flex items-center gap-2">
                   <span className="w-8 text-xs font-bold text-muted-foreground">{label}</span>
                   <span className="font-mono text-xs text-foreground">{example}</span>
                 </div>
               ))}
-              <p className="text-xs text-muted-foreground mt-2">
-                수신자를{" "}
-                <span className="font-mono font-medium text-foreground">{phase.emailInfo.targetEmail}</span>
-                으로 설정하고 빈 이메일을 발송하세요.
-              </p>
             </div>
-          )}
+          </div>
+
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <Loader2 className="h-3 w-3 animate-spin flex-shrink-0" />
-            이메일 수신을 2초 간격으로 확인 중입니다...
+            수신 대기 중 (2초 간격으로 확인)...
           </div>
         </div>
       )}
