@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SMS 수신기</string>
+    <string name="webhook_url_hint">Webhook URL (https://...)</string>
+    <string name="secret_hint">서명 시크릿 키</string>
+    <string name="btn_save">저장</string>
+    <string name="btn_test">테스트 전송</string>
+    <string name="status_idle">대기 중 — SMS 수신 시 자동 전송됩니다</string>
+    <string name="perm_rationale">SMS 수신 권한이 필요합니다</string>
+</resources>

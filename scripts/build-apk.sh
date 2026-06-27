@@ -1,74 +1,69 @@
 #!/usr/bin/env bash
-# ============================================================
-# build-apk.sh — SMS Receiver Android APK 로컬 빌드
-# Expo 계정 불필요. JDK 17 + Android SDK만 사용.
-# ============================================================
-set -euo pipefail
+# SMS Receiver APK 빌드 스크립트
+# Gradle/NDK/EAS 불필요 — javac + aapt2 + d8 + apksigner 직접 사용
+# 디스크 사용량: 수십MB (vs Gradle 방식 2-4GB)
+set -e
+export JAVA_TOOL_OPTIONS="-XX:-UsePerfData"
 
-WORKSPACE_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SMS_DIR="$WORKSPACE_ROOT/artifacts/sms-receiver"
-ANDROID_SDK_DIR="$HOME/android-sdk"
-CMDLINE_TOOLS_VERSION="11076708"
-CMDLINE_TOOLS_URL="https://dl.google.com/android/repository/commandlinetools-linux-${CMDLINE_TOOLS_VERSION}_latest.zip"
+ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
+BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
+PLATFORM_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
+PROJECT_DIR="/tmp/sms-apk-build"
+OUT_DIR="$PROJECT_DIR/build"
+WORKSPACE_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+SRC_DIR="$WORKSPACE_DIR/artifacts/sms-receiver/apk-src"
+DEST_APK="$WORKSPACE_DIR/artifacts/sms-receiver/sms-receiver.apk"
 
-echo "==> [1/5] Java 확인"
-java -version
+# 빌드 소스는 apk-src/ 디렉토리에서 읽음
+rm -rf "$OUT_DIR"
+mkdir -p "$OUT_DIR/classes" "$OUT_DIR/res-compiled" "$OUT_DIR/gen"
 
-echo ""
-echo "==> [2/5] Android SDK 설정"
-if [ ! -d "$ANDROID_SDK_DIR/cmdline-tools/latest/bin" ]; then
-  echo "  Android command-line tools 다운로드 중 (~130MB)..."
-  mkdir -p /tmp/android-setup
-  curl -L --progress-bar "$CMDLINE_TOOLS_URL" -o /tmp/android-setup/cmdline-tools.zip
-  mkdir -p "$ANDROID_SDK_DIR/cmdline-tools"
-  unzip -q /tmp/android-setup/cmdline-tools.zip -d /tmp/android-setup/
-  mv /tmp/android-setup/cmdline-tools "$ANDROID_SDK_DIR/cmdline-tools/latest"
-  rm -rf /tmp/android-setup
-  echo "  다운로드 완료"
-else
-  echo "  cmdline-tools 이미 존재, 건너뜀"
+echo "=== 1. 리소스 컴파일 ==="
+"$BUILD_TOOLS/aapt2" compile --dir "$SRC_DIR/res" -o "$OUT_DIR/res-compiled/"
+
+echo "=== 2. APK 링크 + R.java 생성 ==="
+"$BUILD_TOOLS/aapt2" link \
+  -o "$OUT_DIR/app-unsigned.apk" \
+  --manifest "$SRC_DIR/AndroidManifest.xml" \
+  -I "$PLATFORM_JAR" \
+  --java "$OUT_DIR/gen" \
+  $OUT_DIR/res-compiled/*.flat
+
+echo "=== 3. Java 컴파일 ==="
+javac -source 8 -target 8 -classpath "$PLATFORM_JAR" \
+  -d "$OUT_DIR/classes" \
+  $(find "$SRC_DIR/src" -name "*.java") \
+  $(find "$OUT_DIR/gen" -name "*.java")
+
+echo "=== 4. DEX 변환 ==="
+"$BUILD_TOOLS/d8" \
+  --output "$OUT_DIR/" \
+  --lib "$PLATFORM_JAR" \
+  $(find "$OUT_DIR/classes" -name "*.class")
+
+echo "=== 5. DEX → APK 삽입 ==="
+cp "$OUT_DIR/app-unsigned.apk" "$OUT_DIR/app-with-dex.apk"
+cd "$OUT_DIR" && jar uf app-with-dex.apk classes.dex && cd "$WORKSPACE_DIR"
+
+echo "=== 6. 키스토어 생성 (최초 1회) ==="
+KEYSTORE="$WORKSPACE_DIR/artifacts/sms-receiver/debug.keystore"
+if [ ! -f "$KEYSTORE" ]; then
+  keytool -genkey -v \
+    -keystore "$KEYSTORE" \
+    -alias androiddebugkey \
+    -keyalg RSA -keysize 2048 -validity 10000 \
+    -storepass android -keypass android \
+    -dname "CN=VerifyMe,O=VerifyMe,C=KR"
 fi
 
-export ANDROID_HOME="$ANDROID_SDK_DIR"
-export ANDROID_SDK_ROOT="$ANDROID_SDK_DIR"
-export PATH="$PATH:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools"
-
-if [ ! -d "$ANDROID_SDK_DIR/build-tools/34.0.0" ]; then
-  echo "  SDK 라이선스 동의 및 컴포넌트 설치 중..."
-  yes | sdkmanager --licenses > /dev/null 2>&1 || true
-  sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
-  echo "  SDK 설치 완료"
-else
-  echo "  SDK 컴포넌트 이미 설치됨, 건너뜀"
-fi
+echo "=== 7. APK 서명 ==="
+"$BUILD_TOOLS/apksigner" sign \
+  --ks "$KEYSTORE" \
+  --ks-pass pass:android \
+  --key-pass pass:android \
+  --out "$DEST_APK" \
+  "$OUT_DIR/app-with-dex.apk"
 
 echo ""
-echo "==> [3/5] expo prebuild (네이티브 Android 프로젝트 생성)"
-cd "$SMS_DIR"
-EXPO_NO_TELEMETRY=1 pnpm exec expo prebuild --platform android --no-install --clean 2>&1
-
-echo ""
-echo "==> [4/5] Gradle로 APK 빌드 (debug)"
-cd "$SMS_DIR/android"
-chmod +x gradlew
-ANDROID_HOME="$ANDROID_SDK_DIR" JAVA_HOME="$(dirname $(dirname $(readlink -f $(which java))))" \
-  ./gradlew assembleDebug --no-daemon 2>&1
-
-echo ""
-echo "==> [5/5] APK 복사"
-APK_SRC="$SMS_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
-APK_DEST="$SMS_DIR/sms-receiver.apk"
-cp "$APK_SRC" "$APK_DEST"
-
-SIZE=$(du -sh "$APK_DEST" | cut -f1)
-echo ""
-echo "======================================================"
-echo "  빌드 완료!"
-echo "  파일: $APK_DEST"
-echo "  크기: $SIZE"
-echo "======================================================"
-echo ""
-echo "다음 단계:"
-echo "  - 폰 브라우저에서 아래 URL 열어 설치:"
-echo "  - https://api.verify.me.kr/api/v1/sms-receiver.apk"
-echo "  - (개발 중) 또는 어드민 대시보드 > SMS 수신기 APK 페이지에서 다운로드"
+echo "✅ 빌드 완료: $DEST_APK"
+ls -lh "$DEST_APK"
