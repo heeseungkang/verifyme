@@ -29,6 +29,10 @@ public class MainActivity extends Activity {
     private static final String PREFS = "sms_receiver_prefs";
     private static final long LOG_REFRESH_INTERVAL_MS = 2000;
 
+    /** 기본 webhook 설정 — 빌드 시 URL/secret이 주입된다. */
+    private static final String DEFAULT_WEBHOOK_URL = "__WEBHOOK_URL__";
+    private static final String DEFAULT_WEBHOOK_SECRET = "__WEBHOOK_SECRET__";
+
     private EditText etWebhookUrl, etSecret;
     private TextView tvStatus, tvLog;
     private SharedPreferences prefs;
@@ -49,13 +53,24 @@ public class MainActivity extends Activity {
         setContentView(R.layout.activity_main);
 
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+
+        // 최초 실행 시 기본 webhook 설정을 prefs에 자동 저장한다.
+        // 사용자가 "저장" 버튼을 누르지 않아도 BroadcastReceiver가 URL/secret을
+        // 즉시 읽을 수 있어, 설정 누락으로 SMS가 조용히 버려지는 문제를 막는다.
+        if (prefs.getString("webhook_url", "").isEmpty()) {
+            prefs.edit()
+                .putString("webhook_url", DEFAULT_WEBHOOK_URL)
+                .putString("webhook_secret", DEFAULT_WEBHOOK_SECRET)
+                .apply();
+        }
+
         etWebhookUrl = findViewById(R.id.etWebhookUrl);
         etSecret = findViewById(R.id.etSecret);
         tvStatus = findViewById(R.id.tvStatus);
         tvLog = findViewById(R.id.tvLog);
 
-        etWebhookUrl.setText(prefs.getString("webhook_url", ""));
-        etSecret.setText(prefs.getString("webhook_secret", ""));
+        etWebhookUrl.setText(prefs.getString("webhook_url", DEFAULT_WEBHOOK_URL));
+        etSecret.setText(prefs.getString("webhook_secret", DEFAULT_WEBHOOK_SECRET));
 
         Button btnSave = findViewById(R.id.btnSave);
         btnSave.setOnClickListener(v -> saveSettings());

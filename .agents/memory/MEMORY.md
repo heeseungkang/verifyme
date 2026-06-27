@@ -1,4 +1,6 @@
 - [Orval codegen duplicate export fix](orval-codegen-fix.md) — codegen script must patch api-zod/src/index.ts after orval runs to avoid TS2308 ambiguity.
+- [SMS Receiver APK build](sms-receiver-apk-build.md) — installed APK is the pure-Java apk-src build (not Expo); build via scripts/build-apk.sh using local $HOME/android-sdk.
+- [Prod routing misses api-server](prod-routing-api-server.md) — only the dev URL reaches the SMS webhook; verifyme-kr.replit.app 404s and api.verify.me.kr serves the web SPA.
 - [LGU+ reCAPTCHA wall](lgu-recaptcha-wall.md) — LGU+ SMS step blocked by reCAPTCHA v3 (401); KR-IP/proxy ruled out (score is behavioral); only official-API/captcha-service remain.
 - [KT/carrier reCAPTCHA proxy bypass](kt-recaptcha-proxy-bypass.md) — SOCKS5 proxy can't tunnel Google reCAPTCHA; must bypass google/gstatic/recaptcha.net or carrier OTP send fails.
 - [Chromium SOCKS5 auth workaround](chromium-socks5-auth.md) — Chromium can't do SOCKS5 auth; route it through a local proxy-chain HTTP forwarder over the authed SOCKS5 upstream.
