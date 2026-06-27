@@ -178,11 +178,12 @@ export async function startCarrierVerification(
       "Primary automation failed — falling back to carrier-specific page",
     );
 
-    // ── 중간 단계: portal override가 있을 때는 캐리어 전용 primary를 먼저 시도 ──
-    // 예: portal=kt + carrier=lgu_mvno → KT 포털 실패 → lguMpostAutomation (reCAPTCHA 없음) → lguAutomation
-    // portal=kt + carrier=skt → KT 포털 실패 → sktMpostAutomation → sktAutomation
+    // ── 중간 단계: portal=kt 일 때는 mpost 포털로 라우팅하지 않는다 ──────────
+    // portal=kt 지정 시에는 accounts.kt.com 에서만 인증. 실패해도 mpost
+    // (sktMpostAutomation / lguMpostAutomation) 로 넘기지 않는다.
+    // portal 미지정(skt/lgu 탭 포함) 시에는 캐리어 전용 primary를 먼저 시도한다.
     let dispatched = false;
-    if (params.portal) {
+    if (params.portal && params.portal !== "kt") {
       const carrierPrimary = PRIMARY_AUTOMATIONS[params.carrier];
       if (carrierPrimary !== primaryAutomation) {
         try {
