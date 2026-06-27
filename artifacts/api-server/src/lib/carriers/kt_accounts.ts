@@ -197,14 +197,20 @@ async function clickButton(page: Page, selectors: string[]): Promise<void> {
  * custom dropdown component. Strategy:
  *   1. Set the native select value via page.evaluate (bypasses visibility) and
  *      dispatch synthetic events — the fastest path when React listens to DOM.
+ *      After setting, verify the visible trigger text updated; if not, the React
+ *      component ignored the event and we skip straight to the click fallback.
  *   2. Click the visible custom dropdown trigger and pick the option by text.
+ *      Option items are searched in priority order:
+ *        a. `div[id^='carrier-option']` — confirmed KT portal DOM pattern
+ *        b. `[id*='carrier-option'] div` — inner div variant (Playwright recording)
+ *        c. `li`, `[role='option']`, `a` — generic fallbacks
  */
 async function selectCarrier(page: Page, carrier: CarrierCode): Promise<void> {
   const nativeValue = CARRIER_VALUES[carrier];
   const targetTexts = CARRIER_OPTION_TEXTS[carrier];
 
   // 1. Set value on the hidden native <select> via evaluate
-  const ok = await page.evaluate(
+  const nativeOk = await page.evaluate(
     ({ v, ts }) => {
       const sel = document.querySelector("select") as HTMLSelectElement | null;
       if (!sel) return false;
@@ -228,15 +234,44 @@ async function selectCarrier(page: Page, carrier: CarrierCode): Promise<void> {
     { v: nativeValue, ts: targetTexts },
   );
 
-  if (ok) {
-    logger.debug({ carrier, nativeValue }, "Selected carrier via hidden native <select>");
+  if (nativeOk) {
     // Brief wait for the React component to re-render after the event
-    await page.waitForTimeout(400);
-    return;
+    await page.waitForTimeout(500);
+
+    // Verify the visible dropdown trigger text actually reflects the selection.
+    // If React did not consume the synthetic event, the displayed text stays on
+    // the default (e.g. "KT") while we wanted "KT 알뜰폰". In that case fall
+    // through to the click-based path instead of silently submitting the wrong
+    // carrier.
+    const displayUpdated = await page.evaluate(
+      ({ ts }) => {
+        // Look for any visible combobox / trigger element that shows the
+        // currently selected carrier text.
+        const candidates = document.querySelectorAll<HTMLElement>(
+          "[role='combobox'], [aria-haspopup='listbox'], [aria-haspopup='true']",
+        );
+        for (const el of candidates) {
+          const text = (el.textContent ?? "").trim();
+          if (ts.some((t: string) => text.includes(t))) return true;
+        }
+        return false;
+      },
+      { ts: targetTexts },
+    );
+
+    if (displayUpdated) {
+      logger.debug({ carrier, nativeValue }, "Selected carrier via hidden native <select> (display verified)");
+      return;
+    }
+    logger.debug(
+      { carrier, nativeValue },
+      "Native <select> set but display not updated — falling through to click flow",
+    );
   }
 
-  // 2. Fallback: click the visible custom dropdown trigger
+  // 2. Fallback: click the visible custom dropdown trigger, then pick the option.
   const triggerSelectors = [
+    "[role='combobox'][aria-label*='통신사']",
     "[role='combobox']",
     "[aria-haspopup='listbox']",
     "[aria-haspopup='true']",
@@ -255,13 +290,35 @@ async function selectCarrier(page: Page, carrier: CarrierCode): Promise<void> {
 
       for (const text of targetTexts) {
         try {
-          const item = page
+          // Priority 1: KT portal's id-based custom div options
+          //   Playwright recording: locator('#carrier-option-3 div').filter({ hasText: /^KT 알뜰폰$/ })
+          const idBasedItem = page
+            .locator(`div[id^='carrier-option'] div, [id*='carrier-option'] div`)
+            .filter({ hasText: new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) })
+            .first();
+          const idBasedVisible = await idBasedItem
+            .waitFor({ state: "visible", timeout: 1_500 })
+            .then(() => true)
+            .catch(() => false);
+          if (idBasedVisible) {
+            await idBasedItem.click();
+            logger.debug({ carrier, triggerSel, text }, "Selected carrier via id-based div option");
+            return;
+          }
+
+          // Priority 2: Generic option elements (li, [role='option'], a)
+          const genericItem = page
             .locator(`li:has-text("${text}"), [role='option']:has-text("${text}"), a:has-text("${text}")`)
             .first();
-          await item.waitFor({ state: "visible", timeout: 2_000 });
-          await item.click();
-          logger.debug({ carrier, triggerSel, text }, "Selected carrier via custom dropdown click");
-          return;
+          const genericVisible = await genericItem
+            .waitFor({ state: "visible", timeout: 1_500 })
+            .then(() => true)
+            .catch(() => false);
+          if (genericVisible) {
+            await genericItem.click();
+            logger.debug({ carrier, triggerSel, text }, "Selected carrier via generic option element");
+            return;
+          }
         } catch {
           // try next text
         }
