@@ -571,7 +571,9 @@ export const ktAccountsAutomation: CarrierAutomation = {
     // Snapshot URL before OTP entry — used to detect navigation success.
     const urlBefore = page.url();
 
-    // Fill OTP field (real KT placeholder: "6자리 숫자를 입력해주세요")
+    // Fill OTP field
+    // Playwright 레코딩 기준: getByRole('textbox', { name: '인증번호' })
+    // accounts.kt.com 실제 placeholder: "6자리 숫자를 입력해주세요"
     await fillField(page, [
       "input[name='authNum']",
       "input[name='certNum']",
@@ -579,6 +581,7 @@ export const ktAccountsAutomation: CarrierAutomation = {
       "input[name='verifyNum']",
       "input[id='authNum']",
       "input[id='certNum']",
+      "input[aria-label*='인증번호']",
       "input[placeholder*='인증번호']",
       "input[placeholder*='인증 번호']",
       "input[placeholder*='6자리']",
@@ -623,7 +626,7 @@ export const ktAccountsAutomation: CarrierAutomation = {
         () => {
           const b = document.body ? document.body.innerText : "";
           if (
-            b.includes("인증되었습니다") ||
+            b.includes("인증되었습니다") ||       // KT 성공 메시지 (Playwright 레코딩 확인)
             b.includes("본인인증이 완료") ||
             b.includes("인증이 완료") ||
             b.includes("완료되었습니다") ||
@@ -632,6 +635,8 @@ export const ktAccountsAutomation: CarrierAutomation = {
           )
             return "success";
           if (
+            b.includes("잘못된 인증번호입니다") ||  // KT 실패 메시지 (Playwright 레코딩 확인)
+            b.includes("확인 후 다시 입력해주세요") || // KT 실패 서브메시지
             b.includes("잘못된 인증번호") ||
             b.includes("인증번호가 올바르지") ||
             b.includes("인증번호를 확인") ||
@@ -690,6 +695,8 @@ export const ktAccountsAutomation: CarrierAutomation = {
       return true;
     }
     if (
+      bodyText.includes("잘못된 인증번호입니다") ||
+      bodyText.includes("확인 후 다시 입력해주세요") ||
       bodyText.includes("잘못된 인증번호") ||
       bodyText.includes("인증번호가 올바르지") ||
       bodyText.includes("인증번호를 확인") ||
