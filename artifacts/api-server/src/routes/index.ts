@@ -10,6 +10,7 @@ import smsRouter from "./sms";
 import emailRouter from "./email";
 import historyRouter from "./history";
 import adminRouter from "./admin";
+import apkRouter from "./apk";
 
 const router: IRouter = Router();
 
@@ -24,5 +25,6 @@ router.use(smsRouter);
 router.use(emailRouter);
 router.use(historyRouter);
 router.use(adminRouter);
+router.use(apkRouter);
 
 export default router;

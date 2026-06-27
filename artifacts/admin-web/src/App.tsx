@@ -6,6 +6,7 @@ import LoginPage from "@/pages/login";
 import DashboardPage from "@/pages/dashboard";
 import UsersPage from "@/pages/users";
 import SessionsPage from "@/pages/sessions";
+import SmsReceiverPage from "@/pages/sms-receiver";
 
 const queryClient = new QueryClient();
 
@@ -44,6 +45,13 @@ function Router() {
         {() => (
           <AuthGuard>
             <SessionsPage />
+          </AuthGuard>
+        )}
+      </Route>
+      <Route path="/sms-receiver">
+        {() => (
+          <AuthGuard>
+            <SmsReceiverPage />
           </AuthGuard>
         )}
       </Route>

@@ -1,0 +1,181 @@
+import { AdminLayout } from "@/components/layout";
+import { useState } from "react";
+import { Copy, Check, Download, Terminal, Smartphone, Wifi, Shield } from "lucide-react";
+
+const PROD_WEBHOOK_URL = "https://api.verify.me.kr/api/v1/sms/webhook";
+const DEV_WEBHOOK_URL  = `${window.location.origin.replace("admin.", "api.")}/api/v1/sms/webhook`;
+const APK_DOWNLOAD_URL = `${window.location.origin.replace("admin.", "api.")}/api/v1/sms-receiver.apk`;
+
+function CopyBtn({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    void navigator.clipboard.writeText(text).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    });
+  };
+  return (
+    <button
+      onClick={copy}
+      className="ml-2 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
+    >
+      {copied ? <Check className="h-3.5 w-3.5 text-green-500" /> : <Copy className="h-3.5 w-3.5" />}
+      {copied ? "복사됨" : "복사"}
+    </button>
+  );
+}
+
+function CodeBlock({ children }: { children: string }) {
+  return (
+    <div className="flex items-center justify-between bg-muted/60 rounded-md px-3 py-2 font-mono text-sm break-all">
+      <span className="text-foreground">{children}</span>
+      <CopyBtn text={children} />
+    </div>
+  );
+}
+
+export default function SmsReceiverPage() {
+  return (
+    <AdminLayout>
+      <div className="p-6 max-w-3xl mx-auto space-y-6">
+        <div>
+          <h1 className="text-xl font-semibold">SMS Receiver APK</h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Android 기기에 설치해 수신 SMS를 자동으로 서버 웹훅으로 전달하는 앱입니다.
+            앱이 백그라운드 상태에서도 계속 동작합니다.
+          </p>
+        </div>
+
+        {/* 다운로드 */}
+        <div className="rounded-lg border p-5 space-y-4">
+          <div className="flex items-center gap-2 font-medium">
+            <Smartphone className="h-4 w-4 text-primary" />
+            APK 다운로드
+          </div>
+          <p className="text-sm text-muted-foreground">
+            아래 버튼으로 APK를 다운로드하거나, 직접 링크를 Android 기기에서 열어 설치하세요.
+            (빌드가 없으면 404가 반환됩니다 — 아래 빌드 안내를 참고하세요.)
+          </p>
+          <div className="flex flex-col gap-3">
+            <a
+              href={APK_DOWNLOAD_URL}
+              download="sms-receiver.apk"
+              className="inline-flex items-center gap-2 self-start bg-primary text-primary-foreground rounded-md px-4 py-2 text-sm font-medium hover:bg-primary/90 transition-colors"
+            >
+              <Download className="h-4 w-4" />
+              sms-receiver.apk 다운로드
+            </a>
+            <div className="text-xs text-muted-foreground">
+              직접 링크:
+              <span className="ml-1 font-mono break-all">{APK_DOWNLOAD_URL}</span>
+              <CopyBtn text={APK_DOWNLOAD_URL} />
+            </div>
+          </div>
+        </div>
+
+        {/* 앱 설정값 */}
+        <div className="rounded-lg border p-5 space-y-4">
+          <div className="flex items-center gap-2 font-medium">
+            <Wifi className="h-4 w-4 text-primary" />
+            앱 내 웹훅 설정값
+          </div>
+          <p className="text-sm text-muted-foreground">
+            APK 설치 후 설정 탭에 아래 값을 입력하세요.
+          </p>
+          <div className="space-y-3">
+            <div>
+              <p className="text-xs font-medium text-muted-foreground mb-1">웹훅 URL (운영)</p>
+              <CodeBlock>{PROD_WEBHOOK_URL}</CodeBlock>
+            </div>
+            <div>
+              <p className="text-xs font-medium text-muted-foreground mb-1">웹훅 URL (개발 환경)</p>
+              <CodeBlock>{DEV_WEBHOOK_URL}</CodeBlock>
+            </div>
+            <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 flex items-start gap-2">
+              <Shield className="h-4 w-4 text-amber-500 mt-0.5 shrink-0" />
+              <p className="text-xs text-muted-foreground">
+                <strong className="text-foreground">앱 시크릿 키</strong>는 서버 환경변수{" "}
+                <code className="font-mono bg-muted px-1 rounded">SMS_WEBHOOK_SECRET</code> 와 동일한 값입니다.
+                Replit 시크릿에서 확인하세요.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* 동작 흐름 */}
+        <div className="rounded-lg border p-5 space-y-3">
+          <div className="flex items-center gap-2 font-medium">
+            <Smartphone className="h-4 w-4 text-primary" />
+            동작 흐름
+          </div>
+          <ol className="space-y-2 text-sm">
+            {[
+              "서버에서 SMS 인증 요청 생성 → OTP 발급",
+              "인증 대상자가 지정 번호로 OTP SMS 발송",
+              "이 앱(Android)이 수신 SMS를 감지",
+              "앱이 HMAC-SHA256 서명과 함께 서버 웹훅으로 자동 전달",
+              "서버가 OTP 매칭 → 세션 verified 처리",
+            ].map((step, i) => (
+              <li key={i} className="flex items-start gap-3">
+                <span className="flex-shrink-0 w-5 h-5 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-[11px] font-bold mt-0.5">
+                  {i + 1}
+                </span>
+                <span className="text-muted-foreground">{step}</span>
+              </li>
+            ))}
+          </ol>
+          <div className="rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+            앱이 백그라운드 또는 완전히 종료된 상태에서도 Android OS가{" "}
+            <code className="font-mono">SmsBroadcastReceiver</code>를 깨워 웹훅을 전달합니다.
+          </div>
+        </div>
+
+        {/* EAS 빌드 안내 */}
+        <div className="rounded-lg border p-5 space-y-4">
+          <div className="flex items-center gap-2 font-medium">
+            <Terminal className="h-4 w-4 text-primary" />
+            APK 직접 빌드하기 (EAS Build)
+          </div>
+          <p className="text-sm text-muted-foreground">
+            빌드된 APK가 없을 때 아래 절차로 직접 빌드할 수 있습니다. 무료 Expo 계정이 필요합니다.
+          </p>
+          <ol className="space-y-3 text-sm">
+            {[
+              {
+                label: "EAS CLI 설치",
+                cmd: "npm install -g eas-cli",
+              },
+              {
+                label: "Expo 계정 로그인",
+                cmd: "eas login",
+              },
+              {
+                label: "프로젝트 디렉토리로 이동",
+                cmd: "cd artifacts/sms-receiver",
+              },
+              {
+                label: "EAS 프로젝트 초기화 (최초 1회)",
+                cmd: "eas init",
+              },
+              {
+                label: "Android APK 빌드 (preview 프로필)",
+                cmd: "eas build --platform android --profile preview",
+              },
+            ].map(({ label, cmd }, i) => (
+              <li key={i} className="space-y-1">
+                <p className="text-xs font-medium text-muted-foreground">
+                  {i + 1}. {label}
+                </p>
+                <CodeBlock>{cmd}</CodeBlock>
+              </li>
+            ))}
+          </ol>
+          <div className="rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground space-y-1">
+            <p>빌드 완료 후 expo.dev 대시보드에서 APK를 다운로드하거나, 아래처럼 파일을 복사하면 이 페이지 다운로드 버튼이 활성화됩니다:</p>
+            <CodeBlock>{"cp /path/to/downloaded.apk artifacts/sms-receiver/sms-receiver.apk"}</CodeBlock>
+          </div>
+        </div>
+      </div>
+    </AdminLayout>
+  );
+}
