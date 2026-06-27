@@ -1,36 +1,71 @@
-# [Project name]
+# Verifyme.kr — 한국 통신사 본인인증 서비스
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+한국 3대 통신사(SKT, KT, LGU+)를 통해 사용자 신원을 API로 검증하는 서비스.  
+개발자는 API 키 하나로 통신사 본인인증(carrier), SMS 역방향 인증(sms), 이메일 인증(email) 을 호출한다.
 
 ## Run & Operate
 
-- `pnpm --filter @workspace/api-server run dev` — run the API server (port 5000)
-- `pnpm run typecheck` — full typecheck across all packages
-- `pnpm run build` — typecheck + build all packages
-- `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
-- `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
-- Required env: `DATABASE_URL` — Postgres connection string
+- `pnpm --filter @workspace/api-server run dev` — API 서버 실행 (port 5000)
+- `pnpm run typecheck` — 전체 타입체크
+- `pnpm run build` — 타입체크 + 전체 빌드
+- `pnpm --filter @workspace/api-spec run codegen` — OpenAPI spec → hooks/Zod 스키마 재생성
+- `pnpm --filter @workspace/db run push` — DB 스키마 push (개발 전용)
+
+## 필수 환경변수
+
+| 변수명 | 설명 | 필수 |
+|---|---|---|
+| `DATABASE_URL` | PostgreSQL 연결 문자열 | ✅ 필수 |
+| `JWT_SECRET` | JWT 서명 비밀키 (32자 이상 권장) | ✅ 필수 |
+| `SMS_WEBHOOK_SECRET` | Android 앱 → 서버 HMAC 검증 키 | ✅ 필수 |
+| `EMAIL_INBOUND_SECRET` | Cloudflare Worker → 서버 HMAC 검증 키 | ✅ 필수 |
+| `ADMIN_ALLOWED_IP` | 관리자 API 허용 IP (콤마 구분) | 권장 |
+| `CAPSOLVER_API_KEY` | 캡챠 해결 서비스 키 (carrier 인증에 필요) | 상황별 |
+| `SOCKS5_PROXY_URL` | 통신사 우회 프록시 (`socks5://user:pass@host:port`) | 상황별 |
+| `SSH_GATEWAY_KEY_B64` | SSH 터널용 개인키 (base64 인코딩) | 상황별 |
+| `LOG_LEVEL` | 로그 레벨 (기본 `info`) | 선택 |
 
 ## Stack
 
-- pnpm workspaces, Node.js 24, TypeScript 5.9
-- API: Express 5
-- DB: PostgreSQL + Drizzle ORM
-- Validation: Zod (`zod/v4`), `drizzle-zod`
-- API codegen: Orval (from OpenAPI spec)
-- Build: esbuild (CJS bundle)
+- **언어**: TypeScript (Node.js 24)
+- **API 서버**: Express 5 + Zod 검증
+- **DB**: PostgreSQL + Drizzle ORM
+- **자동화**: Playwright + playwright-stealth (통신사 포털 브라우저 조작)
+- **프론트엔드**: React + Vite + Tailwind CSS + Radix UI + TanStack Query
+- **모바일**: Expo (Android, SMS 수신 전용)
+- **엣지**: Cloudflare Email Worker (이메일 인증)
+- **API 계약**: OpenAPI YAML → Orval 코드젠
 
 ## Where things live
 
-_Populate as you build — short repo map plus pointers to the source-of-truth file for DB schema, API contracts, theme files, etc._
+```
+artifacts/
+  api-server/      Express API 서버 (본인인증 핵심 로직)
+  verifyme-web/    고객용 대시보드 (API 키 발급, 사용 내역)
+  admin-web/       관리자 콘솔
+  sms-receiver/    Android SMS 수신 앱 (Expo)
+workers/
+  email-receiver/  Cloudflare Email Worker
+lib/
+  db/              Drizzle 스키마 + DB 클라이언트 (단일 소스)
+  api-spec/        OpenAPI YAML (API 계약 단일 소스)
+  api-client-react/ Orval 생성 React 훅
+  api-zod/         Orval 생성 Zod 스키마
+```
 
 ## Architecture decisions
 
-_Populate as you build — non-obvious choices a reader couldn't infer from the code (3-5 bullets)._
+- API 키는 SHA-256 해시만 DB에 저장 — 원문은 발급 시 1회만 노출
+- 통신사 Playwright 세션은 인메모리 — 서버 재기동 시 `/request` 후 세션 소실됨
+- SMS/이메일 웹훅은 HMAC-SHA256 서명으로 보호 — dev 환경에선 미설정 시 스킵
+- JWT는 stateless 7일 만료 — 리프레시 토큰 없음 (관리자 위장토큰은 2시간)
+- 할당량 초과 차단은 소프트 캡(included × 5) 방식 — DB 업데이트 race condition 존재
 
 ## Product
 
-_Describe the high-level user-facing capabilities of this app once they exist._
+1. **Carrier 인증**: Playwright로 통신사 포털 자동화 → OTP 교환 → 이름/생년월일/성별 반환
+2. **SMS 역방향**: 사용자가 지정 번호로 OTP 문자 발송 → Android 앱이 수신 → 웹훅으로 매칭
+3. **Email 인증**: 통신사 전용 이메일(`@7.co.kr` 등) 발신 → Cloudflare Worker 수신 → 매칭
 
 ## User preferences
 
@@ -38,8 +73,15 @@ _Describe the high-level user-facing capabilities of this app once they exist._
 
 ## Gotchas
 
-_Populate as you build — sharp edges, "always run X before Y" rules._
+- Orval 코드젠 후 `lib/api-zod/src/index.ts` 중복 export 패치 필요 (→ `.agents/memory/orval-codegen-fix.md` 참조)
+- LGU+ 인증은 reCAPTCHA v3(행동 기반)으로 차단됨 — IP/프록시 우회 불가
+- KT 포털 통신사 확인 세션(`confirm`)은 session.automation 기준으로 처리 (→ carrier-confirm-automation.md)
+- Chromium SOCKS5 인증 불가 → local proxy-chain HTTP 포워더 경유 필요
+- Playwright 브라우저 경로가 Nix store 하드코딩 — 환경 변경 시 깨짐
 
 ## Pointers
 
-- See the `pnpm-workspace` skill for workspace structure, TypeScript setup, and package details
+- DB 스키마 단일 소스: `lib/db/src/schema/`
+- API 계약 단일 소스: `lib/api-spec/openapi.yaml`
+- 토큰 전략 전체 요약: `TOKEN_STRATEGY.md`
+- 코드 점검 이슈 목록: `CODE_REVIEW.md`
