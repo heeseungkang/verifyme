@@ -343,28 +343,25 @@ router.post("/v1/email/inbound/resend", async (req, res) => {
     return;
   }
 
-  const emailId: string = event.data?.email_id ?? event.data?.id ?? "";
-  logger.info({ emailId }, "Resend inbound: retrieving email");
+  // ③ 웹훅 페이로드에서 직접 from / to / subject 추출
+  // ReceivedEmailEventData: { email_id, from, to[], subject, attachments, ... }
+  // 본문(text)은 페이로드에 없지만 subject에 코드가 포함됨 (SMS→MMS 변환 시)
+  const emailData = event.data as {
+    email_id?: string;
+    from?: string;
+    to?: string[];
+    subject?: string;
+    created_at?: string;
+  };
 
-  // ③ Resend Receiving API로 전체 이메일 내용 조회
-  const { data: email, error: fetchError } = await resend.emails.receiving.get(emailId);
+  const from    = cleanEmailAddr(emailData.from ?? "");
+  const toRaw   = Array.isArray(emailData.to) ? (emailData.to[0] ?? "") : "";
+  const to      = cleanEmailAddr(toRaw);
+  const subject = emailData.subject ?? "";
 
-  if (fetchError || !email) {
-    logger.error({ emailId, fetchError }, "Failed to retrieve inbound email from Resend");
-    res.status(502).json({ error: "Failed to retrieve email from Resend" });
-    return;
-  }
+  logger.info({ from, to, subject }, "Resend inbound: email.received parsed from webhook payload");
 
-  // ④ from / to / text 파싱
-  const from = cleanEmailAddr(email.from ?? "");
-  const toRaw = Array.isArray(email.to) ? (email.to[0] ?? "") : (email.to ?? "");
-  const to    = cleanEmailAddr(toRaw);
-  const subject = email.subject ?? "";
-  const text    = email.text ?? "";
-
-  logger.info({ from, to, subject, textPreview: text.slice(0, 80) }, "Resend inbound: email retrieved");
-
-  // ⑤ 수신 주소에서 전화번호 추출 (예: 01044309113@verime.kr → 01044309113)
+  // ④ 수신 주소에서 전화번호 추출 (예: 01044309113@verime.kr → 01044309113)
   const toPhone = extractPhoneFromEmail(to);
   if (!toPhone) {
     logger.warn({ to }, "Cannot extract phone from To address");
@@ -372,15 +369,29 @@ router.post("/v1/email/inbound/resend", async (req, res) => {
     return;
   }
 
-  // ⑥ 본문·제목에서 인증코드 추출 후 세션 매칭
-  const bodyCode = extractCode(subject, text);
+  // ⑤ 제목에서 인증코드 추출 (SMS 본문 → MMS 이메일 제목으로 변환됨)
+  // subject만으로 코드를 못 찾으면 Receiving API로 본문 조회 시도
+  let bodyCode = extractCode(subject);
+
+  if (!bodyCode) {
+    // 제목에서 코드를 못 찾은 경우 Receiving API 시도 (API 키 권한 있는 경우만)
+    const emailId = emailData.email_id ?? "";
+    if (emailId) {
+      logger.info({ emailId }, "Code not in subject — trying Receiving API");
+      const { data: fullEmail } = await resend.emails.receiving.get(emailId).catch(() => ({ data: null, error: null }));
+      if (fullEmail) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        bodyCode = extractCode(fullEmail.subject, (fullEmail as any).text ?? "");
+      }
+    }
+  }
 
   const result = await matchAndVerify({
     from,
     to,
     toPhone,
     bodyCode,
-    receivedAt: email.created_at,
+    receivedAt: emailData.created_at,
   });
 
   res.json({ matched: result.ok, reason: result.reason, carrier: result.carrier, phone: result.phone });
