@@ -87,22 +87,17 @@ export function extractPhoneFromEmail(email: string): string | null {
 }
 
 function generateCode(): string {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  let code = "";
-  for (let i = 0; i < 4; i++) {
-    code += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return code;
+  return String(Math.floor(1000 + Math.random() * 9000));
 }
 
 /**
  * 이메일 본문/제목에서 4자리 영숫자 인증코드를 추출한다.
  */
 function extractCode(subject?: string | null, text?: string | null): string | null {
-  const CODE_RE = /\b([A-HJ-NP-Z2-9]{4})\b/;
+  const CODE_RE = /\b([0-9]{4})\b/;
   for (const src of [subject, text]) {
     if (!src) continue;
-    const m = src.toUpperCase().match(CODE_RE);
+    const m = src.match(CODE_RE);
     if (m) return m[1]!;
   }
   return null;
