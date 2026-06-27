@@ -89,6 +89,24 @@ echo "=== 7. APK 서명 ==="
   --out "$DEST_APK" \
   "$OUT_DIR/app-with-dex.apk"
 
+echo "=== 8. 산출물 검증 (플레이스홀더 미치환 / URL 주입 확인) ==="
+# 설정 누락으로 SMS가 조용히 버려지는 회귀를 막기 위해, 서명된 APK의
+# classes.dex를 직접 검사한다. 미치환 플레이스홀더가 남아있거나 webhook URL이
+# 없으면 빌드를 실패시켜 잘못된 APK가 배포되지 않게 한다.
+VERIFY_DIR="$PROJECT_DIR/verify"
+rm -rf "$VERIFY_DIR"
+mkdir -p "$VERIFY_DIR"
+unzip -o -d "$VERIFY_DIR" "$DEST_APK" classes.dex >/dev/null
+if grep -aq "__WEBHOOK" "$VERIFY_DIR/classes.dex"; then
+  echo "  ✗ classes.dex에 미치환 플레이스홀더(__WEBHOOK*)가 남아있음 — 빌드 실패" >&2
+  exit 1
+fi
+if ! grep -aqF "$WEBHOOK_URL" "$VERIFY_DIR/classes.dex"; then
+  echo "  ✗ classes.dex에서 webhook URL을 찾을 수 없음: $WEBHOOK_URL — 빌드 실패" >&2
+  exit 1
+fi
+echo "  ✓ 플레이스홀더 없음 + webhook URL 주입 확인"
+
 echo ""
 echo "✅ 빌드 완료: $DEST_APK"
 ls -lh "$DEST_APK"

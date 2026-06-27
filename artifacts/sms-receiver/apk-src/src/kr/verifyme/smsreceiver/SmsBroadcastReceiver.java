@@ -66,10 +66,24 @@ public class SmsBroadcastReceiver extends BroadcastReceiver {
         editor.putString("recent_log", newLog.toString());
         editor.apply();
 
-        executor.execute(() -> sendWebhook(finalWebhookUrl, finalSecret, finalSender, finalBody, receivedAt));
+        final SharedPreferences finalPrefs = prefs;
+        executor.execute(() -> sendWebhook(finalPrefs, finalWebhookUrl, finalSecret, finalSender, finalBody, receivedAt));
     }
 
-    private void sendWebhook(String webhookUrl, String secret, String sender, String body, long receivedAt) {
+    /**
+     * 전달 결과를 prefs에 기록한다. MainActivity가 이 값을 화면에 표시해
+     * 전달 실패가 조용히 묻히지 않도록 한다.
+     */
+    private void recordDelivery(SharedPreferences prefs, String status) {
+        String timestamp = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.KOREA).format(new Date());
+        prefs.edit().putString("last_delivery", "[" + timestamp + "] " + status).apply();
+    }
+
+    private void sendWebhook(SharedPreferences prefs, String webhookUrl, String secret, String sender, String body, long receivedAt) {
+        if (secret == null || secret.isEmpty()) {
+            recordDelivery(prefs, "\u26a0 전달 실패 — secret 미설정 (앱 설정에서 기기 secret을 입력하세요)");
+            Log.w(TAG, "Webhook secret not configured — server will reject (401)");
+        }
         try {
             String payload = buildPayload(sender, body, receivedAt);
             String signature = hmacSha256(secret, payload);
@@ -93,8 +107,16 @@ public class SmsBroadcastReceiver extends BroadcastReceiver {
             int responseCode = conn.getResponseCode();
             Log.i(TAG, "Webhook sent to " + webhookUrl + " → HTTP " + responseCode);
             conn.disconnect();
+            if (responseCode >= 200 && responseCode < 300) {
+                recordDelivery(prefs, "\u2713 전달 성공 (HTTP " + responseCode + ")");
+            } else if (responseCode == 401) {
+                recordDelivery(prefs, "\u2717 전달 거부 (HTTP 401) — secret이 서버와 불일치");
+            } else {
+                recordDelivery(prefs, "\u2717 전달 실패 (HTTP " + responseCode + ")");
+            }
         } catch (Exception e) {
             Log.e(TAG, "Webhook failed: " + e.getMessage(), e);
+            recordDelivery(prefs, "\u2717 전달 실패 — 서버 연결 불가: " + e.getMessage());
         }
     }
 

@@ -93,6 +93,13 @@ public class MainActivity extends Activity {
     private void refreshLog() {
         String log = prefs.getString("recent_log", "");
         tvLog.setText(log.isEmpty() ? "(수신된 SMS 없음)" : log);
+
+        // 마지막 전달 결과를 상태줄에 표시 — 전달 실패가 조용히 묻히지 않게 한다.
+        String delivery = prefs.getString("last_delivery", "");
+        if (!delivery.isEmpty()) {
+            boolean ok = delivery.contains("\u2713");
+            setStatus(delivery, ok ? "#E8F5E9" : "#FFEBEE");
+        }
     }
 
     private void saveSettings() {
