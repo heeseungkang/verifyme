@@ -41,7 +41,7 @@ import {
 // Types
 // ---------------------------------------------------------------------------
 type VerifyMethod = "carrier" | "sms" | "email";
-type CarrierSubTab = "kt" | "lgu" | "skt";
+type CarrierSubTab = "auto" | "kt" | "lgu" | "skt";
 
 type PanelPhase =
   | { kind: "idle" }
@@ -525,6 +525,193 @@ function CarrierResultViews({
         </div>
       )}
     </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// AutoCarrierSubPanel — 6개 통신사 전체, 자동 포털 선택
+// ---------------------------------------------------------------------------
+function AutoCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<string, string> | null }) {
+  const [form, setForm] = useState({
+    name: "",
+    gender: "남성" as "남성" | "여성",
+    birthdateDisplay: "",
+    carrier: "kt" as CarrierCode,
+    phone: "",
+  });
+
+  const { phase, otp, setOtp, shot, reset, startVerify, confirmOtp } = useCarrierFlow(getAuthHeaders);
+
+  const isBusy =
+    phase.kind === "requesting" ||
+    phase.kind === "waiting_automation" ||
+    phase.kind === "confirming";
+
+  const resolveGenderDigit = (): string => {
+    const isPost2000 = form.birthdateDisplay.length === 8
+      ? parseInt(form.birthdateDisplay.slice(0, 4), 10) >= 2000
+      : false;
+    if (form.gender === "남성") return isPost2000 ? "3" : "1";
+    return isPost2000 ? "4" : "2";
+  };
+
+  const handleStart = () => {
+    const digits = form.birthdateDisplay.replace(/[^0-9]/g, "");
+    const birthdate = toYYMMDD(digits);
+    void startVerify({
+      name: form.name.trim(),
+      birthdate,
+      genderDigit: resolveGenderDigit(),
+      carrier: form.carrier,
+      phone: form.phone.trim(),
+      // portal 미지정 → 백엔드에서 carrier 코드 기반으로 자동 선택
+      //   kt/kt_mvno   → accounts.kt.com (KT 통합 포털)
+      //   skt/skt_mvno → mpost.sktelecom.com (SKT 공인알림문자)
+      //   lgu/lgu_mvno → mpost.uplus.co.kr  (LGU+ 공인알림문자)
+    });
+  };
+
+  const carrierLabel = ALL_CARRIER_OPTIONS.find((o) => o.value === form.carrier)?.label ?? form.carrier;
+
+  const portalHint: Record<CarrierCode, string> = {
+    kt:       "accounts.kt.com (KT 통합 포털)",
+    kt_mvno:  "accounts.kt.com (KT 통합 포털)",
+    skt:      "mpost.sktelecom.com (SKT 공인알림문자)",
+    skt_mvno: "mpost.sktelecom.com (SKT 공인알림문자)",
+    lgu:      "mpost.uplus.co.kr (LGU+ 공인알림문자)",
+    lgu_mvno: "mpost.uplus.co.kr (LGU+ 공인알림문자)",
+  };
+
+  return (
+    <div className="space-y-5">
+      {(phase.kind === "idle" || phase.kind === "error") && (
+        <div className="space-y-4">
+          <div className="rounded-md bg-muted/50 border border-border px-4 py-3 text-sm text-muted-foreground">
+            통신사를 선택하면 해당 인증 포털이 자동으로 선택됩니다.
+            <span className="block mt-1 text-xs opacity-70">사용 포털: {portalHint[form.carrier]}</span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">이름</label>
+              <Input
+                placeholder="홍길동"
+                value={form.name}
+                onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+                disabled={isBusy}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">성별</label>
+              <div className="flex gap-2">
+                {(["남성", "여성"] as const).map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => setForm((f) => ({ ...f, gender: g }))}
+                    disabled={isBusy}
+                    className={`flex-1 rounded-md border px-3 py-2 text-sm font-medium transition-colors ${
+                      form.gender === g
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-input bg-background text-foreground hover:bg-muted"
+                    } disabled:opacity-50`}
+                  >
+                    {g}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">
+                생년월일 <span className="text-muted-foreground/60">(YYYYMMDD, 8자리)</span>
+              </label>
+              <Input
+                placeholder="19760201"
+                value={form.birthdateDisplay}
+                onChange={(e) =>
+                  setForm((f) => ({
+                    ...f,
+                    birthdateDisplay: e.target.value.replace(/[^0-9]/g, "").slice(0, 8),
+                  }))
+                }
+                maxLength={8}
+                className="font-mono"
+                disabled={isBusy}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">통신사</label>
+              <div className="relative">
+                <select
+                  value={form.carrier}
+                  onChange={(e) => setForm((f) => ({ ...f, carrier: e.target.value as CarrierCode }))}
+                  disabled={isBusy}
+                  className="w-full appearance-none rounded-md border border-input bg-background px-3 py-2 text-sm pr-8 focus:outline-none focus:ring-2 focus:ring-ring"
+                >
+                  {ALL_CARRIER_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              </div>
+            </div>
+
+            <div className="space-y-1.5 sm:col-span-2">
+              <label className="text-xs font-medium text-muted-foreground">휴대폰 번호</label>
+              <div className="flex gap-2">
+                <Input
+                  type="tel"
+                  placeholder="01012345678"
+                  value={form.phone}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, phone: e.target.value.replace(/[^0-9]/g, "").slice(0, 11) }))
+                  }
+                  maxLength={11}
+                  className="max-w-xs font-mono"
+                  disabled={isBusy}
+                  onKeyDown={(e) => { if (e.key === "Enter" && !isBusy) handleStart(); }}
+                />
+                <Button
+                  onClick={handleStart}
+                  disabled={
+                    isBusy ||
+                    !form.name.trim() ||
+                    form.birthdateDisplay.replace(/[^0-9]/g, "").length < 6 ||
+                    form.phone.length < 10 ||
+                    !getAuthHeaders()
+                  }
+                >
+                  {isBusy && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
+                  인증번호 받기
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          {phase.kind === "error" && (
+            <div className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+              {phase.message}
+            </div>
+          )}
+        </div>
+      )}
+
+      <CarrierResultViews
+        phase={phase}
+        otp={otp}
+        setOtp={setOtp}
+        shot={shot}
+        reset={reset}
+        confirmOtp={confirmOtp}
+        portalLabel={portalHint[form.carrier].split(" ")[0]}
+        formName={form.name}
+        formPhone={form.phone}
+        formCarrierLabel={carrierLabel}
+      />
+    </div>
   );
 }
 
@@ -1077,21 +1264,22 @@ function SktCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<s
 }
 
 // ---------------------------------------------------------------------------
-// CarrierTestPanel — KT / LG U+ / SKT 서브탭 래퍼
+// CarrierTestPanel — 통합 / KT / LG U+ / SKT 서브탭 래퍼
 // ---------------------------------------------------------------------------
 function CarrierTestPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<string, string> | null }) {
-  const [subTab, setSubTab] = useState<CarrierSubTab>("kt");
+  const [subTab, setSubTab] = useState<CarrierSubTab>("auto");
 
   const SUB_TABS: { id: CarrierSubTab; label: string; activeClass: string }[] = [
-    { id: "kt",  label: "1. KT",    activeClass: "bg-red-500 border-red-500 text-white" },
-    { id: "lgu", label: "2. LG U+", activeClass: "bg-purple-600 border-purple-600 text-white" },
-    { id: "skt", label: "3. SKT",   activeClass: "bg-blue-500 border-blue-500 text-white" },
+    { id: "auto", label: "통합 (자동)",  activeClass: "bg-primary border-primary text-primary-foreground" },
+    { id: "kt",   label: "KT 포털",     activeClass: "bg-red-500 border-red-500 text-white" },
+    { id: "lgu",  label: "LGU+ 포털",   activeClass: "bg-purple-600 border-purple-600 text-white" },
+    { id: "skt",  label: "SKT 포털",    activeClass: "bg-blue-500 border-blue-500 text-white" },
   ];
 
   return (
     <div className="space-y-4">
       {/* 서브탭 */}
-      <div className="flex gap-1.5">
+      <div className="flex flex-wrap gap-1.5">
         {SUB_TABS.map((t) => (
           <button
             key={t.id}
@@ -1108,9 +1296,10 @@ function CarrierTestPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<str
       </div>
 
       {/* 패널 */}
-      {subTab === "kt"  && <KtCarrierSubPanel  getAuthHeaders={getAuthHeaders} />}
-      {subTab === "lgu" && <LguCarrierSubPanel getAuthHeaders={getAuthHeaders} />}
-      {subTab === "skt" && <SktCarrierSubPanel getAuthHeaders={getAuthHeaders} />}
+      {subTab === "auto" && <AutoCarrierSubPanel getAuthHeaders={getAuthHeaders} />}
+      {subTab === "kt"   && <KtCarrierSubPanel   getAuthHeaders={getAuthHeaders} />}
+      {subTab === "lgu"  && <LguCarrierSubPanel  getAuthHeaders={getAuthHeaders} />}
+      {subTab === "skt"  && <SktCarrierSubPanel  getAuthHeaders={getAuthHeaders} />}
     </div>
   );
 }
