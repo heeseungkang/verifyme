@@ -7,7 +7,7 @@ compatibility_flags = ["nodejs_compat"]
 # verime.kr 도메인의 Catch-all 라우팅 → 이 Worker로 전달
 
 [env.production]
-vars = { BACKEND_URL = "https://api.verifyme.kr" }
+vars = { BACKEND_URL = "https://api.verify.me.kr" }
 # INBOUND_SECRET 은 `wrangler secret put INBOUND_SECRET --env production` 으로 설정
 
 [env.staging]
