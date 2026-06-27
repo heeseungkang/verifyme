@@ -50,7 +50,8 @@ app.use(
 );
 app.use(express.urlencoded({ extended: true }));
 
-app.use("/api", router);
+app.use("/api", router); // dev: /api/v1/...
+app.use("/", router);   // prod: api.verify.me.kr/v1/...
 
 // Global error handler — always returns JSON (never HTML)
 // Must be registered AFTER all routes (4 arguments = error middleware)
