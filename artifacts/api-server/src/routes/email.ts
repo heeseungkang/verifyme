@@ -235,6 +235,8 @@ router.post("/v1/email/inbound", async (req, res) => {
       // 새 형식: 4자리 숫자 (예: "9542")
       // 구 형식: 8자리 hex (예: "a3f9x2k1") — 하위 호환성 유지
       sessionCode: z.string().min(2).max(8),
+      // 사용자가 문자 본문에 입력한 코드 (Worker가 Subject/Body에서 추출)
+      bodyCode: z.string().min(2).max(8).nullable().optional(),
       subject: z.string().optional(),
       receivedAt: z.string().datetime().optional(),
     })
@@ -245,7 +247,14 @@ router.post("/v1/email/inbound", async (req, res) => {
     return;
   }
 
-  const { from, to, sessionCode, receivedAt } = parsed.data;
+  const { from, to, sessionCode, bodyCode, receivedAt } = parsed.data;
+
+  // 본문 코드가 존재하면 세션코드와 일치하는지 검증
+  if (bodyCode !== undefined && bodyCode !== null && bodyCode !== sessionCode) {
+    logger.warn({ from, to, sessionCode, bodyCode }, "Body code does not match session code — rejected");
+    res.status(403).json({ error: "Body code mismatch" });
+    return;
+  }
 
   // 통신사 화이트리스트 검증
   const fromCarrier = detectCarrierFromEmail(from);

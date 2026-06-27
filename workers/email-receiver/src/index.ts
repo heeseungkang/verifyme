@@ -1,15 +1,13 @@
 /**
  * Cloudflare Email Worker — Verifyme.kr 이메일 본인인증
  *
- * verime.kr 도메인으로 수신된 이메일을 처리한다:
- *  1. 발신 주소(from)에서 전화번호·통신사를 추출한다.
- *  2. 수신 주소(to)에서 세션코드를 추출한다.
- *     - 새 형식: {4자리숫자}@verime.kr  (예: 9542@verime.kr)
- *     - 구 형식: verify-{8hex}@verifyme.kr  (하위 호환)
- *  3. HMAC-SHA256 서명을 생성하고 백엔드 서버 /api/v1/email/inbound 로 전달한다.
+ * 인증 흐름:
+ *  1. 발신 주소(from) → 전화번호·통신사 추출
+ *  2. 수신 주소(to)   → 세션코드 추출 (예: "9542@verime.kr" → "9542")
+ *  3. 이메일 본문     → 본문 코드 추출 (사용자가 문자 내용에 입력한 코드)
+ *  4. HMAC-SHA256 서명 후 백엔드 /api/v1/email/inbound 로 전달
  *
- * 배포: wrangler deploy --env production
- * 환경변수 (Cloudflare 대시보드 or wrangler secret):
+ * 환경변수:
  *   BACKEND_URL    — 백엔드 서버 URL (예: https://api.verifyme.kr)
  *   INBOUND_SECRET — 서버의 EMAIL_INBOUND_SECRET 과 동일한 값
  */
@@ -20,20 +18,17 @@ export interface Env {
 }
 
 // ---------------------------------------------------------------------------
-// 통신사 이메일 도메인 화이트리스트 (서버의 email.ts 와 동일하게 유지)
+// 통신사 이메일 도메인 화이트리스트
 // ---------------------------------------------------------------------------
 const CARRIER_EMAIL_DOMAINS: Record<string, string> = {
-  // SK Telecom
-  "7.co.kr":         "skt",
-  "vmms.nate.com":   "skt",
-  "sktmlms.co.kr":   "skt",
-  "freemms.co.kr":   "skt_mvno",
-  // LG U+
+  "7.co.kr":                 "skt",
+  "vmms.nate.com":           "skt",
+  "sktmlms.co.kr":           "skt",
+  "freemms.co.kr":           "skt_mvno",
   "mmsmail.uplus.co.kr":     "lgu",
   "mmsmailnxxx.uplus.co.kr": "lgu",
-  // KT
-  "ktfmms.magicn.com": "kt",
-  "lge.co.kr":         "kt_mvno",
+  "ktfmms.magicn.com":       "kt",
+  "lge.co.kr":               "kt_mvno",
 };
 
 function detectCarrier(emailAddress: string): string | null {
@@ -52,20 +47,14 @@ function extractPhone(emailAddress: string): string | null {
 
 /**
  * 수신 이메일 주소에서 세션코드를 추출한다.
- *
- * 새 형식: {2-6자리 숫자}@verime.kr → 숫자 문자열 반환
- *   예: "9542@verime.kr" → "9542"
- *
- * 구 형식 (하위 호환): verify-{8hex}@verifyme.kr → 8자리 hex 반환
- *   예: "verify-a3f9x2k1@verifyme.kr" → "a3f9x2k1"
+ * 새 형식: {2-6자리 숫자}@verime.kr   → 숫자 반환
+ * 구 형식: verify-{8hex}@verifyme.kr  → 8자리 hex 반환 (하위 호환)
  */
 function extractSessionCode(toAddress: string): string | null {
   const local = toAddress.split("@")[0] ?? "";
 
-  // 새 형식: 2~6자리 순수 숫자
-  if (/^\d{2,6}$/.test(local)) {
-    return local;
-  }
+  // 새 형식: 순수 숫자 (2~6자리)
+  if (/^\d{2,6}$/.test(local)) return local;
 
   // 구 형식: verify-{8hex}
   const match = local.match(/^verify-([0-9a-f]{8})$/i);
@@ -75,7 +64,76 @@ function extractSessionCode(toAddress: string): string | null {
 }
 
 /**
- * HMAC-SHA256 서명 생성 (Web Crypto API — Cloudflare Workers 환경)
+ * 이메일 raw 본문에서 코드를 추출한다.
+ * SMS-to-Email 변환 시 문자 내용이 Subject 또는 Body에 포함된다.
+ * - Subject 헤더를 먼저 확인 (대부분의 통신사가 Subject에 SMS 내용을 넣음)
+ * - 그 다음 raw body 전체에서 코드 패턴 검색
+ */
+async function extractBodyCode(
+  message: ForwardableEmailMessage,
+  sessionCode: string,
+): Promise<string | null> {
+  // 1) Subject 헤더 확인
+  const subject = message.headers.get("subject") ?? "";
+  // subject에서 세션코드와 일치하는 숫자 덩어리를 찾는다
+  if (subject.replace(/\s/g, "").includes(sessionCode)) {
+    return sessionCode;
+  }
+
+  // 2) 본문 읽기 (최대 32KB — SMS는 항상 작음)
+  try {
+    const MAX_BYTES = 32 * 1024;
+    const reader = message.raw.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    let done = false;
+
+    while (!done && totalBytes < MAX_BYTES) {
+      const { value, done: d } = await reader.read();
+      done = d;
+      if (value) {
+        chunks.push(value);
+        totalBytes += value.byteLength;
+      }
+    }
+    reader.releaseLock();
+
+    const rawText = new TextDecoder("utf-8", { fatal: false }).decode(
+      chunks.reduce((acc, chunk) => {
+        const merged = new Uint8Array(acc.byteLength + chunk.byteLength);
+        merged.set(acc, 0);
+        merged.set(chunk, acc.byteLength);
+        return merged;
+      }, new Uint8Array(0)),
+    );
+
+    // 본문에서 세션코드 (숫자) 패턴 검색
+    // 공백·줄바꿈 제거 후 코드가 포함되는지 확인
+    if (rawText.replace(/\s/g, "").includes(sessionCode)) {
+      return sessionCode;
+    }
+
+    // base64 인코딩된 본문도 시도 (일부 통신사)
+    const base64Match = rawText.match(/Content-Transfer-Encoding:\s*base64[\s\S]*?(?:\r\n|\n)([\s\S]+?)(?:\r\n\r\n|\n\n|--)/i);
+    if (base64Match) {
+      try {
+        const decoded = atob(base64Match[1]!.replace(/\s/g, ""));
+        if (decoded.replace(/\s/g, "").includes(sessionCode)) {
+          return sessionCode;
+        }
+      } catch {
+        // base64 디코딩 실패는 무시
+      }
+    }
+  } catch (err) {
+    console.warn(`[email-receiver] Failed to read raw body: ${String(err)}`);
+  }
+
+  return null;
+}
+
+/**
+ * HMAC-SHA256 서명 생성 (Web Crypto API)
  * 반환값: "sha256=<hex>"
  */
 async function signPayload(secret: string, payload: string): Promise<string> {
@@ -120,7 +178,7 @@ export default {
       return;
     }
 
-    // 3. 수신 주소에서 세션코드 추출 (새 형식 우선, 구 형식 폴백)
+    // 3. 수신 주소에서 세션코드 추출
     const sessionCode = extractSessionCode(to);
     if (!sessionCode) {
       console.warn(`[email-receiver] Invalid To address format: ${to}`);
@@ -128,13 +186,20 @@ export default {
       return;
     }
 
-    console.log(`[email-receiver] from=${from} to=${to} sessionCode=${sessionCode} carrier=${carrier}`);
+    // 4. 본문에서 코드 추출 (Subject 또는 Body)
+    //    raw 스트림은 여기서 소비됨 — 이후에는 읽을 수 없음
+    const bodyCode = await extractBodyCode(message, sessionCode);
 
-    // 4. 백엔드 서버로 전달
+    console.log(
+      `[email-receiver] from=${from} to=${to} sessionCode=${sessionCode} bodyCode=${bodyCode ?? "none"} carrier=${carrier}`,
+    );
+
+    // 5. 백엔드 서버로 전달
     const payloadObj = {
       from,
       to,
       sessionCode,
+      bodyCode: bodyCode ?? null,
       subject: message.headers.get("subject") ?? "",
       receivedAt,
       carrier,
@@ -159,10 +224,6 @@ export default {
       console.log(
         `[email-receiver] Backend response: ${resp.status} matched=${result.matched} reason=${result.reason ?? ""}`,
       );
-
-      if (!resp.ok && resp.status !== 200) {
-        console.error(`[email-receiver] Backend error: ${resp.status}`);
-      }
     } catch (err) {
       console.error(`[email-receiver] Failed to POST to backend: ${String(err)}`);
     }

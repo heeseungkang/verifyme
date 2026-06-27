@@ -1345,36 +1345,30 @@ function EmailTestPanel({
             <div className="flex items-start gap-2">
               <span className="flex-shrink-0 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground text-[10px] font-bold mt-0.5">1</span>
               <p className="text-sm text-foreground">
-                폰 <span className="font-semibold">문자앱(SMS/MMS)</span>을 열어 주세요.
+                스마트폰에서 <span className="font-semibold">문자 앱(SMS/MMS)</span>을 실행해 주세요.
               </p>
             </div>
             <div className="flex items-start gap-2">
               <span className="flex-shrink-0 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground text-[10px] font-bold mt-0.5">2</span>
-              <p className="text-sm text-foreground">
-                수신자를{" "}
-                <span className="font-mono font-semibold text-primary">{phase.emailInfo.targetEmail}</span>
-                으로 입력하고, 내용 없이 전송하세요.
-              </p>
+              <div className="text-sm text-foreground space-y-1">
+                <p>
+                  수신자를{" "}
+                  <span className="font-mono font-semibold text-primary">{phase.emailInfo.targetEmail}</span>
+                  으로 입력하고,
+                </p>
+                <p>
+                  내용에{" "}
+                  <span className="font-mono font-bold text-primary">{phase.emailInfo.targetEmail.split("@")[0]}</span>
+                  {" "}입력 후 전송하세요.
+                </p>
+              </div>
             </div>
             <div className="flex items-start gap-2">
               <span className="flex-shrink-0 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground text-[10px] font-bold mt-0.5">3</span>
               <p className="text-sm text-foreground">
-                통신사가 자동으로 이메일로 변환해 발송합니다.<br />
-                <span className="text-xs text-muted-foreground">발신 주소(통신사 이메일)로 통신사를 확인합니다.</span>
+                자동으로 문자앱에서 이메일을 발송합니다.<br />
+                <span className="text-xs text-muted-foreground">귀하의 핸드폰 번호와 통신사를 자동으로 확인합니다.</span>
               </p>
-            </div>
-            <div className="pt-1 border-t border-border">
-              <p className="text-xs text-muted-foreground font-medium mb-1">통신사별 자동 발신 주소 예시</p>
-              {[
-                { label: "SK", example: phone + "@7.co.kr" },
-                { label: "LG", example: phone + "@mmsmail.uplus.co.kr" },
-                { label: "KT", example: phone + "@ktfmms.magicn.com" },
-              ].map(({ label, example }) => (
-                <div key={label} className="flex items-center gap-2">
-                  <span className="w-8 text-xs font-bold text-muted-foreground">{label}</span>
-                  <span className="font-mono text-xs text-foreground">{example}</span>
-                </div>
-              ))}
             </div>
           </div>
 
