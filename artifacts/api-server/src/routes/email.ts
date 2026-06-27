@@ -161,6 +161,20 @@ async function matchAndVerify(params: {
   });
 
   if (!matchedSession) {
+    // 세션이 존재하지만 코드가 틀린 경우와 아예 세션이 없는 경우를 구분
+    if (sessions.length > 0) {
+      // 코드 불일치 — 세션 메타에 lastError 기록 (프런트에서 "코드 틀림" 안내용)
+      const latestSession = sessions[0]!;
+      try {
+        const meta = latestSession.metadata ? JSON.parse(latestSession.metadata) : {};
+        await db
+          .update(verificationSessionsTable)
+          .set({ metadata: JSON.stringify({ ...meta, lastError: "wrong_code", lastErrorAt: new Date().toISOString() }) })
+          .where(eq(verificationSessionsTable.id, latestSession.id));
+      } catch { /* ignore */ }
+      logger.info({ from, to, toPhone, bodyCode, fromCarrier }, "Wrong code — session found but code mismatch");
+      return { ok: false, reason: "wrong_code" };
+    }
     logger.info({ from, to, toPhone, bodyCode, fromCarrier }, "No matching session");
     return { ok: false, reason: "no_session_match" };
   }
@@ -278,9 +292,11 @@ router.get(
     if (status === "pending" && isExpired) status = "expired";
 
     let carrier: string | null = null;
+    let lastError: string | null = null;
     try {
       const meta = session.metadata ? JSON.parse(session.metadata) : {};
       carrier = meta.carrier ?? null;
+      lastError = (status === "pending" && meta.lastError) ? meta.lastError : null;
     } catch { /* ignore */ }
 
     res.json({
@@ -288,6 +304,7 @@ router.get(
       status,
       phone: session.phone,
       carrier,
+      lastError,
       expiresAt: session.expiresAt,
       verifiedAt: session.verifiedAt ?? null,
     });

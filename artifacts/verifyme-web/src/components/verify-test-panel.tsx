@@ -52,6 +52,7 @@ type PanelPhase =
       smsInfo?: { otp: string; targetPhone: string; message: string };
       emailInfo?: { targetEmail: string; code: string; exampleSender: string };
       expiresAt: Date;
+      lastError?: string | null;
     }
   | { kind: "verified"; phone: string; carrier?: string; verifiedAt: string }
   | { kind: "expired" }
@@ -1316,6 +1317,13 @@ function EmailTestPanel({
           } else if (effectiveStatus === "expired") {
             stopPolling();
             setPhase({ kind: "expired" });
+          } else {
+            // pending — lastError 업데이트 (코드 불일치 등)
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const lastError = (status as any).lastError ?? null;
+            setPhase((prev) =>
+              prev.kind === "polling" ? { ...prev, lastError } : prev,
+            );
           }
         } catch { /* transient */ }
       }, 2000);
@@ -1402,6 +1410,16 @@ function EmailTestPanel({
               </p>
             </div>
           </div>
+
+          {phase.lastError === "wrong_code" && (
+            <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 flex items-start gap-2">
+              <span className="text-destructive text-base leading-none mt-0.5">⚠️</span>
+              <div className="text-sm">
+                <p className="font-medium text-destructive">코드가 틀렸습니다.</p>
+                <p className="text-muted-foreground mt-0.5">위에 표시된 <span className="font-mono font-bold text-primary">{phase.emailInfo?.code}</span> 를 문자 본문에 입력 후 다시 전송해 주세요.</p>
+              </div>
+            </div>
+          )}
 
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <Loader2 className="h-3 w-3 animate-spin flex-shrink-0" />
