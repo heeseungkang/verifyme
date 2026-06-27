@@ -50,7 +50,7 @@ type PanelPhase =
       kind: "polling";
       sessionId: string;
       smsInfo?: { otp: string; targetPhone: string; message: string };
-      emailInfo?: { targetEmail: string; carrierEmailExamples: string[]; message: string };
+      emailInfo?: { targetEmail: string; code: string; exampleSender: string };
       expiresAt: Date;
     }
   | { kind: "verified"; phone: string; carrier?: string; verifiedAt: string }
@@ -1249,6 +1249,12 @@ function SmsTestPanel({
 // ---------------------------------------------------------------------------
 // EmailTestPanel
 // ---------------------------------------------------------------------------
+const EMAIL_CARRIER_OPTIONS = [
+  { value: "skt", label: "SK", domain: "vmms.nate.com" },
+  { value: "kt",  label: "KT", domain: "mms.kt.co.kr" },
+  { value: "lgu", label: "LG U+", domain: "mmsmail.uplus.co.kr" },
+] as const;
+
 function EmailTestPanel({
   apiKeys,
   selectedKeyId,
@@ -1261,6 +1267,7 @@ function EmailTestPanel({
   getAuthHeaders: () => Record<string, string> | null;
 }) {
   const [phone, setPhone] = useState("");
+  const [carrier, setCarrier] = useState<"skt" | "kt" | "lgu">("skt");
   const [phase, setPhase] = useState<PanelPhase>({ kind: "idle" });
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -1282,7 +1289,8 @@ function EmailTestPanel({
     setPhase({ kind: "requesting" });
 
     try {
-      const res = await emailVerifyRequest({ phone }, { headers: authHeaders });
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const res = await (emailVerifyRequest as any)({ phone, carrier }, { headers: authHeaders });
       const expiresAt = new Date(res.expiresAt);
 
       setPhase({
@@ -1291,8 +1299,8 @@ function EmailTestPanel({
         expiresAt,
         emailInfo: {
           targetEmail: res.targetEmail,
-          carrierEmailExamples: res.carrierEmailExamples ?? [],
-          message: res.message,
+          code: res.code ?? "",
+          exampleSender: res.exampleSender ?? "",
         },
       });
 
@@ -1314,7 +1322,7 @@ function EmailTestPanel({
     } catch (err: unknown) {
       setPhase({ kind: "error", message: err instanceof Error ? err.message : "알 수 없는 오류" });
     }
-  }, [phone, getAuthHeaders, stopPolling]);
+  }, [phone, carrier, getAuthHeaders, stopPolling]);
 
   const isBusy = phase.kind === "requesting" || phase.kind === "polling";
 
@@ -1322,6 +1330,29 @@ function EmailTestPanel({
     <div className="space-y-5">
       {(phase.kind === "idle" || phase.kind === "error") && (
         <div className="space-y-3">
+          {/* 통신사 선택 */}
+          <div className="space-y-1.5">
+            <p className="text-xs font-medium text-muted-foreground">통신사 선택</p>
+            <div className="flex gap-2">
+              {EMAIL_CARRIER_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setCarrier(opt.value)}
+                  disabled={isBusy}
+                  className={[
+                    "flex-1 rounded-md border py-1.5 text-sm font-medium transition-colors",
+                    carrier === opt.value
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-background text-foreground hover:bg-muted",
+                    isBusy ? "opacity-50 cursor-not-allowed" : "cursor-pointer",
+                  ].join(" ")}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
           <PhoneInput value={phone} onChange={setPhone} onSubmit={() => void startVerify()} disabled={isBusy || !getAuthHeaders()} />
           {phase.kind === "error" && <p className="text-sm text-destructive">{phase.message}</p>}
         </div>
@@ -1331,12 +1362,12 @@ function EmailTestPanel({
         <div className="rounded-lg border border-border bg-muted/30 p-4 space-y-4">
           <StatusBadge phase={phase} expiresAt={phase.expiresAt} />
 
-          {/* 발송 대상 주소 */}
-          <div className="space-y-1">
-            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">문자 수신자 주소</p>
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-mono text-lg font-bold text-primary break-all">{phase.emailInfo.targetEmail}</span>
-              <CopyButton text={phase.emailInfo.targetEmail} />
+          {/* 인증코드 */}
+          <div className="rounded-md bg-primary/5 border border-primary/20 p-3 text-center space-y-1">
+            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">문자 본문에 입력할 인증코드</p>
+            <div className="flex items-center justify-center gap-3">
+              <span className="font-mono text-3xl font-bold text-primary tracking-widest">{phase.emailInfo.code}</span>
+              <CopyButton text={phase.emailInfo.code} />
             </div>
           </div>
 
@@ -1356,18 +1387,18 @@ function EmailTestPanel({
                   <span className="font-mono font-semibold text-primary">{phase.emailInfo.targetEmail}</span>
                   으로 입력하고,
                 </p>
-                <p>
-                  내용에{" "}
-                  <span className="font-mono font-bold text-primary">{phase.emailInfo.targetEmail.split("@")[0]}</span>
-                  {" "}입력 후 전송하세요.
-                </p>
+                <div className="flex items-center gap-2">
+                  <p>내용에{" "}</p>
+                  <span className="font-mono font-bold text-primary bg-primary/10 px-2 py-0.5 rounded">{phase.emailInfo.code}</span>
+                  <p>입력 후 전송하세요.</p>
+                </div>
               </div>
             </div>
             <div className="flex items-start gap-2">
               <span className="flex-shrink-0 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground text-[10px] font-bold mt-0.5">3</span>
               <p className="text-sm text-foreground">
-                자동으로 문자앱에서 이메일을 발송합니다.<br />
-                <span className="text-xs text-muted-foreground">귀하의 핸드폰 번호와 통신사를 자동으로 확인합니다.</span>
+                자동으로 이메일이 발송됩니다.<br />
+                <span className="text-xs text-muted-foreground">예상 발신 주소: {phase.emailInfo.exampleSender}</span>
               </p>
             </div>
           </div>
@@ -1434,7 +1465,7 @@ export function VerifyTestSection({ apiKeys }: { apiKeys: ApiKey[] }) {
   const TABS: { id: VerifyMethod; label: string; icon: React.ReactNode }[] = [
     { id: "carrier", label: "통신사 인증", icon: <Smartphone className="h-4 w-4" /> },
     { id: "sms",     label: "SMS 인증",   icon: <MessageSquare className="h-4 w-4" /> },
-    { id: "email",   label: "이메일 인증", icon: <Mail className="h-4 w-4" /> },
+    { id: "email",   label: "핸드폰번호인증(메일)", icon: <Mail className="h-4 w-4" /> },
   ];
 
   return (

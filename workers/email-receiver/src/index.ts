@@ -3,12 +3,12 @@
  *
  * 인증 흐름:
  *  1. 발신 주소(from) → 전화번호·통신사 추출
- *  2. 수신 주소(to)   → 세션코드 추출 (예: "9542@verime.kr" → "9542")
- *  3. 이메일 본문     → 본문 코드 추출 (사용자가 문자 내용에 입력한 코드)
+ *  2. 수신 주소(to)   → 전화번호 추출 (예: "01044309113@verime.kr" → "01044309113")
+ *  3. 이메일 본문/제목 → 4자리 인증코드 추출
  *  4. HMAC-SHA256 서명 후 백엔드 /api/v1/email/inbound 로 전달
  *
  * 환경변수:
- *   BACKEND_URL    — 백엔드 서버 URL (예: https://api.verifyme.kr)
+ *   BACKEND_URL    — 백엔드 서버 URL (예: https://api.verify.me.kr)
  *   INBOUND_SECRET — 서버의 EMAIL_INBOUND_SECRET 과 동일한 값
  */
 
@@ -21,14 +21,18 @@ export interface Env {
 // 통신사 이메일 도메인 화이트리스트
 // ---------------------------------------------------------------------------
 const CARRIER_EMAIL_DOMAINS: Record<string, string> = {
-  "7.co.kr":                 "skt",
-  "vmms.nate.com":           "skt",
-  "sktmlms.co.kr":           "skt",
-  "freemms.co.kr":           "skt_mvno",
+  // SK Telecom
+  "vmms.nate.com":   "skt",
+  "7.co.kr":         "skt",
+  "sktmlms.co.kr":   "skt",
+  "freemms.co.kr":   "skt",
+  // LG U+
   "mmsmail.uplus.co.kr":     "lgu",
   "mmsmailnxxx.uplus.co.kr": "lgu",
-  "ktfmms.magicn.com":       "kt",
-  "lge.co.kr":               "kt_mvno",
+  // KT
+  "mms.kt.co.kr":      "kt",
+  "ktfmms.magicn.com": "kt",
+  "lge.co.kr":         "kt",
 };
 
 function detectCarrier(emailAddress: string): string | null {
@@ -36,7 +40,11 @@ function detectCarrier(emailAddress: string): string | null {
   return CARRIER_EMAIL_DOMAINS[domain] ?? null;
 }
 
-function extractPhone(emailAddress: string): string | null {
+/**
+ * 통신사 발신 이메일에서 전화번호 추출
+ * 예: "01044309113@vmms.nate.com" → "01044309113"
+ */
+function extractPhoneFromSender(emailAddress: string): string | null {
   const local = emailAddress.split("@")[0] ?? "";
   const normalized = local
     .replace(/[^0-9+]/g, "")
@@ -46,41 +54,35 @@ function extractPhone(emailAddress: string): string | null {
 }
 
 /**
- * 수신 이메일 주소에서 세션코드를 추출한다.
- * 새 형식: {2-6자리 숫자}@verime.kr   → 숫자 반환
- * 구 형식: verify-{8hex}@verifyme.kr  → 8자리 hex 반환 (하위 호환)
+ * 수신 이메일 주소에서 전화번호를 추출한다.
+ * 새 형식: {전화번호}@verime.kr  (예: "01044309113@verime.kr" → "01044309113")
  */
-function extractSessionCode(toAddress: string): string | null {
+function extractToPhone(toAddress: string): string | null {
   const local = toAddress.split("@")[0] ?? "";
-
-  // 새 형식: 순수 숫자 (2~6자리)
-  if (/^\d{2,6}$/.test(local)) return local;
-
-  // 구 형식: verify-{8hex}
-  const match = local.match(/^verify-([0-9a-f]{8})$/i);
-  if (match) return match[1]!.toLowerCase();
-
+  // 한국 휴대폰 번호: 010/011/016/017/018/019로 시작하는 10-11자리
+  if (/^01[016789]\d{7,8}$/.test(local)) return local;
   return null;
 }
 
 /**
- * 이메일 raw 본문에서 코드를 추출한다.
+ * 이메일 Subject 또는 본문에서 인증코드를 추출한다.
  * SMS-to-Email 변환 시 문자 내용이 Subject 또는 Body에 포함된다.
- * - Subject 헤더를 먼저 확인 (대부분의 통신사가 Subject에 SMS 내용을 넣음)
- * - 그 다음 raw body 전체에서 코드 패턴 검색
+ * 코드는 4자리 대문자 영숫자 (예: A7K2)
  */
 async function extractBodyCode(
   message: ForwardableEmailMessage,
-  sessionCode: string,
 ): Promise<string | null> {
+  // 코드 패턴: 4자리 대문자 영숫자 (혼동 문자 제외)
+  const CODE_PATTERN = /\b([A-HJ-NP-Z2-9]{4})\b/i;
+
   // 1) Subject 헤더 확인
-  const subject = message.headers.get("subject") ?? "";
-  // subject에서 세션코드와 일치하는 숫자 덩어리를 찾는다
-  if (subject.replace(/\s/g, "").includes(sessionCode)) {
-    return sessionCode;
+  const subject = (message.headers.get("subject") ?? "").trim();
+  const subjectMatch = subject.match(CODE_PATTERN);
+  if (subjectMatch?.[1]) {
+    return subjectMatch[1].toUpperCase();
   }
 
-  // 2) 본문 읽기 (최대 32KB — SMS는 항상 작음)
+  // 2) 본문 읽기 (최대 32KB)
   try {
     const MAX_BYTES = 32 * 1024;
     const reader = message.raw.getReader();
@@ -98,32 +100,29 @@ async function extractBodyCode(
     }
     reader.releaseLock();
 
-    const rawText = new TextDecoder("utf-8", { fatal: false }).decode(
-      chunks.reduce((acc, chunk) => {
-        const merged = new Uint8Array(acc.byteLength + chunk.byteLength);
-        merged.set(acc, 0);
-        merged.set(chunk, acc.byteLength);
-        return merged;
-      }, new Uint8Array(0)),
-    );
-
-    // 본문에서 세션코드 (숫자) 패턴 검색
-    // 공백·줄바꿈 제거 후 코드가 포함되는지 확인
-    if (rawText.replace(/\s/g, "").includes(sessionCode)) {
-      return sessionCode;
+    const merged = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
     }
 
-    // base64 인코딩된 본문도 시도 (일부 통신사)
-    const base64Match = rawText.match(/Content-Transfer-Encoding:\s*base64[\s\S]*?(?:\r\n|\n)([\s\S]+?)(?:\r\n\r\n|\n\n|--)/i);
-    if (base64Match) {
-      try {
-        const decoded = atob(base64Match[1]!.replace(/\s/g, ""));
-        if (decoded.replace(/\s/g, "").includes(sessionCode)) {
-          return sessionCode;
-        }
-      } catch {
-        // base64 디코딩 실패는 무시
-      }
+    const rawText = new TextDecoder("utf-8", { fatal: false }).decode(merged);
+
+    // base64 인코딩된 본문 시도
+    const b64Match = rawText.match(
+      /Content-Transfer-Encoding:\s*base64[\s\S]*?(?:\r\n|\n)([\s\S]+?)(?:\r\n\r\n|\n\n|--)/i,
+    );
+    const textToSearch = b64Match
+      ? (() => {
+          try { return atob(b64Match[1]!.replace(/\s/g, "")); } catch { return rawText; }
+        })()
+      : rawText;
+
+    // 본문에서 코드 패턴 검색 (공백 무시)
+    const bodyMatch = textToSearch.match(CODE_PATTERN);
+    if (bodyMatch?.[1]) {
+      return bodyMatch[1].toUpperCase();
     }
   } catch (err) {
     console.warn(`[email-receiver] Failed to read raw body: ${String(err)}`);
@@ -134,7 +133,6 @@ async function extractBodyCode(
 
 /**
  * HMAC-SHA256 서명 생성 (Web Crypto API)
- * 반환값: "sha256=<hex>"
  */
 async function signPayload(secret: string, payload: string): Promise<string> {
   const keyBuf = new TextEncoder().encode(secret);
@@ -159,54 +157,48 @@ async function signPayload(secret: string, payload: string): Promise<string> {
 export default {
   async email(message: ForwardableEmailMessage, env: Env, _ctx: ExecutionContext): Promise<void> {
     const from = message.from;
-    const to = message.to;
+    const to   = message.to;
     const receivedAt = new Date().toISOString();
 
     // 1. 통신사 화이트리스트 검증
     const carrier = detectCarrier(from);
     if (!carrier) {
-      console.warn(`[email-receiver] Rejected: sender domain not in carrier whitelist — ${from}`);
+      console.warn(`[email-receiver] Rejected: sender not in carrier whitelist — ${from}`);
       message.setReject(`Sender domain not allowed: ${from.split("@")[1]}`);
       return;
     }
 
-    // 2. 발신 전화번호 추출
-    const phone = extractPhone(from);
-    if (!phone) {
-      console.warn(`[email-receiver] Cannot extract phone from: ${from}`);
-      message.setReject("Cannot extract phone number from sender address");
-      return;
-    }
-
-    // 3. 수신 주소에서 세션코드 추출
-    const sessionCode = extractSessionCode(to);
-    if (!sessionCode) {
+    // 2. 수신 주소에서 전화번호 추출 (새 형식: {phone}@verime.kr)
+    const toPhone = extractToPhone(to);
+    if (!toPhone) {
       console.warn(`[email-receiver] Invalid To address format: ${to}`);
-      message.setReject("Invalid verification address format");
+      message.setReject("Invalid verification address format — expected {phone}@verime.kr");
       return;
     }
 
-    // 4. 본문에서 코드 추출 (Subject 또는 Body)
-    //    raw 스트림은 여기서 소비됨 — 이후에는 읽을 수 없음
-    const bodyCode = await extractBodyCode(message, sessionCode);
+    // 3. 발신 전화번호 추출 (통신사 이메일에서)
+    const senderPhone = extractPhoneFromSender(from);
+
+    // 4. 본문/제목에서 인증코드 추출 (raw 스트림 소비)
+    const bodyCode = await extractBodyCode(message);
 
     console.log(
-      `[email-receiver] from=${from} to=${to} sessionCode=${sessionCode} bodyCode=${bodyCode ?? "none"} carrier=${carrier}`,
+      `[email-receiver] from=${from} to=${to} toPhone=${toPhone} bodyCode=${bodyCode ?? "none"} carrier=${carrier}`,
     );
 
-    // 5. 백엔드 서버로 전달
+    // 5. 백엔드로 전달
     const payloadObj = {
       from,
       to,
-      sessionCode,
+      toPhone,
       bodyCode: bodyCode ?? null,
-      subject: message.headers.get("subject") ?? "",
+      subject:  message.headers.get("subject") ?? "",
       receivedAt,
       carrier,
-      phone,
+      phone: senderPhone ?? toPhone,
     };
     const payloadStr = JSON.stringify(payloadObj);
-    const signature = await signPayload(env.INBOUND_SECRET, payloadStr);
+    const signature  = await signPayload(env.INBOUND_SECRET, payloadStr);
 
     const backendUrl = `${env.BACKEND_URL.replace(/\/$/, "")}/api/v1/email/inbound`;
 

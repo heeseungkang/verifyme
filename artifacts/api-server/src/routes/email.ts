@@ -2,23 +2,22 @@
  * 이메일 기반 본인인증 라우트 (Cloudflare Email Routing 연동)
  *
  * 동작 흐름:
- *  1. 고객 앱 → POST /v1/verify/email/request { phone: "01012345678" }
- *  2. 서버 → { sessionId, targetEmail: "9542@verime.kr", expiresAt, ... }
- *  3. 사용자가 폰 문자앱에서 수신자를 9542@verime.kr 로 입력해 문자(SMS) 발송
- *     → 통신사가 자동으로 MMS-to-Email 변환 (발신: 01012345678@7.co.kr 등)
- *  4. Cloudflare Email Worker → POST /v1/email/inbound { from, to, sessionCode, ... } + HMAC
- *  5. 서버: 세션코드 → 세션 조회 → 발신번호·통신사 검증 → verified 업데이트
+ *  1. 고객 앱 → POST /v1/verify/email/request { phone, carrier: "skt"|"kt"|"lgu" }
+ *  2. 서버 → { sessionId, targetEmail: "01012345678@verime.kr", code: "A7K2", expiresAt }
+ *  3. 사용자가 폰 문자앱에서 수신자를 01012345678@verime.kr, 내용에 A7K2 입력해 문자(SMS) 발송
+ *     → 통신사가 자동으로 MMS-to-Email 변환
+ *  4. Cloudflare Email Worker → POST /v1/email/inbound { from, to, toPhone, bodyCode, carrier, ... } + HMAC
+ *  5. 서버: toPhone + bodyCode → 세션 조회 → 통신사 검증 → verified 업데이트
  *  6. 고객 앱 → GET /v1/verify/email/status/:sessionId → { status: "verified" }
  *
- * 수신 이메일 도메인: verime.kr  (짧은 코드 @ 짧은 도메인)
- * 세션 코드 형식: 4자리 숫자 (예: 9542@verime.kr)
+ * 수신 이메일 도메인: verime.kr
+ * 수신 이메일 형식: {전화번호}@verime.kr  (예: 01012345678@verime.kr)
+ * 인증 코드 형식: 4자리 대문자 영숫자  (예: A7K2)
  *
  * 통신사 발신 이메일 도메인:
- *  SK Telecom: 7.co.kr, vmms.nate.com, sktmlms.co.kr
- *  SK MVNO:    freemms.co.kr
+ *  SK Telecom: vmms.nate.com, 7.co.kr, sktmlms.co.kr
  *  LG U+:      mmsmail.uplus.co.kr, mmsmailnxxx.uplus.co.kr
- *  KT:         ktfmms.magicn.com
- *  KT MVNO:    lge.co.kr
+ *  KT:         mms.kt.co.kr, ktfmms.magicn.com
  */
 
 import { Router } from "express";
@@ -31,7 +30,7 @@ import { logger } from "../lib/logger";
 
 const router = Router();
 
-/** 수신 이메일 도메인 — 짧은 숫자코드를 받는 도메인 */
+/** 수신 이메일 도메인 */
 const TARGET_DOMAIN = process.env.EMAIL_TARGET_DOMAIN ?? "verime.kr";
 
 /** 세션 TTL: 15분 */
@@ -39,24 +38,43 @@ const SESSION_TTL_MS = 15 * 60 * 1000;
 
 // ---------------------------------------------------------------------------
 // 통신사 이메일 도메인 매핑 테이블
+// 그룹: skt / lgu / kt
 // ---------------------------------------------------------------------------
 export const CARRIER_EMAIL_DOMAINS: Record<string, string> = {
-  // SK Telecom (및 SK 계열 MVNO)
-  "7.co.kr":         "skt",
+  // SK Telecom
   "vmms.nate.com":   "skt",
+  "7.co.kr":         "skt",
   "sktmlms.co.kr":   "skt",
-  "freemms.co.kr":   "skt_mvno",
+  "freemms.co.kr":   "skt",
   // LG U+
   "mmsmail.uplus.co.kr":     "lgu",
   "mmsmailnxxx.uplus.co.kr": "lgu",
-  // KT (및 KT 계열 MVNO)
+  // KT
+  "mms.kt.co.kr":      "kt",
   "ktfmms.magicn.com": "kt",
-  "lge.co.kr":         "kt_mvno",
+  "lge.co.kr":         "kt",
+};
+
+/**
+ * 사용자가 선택한 통신사 코드 → 정규 그룹 코드로 정규화
+ * (UI: skt/kt/lgu 그대로 사용)
+ */
+const CARRIER_CANONICAL: Record<string, string> = {
+  skt: "skt",
+  kt:  "kt",
+  lgu: "lgu",
+};
+
+/** 통신사별 대표 발신 도메인 (안내용) */
+const CARRIER_EXAMPLE_DOMAINS: Record<string, string> = {
+  skt: "vmms.nate.com",
+  lgu: "mmsmail.uplus.co.kr",
+  kt:  "mms.kt.co.kr",
 };
 
 /**
  * 이메일 주소에서 통신사를 판별한다.
- * 반환값: 통신사 코드 (skt / lgu / kt / skt_mvno / lgu_mvno / kt_mvno) 또는 null
+ * 반환값: "skt" | "lgu" | "kt" | null
  */
 export function detectCarrierFromEmail(email: string): string | null {
   const domain = email.split("@")[1]?.toLowerCase() ?? "";
@@ -65,8 +83,7 @@ export function detectCarrierFromEmail(email: string): string | null {
 
 /**
  * 이메일 주소에서 전화번호를 추출한다.
- * 예: "01044309113@7.co.kr" → "01044309113"
- * 숫자만 추출하고 +82 국제 형식을 국내 형식으로 변환한다.
+ * 예: "01044309113@vmms.nate.com" → "01044309113"
  */
 export function extractPhoneFromEmail(email: string): string | null {
   const localPart = email.split("@")[0] ?? "";
@@ -78,17 +95,20 @@ export function extractPhoneFromEmail(email: string): string | null {
 }
 
 /**
- * 4자리 숫자 세션코드 생성 (1000–9999)
- * targetEmail 형식: {code}@verime.kr  (예: 9542@verime.kr)
+ * 4자리 대문자 영숫자 인증코드 생성 (예: A7K2)
+ * 혼동하기 쉬운 문자(O, 0, I, 1)를 제외
  */
-function generateSessionCode(): string {
-  return String(Math.floor(Math.random() * 9000) + 1000);
+function generateCode(): string {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let code = "";
+  for (let i = 0; i < 4; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return code;
 }
 
 /**
- * Cloudflare Worker → 서버 간 웹훅 HMAC-SHA256 서명을 검증한다.
- * 서명 형식: "sha256=<hex>"
- * 시크릿 환경변수: EMAIL_INBOUND_SECRET
+ * Cloudflare Worker → 서버 간 웹훅 HMAC-SHA256 서명 검증
  */
 function verifyInboundSignature(rawBody: string, signature: string): boolean {
   const secret = process.env.EMAIL_INBOUND_SECRET;
@@ -108,57 +128,55 @@ function verifyInboundSignature(rawBody: string, signature: string): boolean {
 // POST /v1/verify/email/request
 // ---------------------------------------------------------------------------
 router.post("/v1/verify/email/request", requireApiKey("email"), async (req: ApiKeyRequest, res) => {
-  const parsed = z.object({ phone: z.string().min(9).max(16) }).safeParse(req.body);
+  const parsed = z.object({
+    phone:   z.string().min(9).max(16),
+    carrier: z.enum(["skt", "kt", "lgu"]),
+  }).safeParse(req.body);
+
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid request" });
     return;
   }
 
-  // 전화번호 정규화: +82XX → 0XX
   const rawPhone = parsed.data.phone;
+  const carrier  = parsed.data.carrier;
+
   const phone = rawPhone
     .replace(/[^0-9+]/g, "")
     .replace(/^\+82/, "0")
     .replace(/[^0-9]/g, "");
 
-  const sessionCode = generateSessionCode();
-  const sessionId = crypto.randomUUID();
-  const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
-  // 짧은 숫자코드 형식: 9542@verime.kr
-  const targetEmail = `${sessionCode}@${TARGET_DOMAIN}`;
+  const code       = generateCode();
+  const sessionId  = crypto.randomUUID();
+  const expiresAt  = new Date(Date.now() + SESSION_TTL_MS);
+  // 수신자 주소: 전화번호@verime.kr
+  const targetEmail = `${phone}@${TARGET_DOMAIN}`;
+  const exampleSender = `${phone}@${CARRIER_EXAMPLE_DOMAINS[carrier] ?? "vmms.nate.com"}`;
 
   await db.insert(verificationSessionsTable).values({
-    id: sessionId,
-    userId: req.apiUserId!,
+    id:       sessionId,
+    userId:   req.apiUserId!,
     apiKeyId: req.apiKeyId!,
-    method: "email",
-    status: "pending",
+    method:   "email",
+    status:   "pending",
     phone,
-    metadata: JSON.stringify({ sessionCode }),
+    metadata: JSON.stringify({ code, carrier }),
     expiresAt,
   });
 
-  logger.info({ sessionId, phone: phone.slice(-4), targetEmail }, "Email verification session created");
+  logger.info({ sessionId, phone: phone.slice(-4), targetEmail, carrier, code }, "Email verification session created");
 
   res.status(201).json({
     sessionId,
     targetEmail,
+    code,
+    carrier,
     expiresAt: expiresAt.toISOString(),
-    carrierEmailExamples: [
-      `${phone}@7.co.kr`,
-      `${phone}@mmsmail.uplus.co.kr`,
-      `${phone}@ktfmms.magicn.com`,
-    ],
-    message:
-      `문자 앱에서 수신자를 ${targetEmail} 로 설정해 전송하면 통신사가 자동으로 이메일로 변환합니다.\n` +
-      `(SK 발신: ${phone}@7.co.kr, LG: ${phone}@mmsmail.uplus.co.kr, KT: ${phone}@ktfmms.magicn.com)`,
+    exampleSender,
     instructions: {
       ko:
-        `폰 문자 앱(SMS/MMS)을 열고 수신자를 "${targetEmail}"로 입력한 뒤 내용 없이 발송하세요.` +
-        " 통신사가 자동으로 이메일로 변환해 발송하며, 발신 주소로 통신사를 확인합니다.",
-      en:
-        `Open your phone's messaging app, set the recipient to "${targetEmail}", and send an empty message.` +
-        " Your carrier automatically converts SMS to email using your carrier email address.",
+        `문자 앱에서 수신자를 "${targetEmail}"로 입력하고, 내용에 "${code}"를 입력한 뒤 발송하세요. ` +
+        `통신사가 자동으로 이메일로 변환합니다. (예상 발신 주소: ${exampleSender})`,
     },
   });
 });
@@ -199,9 +217,7 @@ router.get(
     try {
       const meta = session.metadata ? JSON.parse(session.metadata) : {};
       carrier = meta.carrier ?? null;
-    } catch {
-      /* ignore */
-    }
+    } catch { /* ignore */ }
 
     res.json({
       sessionId,
@@ -219,7 +235,7 @@ router.get(
 // ---------------------------------------------------------------------------
 router.post("/v1/email/inbound", async (req, res) => {
   // byte-exact HMAC 검증
-  const rawBody = req.rawBody?.toString("utf8") ?? JSON.stringify(req.body);
+  const rawBody  = req.rawBody?.toString("utf8") ?? JSON.stringify(req.body);
   const signature = String(req.headers["x-inbound-signature"] ?? "");
 
   if (!verifyInboundSignature(rawBody, signature)) {
@@ -230,49 +246,41 @@ router.post("/v1/email/inbound", async (req, res) => {
 
   const parsed = z
     .object({
-      from: z.string().email(),
-      to: z.string().email(),
-      // 새 형식: 4자리 숫자 (예: "9542")
-      // 구 형식: 8자리 hex (예: "a3f9x2k1") — 하위 호환성 유지
-      sessionCode: z.string().min(2).max(8),
-      // 사용자가 문자 본문에 입력한 코드 (Worker가 Subject/Body에서 추출)
-      bodyCode: z.string().min(2).max(8).nullable().optional(),
-      subject: z.string().optional(),
+      from:      z.string().email(),
+      to:        z.string().email(),
+      toPhone:   z.string().min(9).max(15),          // Worker가 To 주소에서 추출한 전화번호
+      bodyCode:  z.string().min(1).max(8).nullable().optional(), // 이메일 본문/제목에서 추출한 코드
+      carrier:   z.string(),                          // Worker가 From 도메인으로 감지한 통신사
+      phone:     z.string().min(9).max(15).optional(), // From 주소의 발신 전화번호
+      subject:   z.string().optional(),
       receivedAt: z.string().datetime().optional(),
     })
     .safeParse(req.body);
 
   if (!parsed.success) {
+    logger.warn({ errors: parsed.error.issues }, "Email inbound invalid payload");
     res.status(400).json({ error: "Invalid inbound payload" });
     return;
   }
 
-  const { from, to, sessionCode, bodyCode, receivedAt } = parsed.data;
-
-  // 본문 코드가 존재하면 세션코드와 일치하는지 검증
-  if (bodyCode !== undefined && bodyCode !== null && bodyCode !== sessionCode) {
-    logger.warn({ from, to, sessionCode, bodyCode }, "Body code does not match session code — rejected");
-    res.status(403).json({ error: "Body code mismatch" });
-    return;
-  }
+  const { from, to, toPhone, bodyCode, carrier: detectedCarrier, receivedAt } = parsed.data;
 
   // 통신사 화이트리스트 검증
   const fromCarrier = detectCarrierFromEmail(from);
   if (!fromCarrier) {
-    logger.warn({ from }, "Sender domain not in carrier whitelist — rejected");
+    logger.warn({ from }, "Sender domain not in carrier whitelist");
     res.status(403).json({ error: "Sender domain not in allowed carrier list" });
     return;
   }
 
-  // 발신번호 추출
-  const fromPhone = extractPhoneFromEmail(from);
-  if (!fromPhone) {
-    logger.info({ from }, "Cannot extract phone from email sender — not a carrier address");
-    res.json({ matched: false, reason: "invalid_sender_format" });
+  // bodyCode 필수 검증 (없으면 인증 불가)
+  if (!bodyCode) {
+    logger.info({ from, to, toPhone }, "No body code provided — cannot verify");
+    res.json({ matched: false, reason: "no_body_code" });
     return;
   }
 
-  // 세션코드로 pending 세션 조회 (JSON 메타데이터 내 sessionCode 매칭)
+  // toPhone 으로 pending 세션 조회
   const now = new Date();
   const sessions = await db
     .select()
@@ -281,38 +289,42 @@ router.post("/v1/email/inbound", async (req, res) => {
       and(
         eq(verificationSessionsTable.method, "email"),
         eq(verificationSessionsTable.status, "pending"),
-        eq(verificationSessionsTable.phone, fromPhone),
+        eq(verificationSessionsTable.phone, toPhone),
         sql`${verificationSessionsTable.expiresAt} > ${now}`,
       ),
     )
     .orderBy(sql`${verificationSessionsTable.createdAt} DESC`)
     .limit(20);
 
+  // bodyCode + carrier 로 세션 매칭
   const matchedSession = sessions.find((session) => {
     try {
       const meta = session.metadata ? JSON.parse(session.metadata) : {};
-      return meta.sessionCode === sessionCode;
+      const codeMatch    = meta.code === bodyCode.toUpperCase().trim();
+      const carrierMatch = !meta.carrier ||
+        CARRIER_CANONICAL[meta.carrier] === fromCarrier;
+      return codeMatch && carrierMatch;
     } catch {
       return false;
     }
   });
 
   if (!matchedSession) {
-    logger.info({ from, to, sessionCode, fromPhone }, "No matching email verification session");
+    logger.info({ from, to, toPhone, bodyCode, fromCarrier }, "No matching email verification session");
     res.json({ matched: false, reason: "no_session_match" });
     return;
   }
 
-  // 원자적 업데이트: status=pending 조건 재확인
+  // 원자적 업데이트
   const updateResult = await db
     .update(verificationSessionsTable)
     .set({
-      status: "verified",
+      status:     "verified",
       verifiedAt: receivedAt ? new Date(receivedAt) : new Date(),
-      metadata: JSON.stringify({
-        sessionCode,
-        carrier: fromCarrier,
+      metadata:   JSON.stringify({
+        carrier:     fromCarrier,
         verifiedFrom: from,
+        verifiedTo:  to,
       }),
     })
     .where(
@@ -323,18 +335,18 @@ router.post("/v1/email/inbound", async (req, res) => {
     );
 
   if (!updateResult.rowCount || updateResult.rowCount === 0) {
-    logger.info({ sessionId: matchedSession.id }, "Email session already verified by concurrent request");
+    logger.info({ sessionId: matchedSession.id }, "Email session already verified");
     res.json({ matched: false, reason: "already_verified" });
     return;
   }
 
   await logUsage(matchedSession.userId, matchedSession.apiKeyId!, "email", "success").catch(() => {});
   logger.info(
-    { sessionId: matchedSession.id, from, carrier: fromCarrier },
+    { sessionId: matchedSession.id, from, carrier: fromCarrier, toPhone },
     "Email verification succeeded",
   );
 
-  res.json({ matched: true, carrier: fromCarrier, phone: fromPhone });
+  res.json({ matched: true, carrier: fromCarrier, phone: toPhone });
 });
 
 export default router;
