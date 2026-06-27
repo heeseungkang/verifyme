@@ -87,6 +87,22 @@ export interface ImpersonateResponse {
   expiresIn: string;
 }
 
+export interface SmsDevice {
+  id: string;
+  label: string;
+  createdAt: string;
+  revokedAt: string | null;
+  lastUsedAt: string | null;
+  revoked: boolean;
+}
+
+export interface SmsDeviceCreated {
+  id: string;
+  label: string;
+  createdAt: string;
+  secret: string;
+}
+
 // ─── API helpers ──────────────────────────────────────────────────────────────
 
 export const api = {
@@ -118,4 +134,17 @@ export const api = {
 
   impersonate: (userId: string) =>
     apiFetch<ImpersonateResponse>(`/api/admin/impersonate/${userId}`, { method: "POST" }),
+
+  smsDevices: () => apiFetch<SmsDevice[]>("/api/admin/sms-devices"),
+
+  createSmsDevice: (label: string) =>
+    apiFetch<SmsDeviceCreated>("/api/admin/sms-devices", {
+      method: "POST",
+      body: JSON.stringify({ label }),
+    }),
+
+  revokeSmsDevice: (id: string) =>
+    apiFetch<{ id: string; revoked: boolean }>(`/api/admin/sms-devices/${id}/revoke`, {
+      method: "POST",
+    }),
 };

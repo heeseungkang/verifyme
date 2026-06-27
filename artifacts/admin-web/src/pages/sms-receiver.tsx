@@ -1,6 +1,7 @@
 import { AdminLayout } from "@/components/layout";
-import { useState } from "react";
-import { Copy, Check, Download, Terminal, Smartphone, Wifi, Shield } from "lucide-react";
+import { useState, useEffect, useCallback } from "react";
+import { Copy, Check, Download, Terminal, Smartphone, Wifi, Shield, Plus, Trash2, KeyRound } from "lucide-react";
+import { api, type SmsDevice, type SmsDeviceCreated } from "@/lib/api";
 
 const PROD_WEBHOOK_URL = "https://api.verify.me.kr/api/v1/sms/webhook";
 const DEV_WEBHOOK_URL  = `${window.location.origin.replace("admin.", "api.")}/api/v1/sms/webhook`;
@@ -30,6 +31,141 @@ function CodeBlock({ children }: { children: string }) {
     <div className="flex items-center justify-between bg-muted/60 rounded-md px-3 py-2 font-mono text-sm break-all">
       <span className="text-foreground">{children}</span>
       <CopyBtn text={children} />
+    </div>
+  );
+}
+
+function SmsDeviceManager() {
+  const [devices, setDevices] = useState<SmsDevice[] | null>(null);
+  const [label, setLabel] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [newSecret, setNewSecret] = useState<SmsDeviceCreated | null>(null);
+
+  const load = useCallback(() => {
+    api
+      .smsDevices()
+      .then(setDevices)
+      .catch((e) => setError(e instanceof Error ? e.message : "기기 목록을 불러오지 못했습니다"));
+  }, []);
+
+  useEffect(() => load(), [load]);
+
+  const create = () => {
+    const trimmed = label.trim();
+    if (!trimmed) return;
+    setCreating(true);
+    setError(null);
+    api
+      .createSmsDevice(trimmed)
+      .then((d) => {
+        setNewSecret(d);
+        setLabel("");
+        load();
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : "기기 등록에 실패했습니다"))
+      .finally(() => setCreating(false));
+  };
+
+  const revoke = (id: string) => {
+    if (!window.confirm("이 기기 자격증명을 폐기하시겠습니까? 해당 secret으로 온 웹훅은 즉시 거부됩니다.")) {
+      return;
+    }
+    setError(null);
+    api
+      .revokeSmsDevice(id)
+      .then(() => load())
+      .catch((e) => setError(e instanceof Error ? e.message : "폐기에 실패했습니다"));
+  };
+
+  return (
+    <div className="rounded-lg border p-5 space-y-4">
+      <div className="flex items-center gap-2 font-medium">
+        <KeyRound className="h-4 w-4 text-primary" />
+        기기 자격증명 (per-device secret)
+      </div>
+      <p className="text-sm text-muted-foreground">
+        기기를 등록하면 고유 secret이 발급됩니다. 이 값을 해당 기기 앱의 시크릿 키 칸에 입력하세요.
+        secret은 <strong className="text-foreground">발급 시 1회만</strong> 표시됩니다.
+      </p>
+
+      {error && (
+        <div className="rounded-md border border-red-500/30 bg-red-500/5 px-3 py-2 text-xs text-red-500">
+          {error}
+        </div>
+      )}
+
+      {newSecret && (
+        <div className="rounded-md border border-green-500/40 bg-green-500/5 px-3 py-3 space-y-2">
+          <p className="text-xs font-medium text-foreground">
+            "{newSecret.label}" 등록됨 — 아래 secret을 지금 복사해 앱에 입력하세요 (다시 표시되지 않습니다):
+          </p>
+          <CodeBlock>{newSecret.secret}</CodeBlock>
+          <button
+            onClick={() => setNewSecret(null)}
+            className="text-xs text-muted-foreground hover:text-foreground"
+          >
+            확인했습니다 (숨기기)
+          </button>
+        </div>
+      )}
+
+      <div className="flex items-center gap-2">
+        <input
+          value={label}
+          onChange={(e) => setLabel(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && create()}
+          placeholder="기기 이름 (예: 사무실 갤럭시 A52)"
+          maxLength={100}
+          className="flex-1 rounded-md border bg-background px-3 py-2 text-sm"
+        />
+        <button
+          onClick={create}
+          disabled={creating || !label.trim()}
+          className="inline-flex items-center gap-1.5 rounded-md bg-primary text-primary-foreground px-3 py-2 text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50"
+        >
+          <Plus className="h-4 w-4" />
+          {creating ? "등록 중..." : "기기 등록"}
+        </button>
+      </div>
+
+      <div className="space-y-2">
+        {devices === null ? (
+          <p className="text-xs text-muted-foreground">불러오는 중...</p>
+        ) : devices.length === 0 ? (
+          <p className="text-xs text-muted-foreground">등록된 기기가 없습니다.</p>
+        ) : (
+          devices.map((d) => (
+            <div
+              key={d.id}
+              className={`flex items-center justify-between rounded-md border px-3 py-2 text-sm ${
+                d.revoked ? "opacity-50" : ""
+              }`}
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="font-medium truncate">{d.label}</span>
+                  {d.revoked && (
+                    <span className="text-[11px] rounded bg-red-500/10 text-red-500 px-1.5 py-0.5">폐기됨</span>
+                  )}
+                </div>
+                <div className="text-[11px] text-muted-foreground">
+                  마지막 사용: {d.lastUsedAt ? new Date(d.lastUsedAt).toLocaleString() : "없음"}
+                </div>
+              </div>
+              {!d.revoked && (
+                <button
+                  onClick={() => revoke(d.id)}
+                  className="inline-flex items-center gap-1 text-xs text-red-500 hover:text-red-600 shrink-0 ml-3"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  폐기
+                </button>
+              )}
+            </div>
+          ))
+        )}
+      </div>
     </div>
   );
 }
@@ -94,13 +230,17 @@ export default function SmsReceiverPage() {
             <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 flex items-start gap-2">
               <Shield className="h-4 w-4 text-amber-500 mt-0.5 shrink-0" />
               <p className="text-xs text-muted-foreground">
-                <strong className="text-foreground">앱 시크릿 키</strong>는 서버 환경변수{" "}
-                <code className="font-mono bg-muted px-1 rounded">SMS_WEBHOOK_SECRET</code> 와 동일한 값입니다.
-                Replit 시크릿에서 확인하세요.
+                <strong className="text-foreground">앱 시크릿 키</strong>는 더 이상 전역 환경변수가 아닙니다.
+                아래 <strong className="text-foreground">기기 자격증명</strong> 섹션에서 기기를 등록하면
+                고유한 secret이 발급됩니다. 그 값을 해당 기기 앱의 시크릿 키 칸에 입력하세요.
+                (발급 시 1회만 표시되며, 기기를 폐기하면 그 secret으로 온 웹훅은 즉시 거부됩니다.)
               </p>
             </div>
           </div>
         </div>
+
+        {/* 기기 자격증명 */}
+        <SmsDeviceManager />
 
         {/* 동작 흐름 */}
         <div className="rounded-lg border p-5 space-y-3">

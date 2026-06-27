@@ -17,8 +17,8 @@
 import { Router } from "express";
 import { z } from "zod";
 import crypto from "crypto";
-import { db, verificationSessionsTable } from "@workspace/db";
-import { eq, and, sql } from "drizzle-orm";
+import { db, verificationSessionsTable, smsDevicesTable } from "@workspace/db";
+import { eq, and, sql, isNull } from "drizzle-orm";
 import { requireApiKey, logUsage, type ApiKeyRequest } from "../middlewares/requireApiKey";
 import { logger } from "../lib/logger";
 
@@ -33,23 +33,56 @@ function generateOtp(): string {
 }
 
 /**
- * 웹훅 요청의 HMAC-SHA256 서명을 검증한다.
- * 서명 형식: "sha256=<hex>"
- * 시그니처 생성: HMAC-SHA256(SMS_WEBHOOK_SECRET, body_string)
+ * 웹훅 요청의 HMAC-SHA256 서명을 등록된 기기별 secret과 대조해 검증한다.
+ *
+ * 서명 형식: "sha256=<hex>", 생성식: HMAC-SHA256(deviceSecret, body_string)
+ *
+ * 과거의 전역 SMS_WEBHOOK_SECRET 모델을 제거했다. 이제는 sms_devices 테이블에
+ * 저장된, revoke되지 않은 기기 secret 중 하나와 서명이 일치해야만 통과한다.
+ * → 공개 APK에서 추출한 (전역) secret이나 revoke된 기기의 secret으로 위조한
+ *   요청은 일치하는 활성 기기가 없으므로 항상 거부된다.
+ *
+ * 성능: 활성 기기 수는 소수이므로 전체 순회 + timing-safe 비교로 충분하다.
+ * X-Device-Id 헤더가 오면 해당 기기만 우선 조회하는 fast-path를 쓴다.
  */
-function verifyWebhookSignature(rawBody: string, signature: string): boolean {
-  const secret = process.env.SMS_WEBHOOK_SECRET;
-  if (!secret) {
-    logger.warn("SMS_WEBHOOK_SECRET is not set — webhook signature verification skipped in dev");
-    return process.env.NODE_ENV !== "production";
+async function verifyWebhookSignature(
+  rawBody: string,
+  signature: string,
+  deviceIdHeader: string,
+): Promise<{ ok: boolean; deviceId?: string }> {
+  if (!signature) return { ok: false };
+
+  const matches = (secret: string): boolean => {
+    const expected =
+      "sha256=" + crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
+    try {
+      return crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
+    } catch {
+      return false;
+    }
+  };
+
+  // Fast-path: 유효한 UUID 형태의 X-Device-Id가 오면 그 기기만 조회
+  if (deviceIdHeader && /^[0-9a-f-]{36}$/i.test(deviceIdHeader)) {
+    const [device] = await db
+      .select({ id: smsDevicesTable.id, secret: smsDevicesTable.secret })
+      .from(smsDevicesTable)
+      .where(and(eq(smsDevicesTable.id, deviceIdHeader), isNull(smsDevicesTable.revokedAt)))
+      .limit(1);
+    if (device && matches(device.secret)) return { ok: true, deviceId: device.id };
+    return { ok: false };
   }
 
-  const expected = "sha256=" + crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
-  try {
-    return crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
-  } catch {
-    return false;
+  // Fallback: 활성(미-revoke) 기기 전체를 순회하며 일치 여부 확인
+  const devices = await db
+    .select({ id: smsDevicesTable.id, secret: smsDevicesTable.secret })
+    .from(smsDevicesTable)
+    .where(isNull(smsDevicesTable.revokedAt));
+
+  for (const device of devices) {
+    if (matches(device.secret)) return { ok: true, deviceId: device.id };
   }
+  return { ok: false };
 }
 
 /**
@@ -158,11 +191,22 @@ router.post("/v1/sms/webhook", async (req, res) => {
   const signature = String(
     req.headers["x-signature"] ?? req.headers["x-webhook-signature"] ?? ""
   );
+  const deviceIdHeader = String(req.headers["x-device-id"] ?? "");
 
-  if (!verifyWebhookSignature(rawBody, signature)) {
+  const verified = await verifyWebhookSignature(rawBody, signature, deviceIdHeader);
+  if (!verified.ok) {
     logger.warn({ ip: req.ip }, "Webhook signature verification failed");
     res.status(401).json({ error: "Invalid webhook signature" });
     return;
+  }
+
+  // 마지막 사용 시각 기록 (검증 통과한 기기). 실패해도 본 처리는 계속.
+  if (verified.deviceId) {
+    void db
+      .update(smsDevicesTable)
+      .set({ lastUsedAt: new Date() })
+      .where(eq(smsDevicesTable.id, verified.deviceId))
+      .catch(() => {});
   }
 
   const parsed = z

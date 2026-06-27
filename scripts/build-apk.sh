@@ -35,13 +35,13 @@ URL_ESCAPED=$(printf '%s' "$WEBHOOK_URL" | sed -e 's/[\/&|]/\\&/g')
 find "$WORK_SRC/src" -name "*.java" -exec sed -i "s|__WEBHOOK_URL__|$URL_ESCAPED|g" {} +
 echo "  ✓ Webhook URL 주입: $WEBHOOK_URL"
 
-if [ -n "${SMS_WEBHOOK_SECRET:-}" ]; then
-  ESCAPED=$(printf '%s' "$SMS_WEBHOOK_SECRET" | sed -e 's/[\/&|]/\\&/g')
-  find "$WORK_SRC/src" -name "*.java" -exec sed -i "s|__WEBHOOK_SECRET__|$ESCAPED|g" {} +
-  echo "  ✓ SMS_WEBHOOK_SECRET 주입 완료"
-else
-  echo "  ⚠ SMS_WEBHOOK_SECRET 미설정 — 플레이스홀더 그대로 빌드됨 (서버 검증 실패함)"
-fi
+# 보안: APK 바이너리에는 어떤 webhook secret도 굽지 않는다.
+# 과거에는 전역 SMS_WEBHOOK_SECRET을 박았고, 이 APK가 누구나 다운로드 가능했기에
+# 시크릿을 추출해 웹훅을 위조할 수 있었다. 이제는 기기별 secret을 서버(admin
+# 콘솔 → SMS Receiver 페이지)에서 발급받아 앱 설정 화면에 1회 입력한다.
+# 플레이스홀더는 빈 문자열로 치환 → 앱은 secret 없이 시작하고, 운영자가 입력한다.
+find "$WORK_SRC/src" -name "*.java" -exec sed -i "s|__WEBHOOK_SECRET__||g" {} +
+echo "  ✓ webhook secret 미주입 (기기별 secret을 앱에서 입력) "
 
 echo "=== 1. 리소스 컴파일 ==="
 "$BUILD_TOOLS/aapt2" compile --dir "$WORK_SRC/res" -o "$OUT_DIR/res-compiled/"

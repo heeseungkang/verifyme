@@ -11,8 +11,9 @@
  */
 
 import { Router } from "express";
-import { db, usersTable, usageLogsTable, verificationSessionsTable, apiKeysTable } from "@workspace/db";
-import { eq, desc, count, sql, inArray } from "drizzle-orm";
+import crypto from "crypto";
+import { db, usersTable, usageLogsTable, verificationSessionsTable, apiKeysTable, smsDevicesTable } from "@workspace/db";
+import { eq, and, desc, count, sql, inArray, isNull } from "drizzle-orm";
 import { requireAdmin } from "../middlewares/requireAdmin";
 import { requireAdminIp } from "../middlewares/requireAdminIp";
 import { signToken } from "../lib/jwt";
@@ -219,6 +220,78 @@ router.post("/admin/impersonate/:userId", async (req: AuthRequest, res) => {
     },
     expiresIn: "2h",
   });
+});
+
+// ---------------------------------------------------------------------------
+// SMS 수신 기기(자격증명) 관리
+//
+// 전역 SMS_WEBHOOK_SECRET을 APK에 굽던 모델을 대체한다. 운영자가 기기를 만들면
+// 서버가 고유 secret을 1회 반환하고, 그 값을 해당 기기 앱에 입력한다. secret은
+// 생성 시점에만 노출되고 목록 조회에서는 절대 반환하지 않는다.
+// ---------------------------------------------------------------------------
+
+// GET /admin/sms-devices — 기기 목록 (secret 미포함)
+router.get("/admin/sms-devices", async (_req, res) => {
+  const devices = await db
+    .select({
+      id: smsDevicesTable.id,
+      label: smsDevicesTable.label,
+      createdAt: smsDevicesTable.createdAt,
+      revokedAt: smsDevicesTable.revokedAt,
+      lastUsedAt: smsDevicesTable.lastUsedAt,
+    })
+    .from(smsDevicesTable)
+    .orderBy(desc(smsDevicesTable.createdAt));
+
+  res.json(
+    devices.map((d) => ({
+      ...d,
+      revoked: d.revokedAt !== null,
+    })),
+  );
+});
+
+// POST /admin/sms-devices — 기기 등록 + secret 발급 (secret은 이때만 반환)
+router.post("/admin/sms-devices", async (req: AuthRequest, res) => {
+  const label = String((req.body?.label ?? "")).trim();
+  if (!label || label.length > 100) {
+    res.status(400).json({ error: "label is required (1-100 chars)" });
+    return;
+  }
+
+  const secret = crypto.randomBytes(32).toString("hex");
+  const [device] = await db
+    .insert(smsDevicesTable)
+    .values({ label, secret })
+    .returning({
+      id: smsDevicesTable.id,
+      label: smsDevicesTable.label,
+      createdAt: smsDevicesTable.createdAt,
+    });
+
+  // secret은 생성 응답에서 단 1회만 노출된다.
+  res.status(201).json({ ...device, secret });
+});
+
+// POST /admin/sms-devices/:id/revoke — 기기 자격증명 폐기 (이후 웹훅 거부됨)
+router.post("/admin/sms-devices/:id/revoke", async (req, res) => {
+  const id = String(req.params["id"] ?? "");
+  if (!/^[0-9a-f-]{36}$/i.test(id)) {
+    res.status(400).json({ error: "Invalid device id" });
+    return;
+  }
+
+  const result = await db
+    .update(smsDevicesTable)
+    .set({ revokedAt: new Date() })
+    .where(and(eq(smsDevicesTable.id, id), isNull(smsDevicesTable.revokedAt)))
+    .returning({ id: smsDevicesTable.id });
+
+  if (result.length === 0) {
+    res.status(404).json({ error: "Device not found or already revoked" });
+    return;
+  }
+  res.json({ id, revoked: true });
 });
 
 export default router;
