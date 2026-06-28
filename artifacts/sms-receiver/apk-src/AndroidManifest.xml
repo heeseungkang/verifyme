@@ -39,7 +39,6 @@
         <!-- NotificationListenerService: 삼성 메시지 앱 알림으로 채팅+ RCS 감지 -->
         <!-- 활성화: 설정 → 알림 → 알림 접근 허용 → SMS수신기 ON -->
         <service android:name="kr.verifyme.smsreceiver.SmsNotificationService"
-            android:label="SMS 알림 수신기"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
             android:exported="true">
             <intent-filter>
