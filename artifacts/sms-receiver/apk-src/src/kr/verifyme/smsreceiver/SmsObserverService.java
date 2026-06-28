@@ -94,13 +94,15 @@ public class SmsObserverService extends Service {
         }
         String secret = prefs.getString("webhook_secret", "");
 
-        // type=1 → INBOX (수신함) / date > lastCheck → 신규
+        // type != 2(발신) AND type != 3(임시저장) → 수신함 전체
+        // 삼성 채팅+(RCS)은 type=1이 아닌 Samsung 전용 type 값을 쓸 수 있어
+        // type=1 고정 필터를 제거하고 발신/임시저장만 배제한다.
         Cursor cursor = null;
         try {
             cursor = getContentResolver().query(
                 URI_SMS,
-                new String[]{ "address", "body", "date", "type" },
-                "date > ? AND type = 1",
+                new String[]{ "address", "body", "subject", "date", "type" },
+                "date > ? AND type != 2 AND type != 3",
                 new String[]{ String.valueOf(lastCheck) },
                 "date ASC"
             );
@@ -111,7 +113,9 @@ public class SmsObserverService extends Service {
 
             while (cursor.moveToNext()) {
                 String address = safeString(cursor, "address");
+                // RCS 일부는 body가 비어 있고 subject에 내용이 담길 수 있다
                 String body    = safeString(cursor, "body");
+                if (body.isEmpty()) body = safeString(cursor, "subject");
                 long   date    = cursor.getLong(cursor.getColumnIndexOrThrow("date"));
 
                 if (date > newestDate) newestDate = date;

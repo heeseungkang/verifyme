@@ -162,12 +162,14 @@ public class MainActivity extends Activity {
         StringBuilder result = new StringBuilder();
         int totalCount = 0;
 
-        // ── 방법 1: content://sms (표준 SMS + 채팅+ RCS) ─────────────────────
+        // ── content://sms 전체 조회 (SMS + 삼성 채팅+ RCS) ───────────────────
+        // 삼성 채팅+(RCS)는 type=1이 아닌 Samsung 전용 type 값을 사용할 수 있다.
+        // type != 2(발신) AND type != 3(임시저장) 으로 수신 메시지 전체를 가져온다.
         try {
             Cursor c = getContentResolver().query(
                 Uri.parse("content://sms"),
-                new String[]{ "address", "body", "date", "type" },
-                "type = 1",   // 1 = INBOX
+                new String[]{ "address", "body", "subject", "date", "type" },
+                "type != 2 AND type != 3",
                 null,
                 "date DESC"
             );
@@ -175,13 +177,22 @@ public class MainActivity extends Activity {
                 int smsCnt = 0;
                 SimpleDateFormat sdf = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.KOREA);
                 StringBuilder section = new StringBuilder();
-                while (c.moveToNext() && smsCnt < 20) {
-                    String addr = safeCol(c, "address");
-                    String body = safeCol(c, "body");
-                    long   date = safeLong(c, "date");
-                    section.append("[").append(sdf.format(new Date(date))).append("] ")
+                while (c.moveToNext() && smsCnt < 30) {
+                    String addr    = safeCol(c, "address");
+                    // body가 비어 있으면 subject로 대체 (RCS 일부 메시지 패턴)
+                    String body    = safeCol(c, "body");
+                    if (body.isEmpty()) body = safeCol(c, "subject");
+                    long   date    = safeLong(c, "date");
+                    int    type    = (int) safeLong(c, "type");
+
+                    // type 표시: 1=수신, 4=발신대기, 6=큐, 삼성RCS=기타
+                    String typeTag = (type == 1) ? "" : " [type=" + type + "]";
+
+                    section.append("[").append(sdf.format(new Date(date))).append("]")
+                           .append(typeTag).append(" ")
                            .append(addr).append(": ")
-                           .append(body.length() > 80 ? body.substring(0, 80) + "…" : body)
+                           .append(body.isEmpty() ? "(내용없음)" :
+                               (body.length() > 80 ? body.substring(0, 80) + "…" : body))
                            .append("\n");
                     smsCnt++;
                 }
@@ -202,19 +213,33 @@ public class MainActivity extends Activity {
 
         result.append("\n");
 
-        // ── 방법 2: content://mms-sms/conversations (MMS + 일부 RCS) ─────────
+        // ── content://mms-sms/conversations — 스레드별 최신 메시지 내용 ──────
+        // conversations URI에서 snippet 컬럼으로 각 스레드의 마지막 메시지를 표시
         try {
-            Uri convUri = Uri.parse("content://mms-sms/conversations");
-            Cursor c = getContentResolver().query(
-                convUri,
-                null, null, null,
-                "date DESC"
-            );
+            Uri convUri = Uri.parse("content://mms-sms/conversations?simple=true");
+            Cursor c = getContentResolver().query(convUri, null, null, null, "date DESC");
             if (c != null && c.getCount() > 0) {
-                result.append("💬 [MMS/RCS — content://mms-sms] ")
-                      .append(Math.min(c.getCount(), 5)).append("개 대화 스레드 존재\n");
-                result.append("  → 이 방식은 개별 메시지가 아닌 스레드 요약만 제공합니다.\n");
+                SimpleDateFormat sdf = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.KOREA);
+                StringBuilder section = new StringBuilder();
+                int thrCnt = 0;
+                while (c.moveToNext() && thrCnt < 10) {
+                    // conversations 스키마: thread_id, date, message_count, snippet, recipient_ids...
+                    String snippet   = safeCol(c, "snippet");
+                    String recipient = safeCol(c, "recipient_ids");
+                    long   date      = safeLong(c, "date");
+                    // date가 초 단위로 저장된 경우 밀리초 변환
+                    if (date > 0 && date < 10_000_000_000L) date *= 1000L;
+                    String dateStr = date > 0 ? sdf.format(new Date(date)) : "날짜미상";
+                    section.append("[").append(dateStr).append("] ")
+                           .append(recipient).append(": ")
+                           .append(snippet.isEmpty() ? "(내용없음)" :
+                               (snippet.length() > 80 ? snippet.substring(0, 80) + "…" : snippet))
+                           .append("\n");
+                    thrCnt++;
+                }
                 c.close();
+                result.append("💬 [MMS/RCS 스레드 — content://mms-sms] ").append(thrCnt).append("건\n");
+                result.append(section);
             } else {
                 result.append("💬 [content://mms-sms] 대화 없음\n");
                 if (c != null) c.close();
@@ -225,11 +250,10 @@ public class MainActivity extends Activity {
 
         result.append("\n");
 
-        // ── RCS 안내 ──────────────────────────────────────────────────────────
-        result.append("ℹ RCS 참고:\n");
-        result.append("• 삼성 메시지·통신사 채팅+: content://sms에 기록 → 위 결과에 포함\n");
-        result.append("• Google Messages RCS: 자체 DB 사용 → 이 앱으로 읽기 불가\n");
-        result.append("• ContentObserver(백그라운드)는 삼성/채팅+ RCS 실시간 감지 가능\n");
+        // ── 안내 ──────────────────────────────────────────────────────────────
+        result.append("ℹ 참고:\n");
+        result.append("• [type=N] 표시 있는 항목 = 삼성 채팅+ RCS (비표준 type)\n");
+        result.append("• Google Messages RCS는 자체 DB → 이 앱으로 읽기 불가\n");
 
         tvLog.setText(totalCount > 0 ? result.toString() : result.append("\n수신 메시지를 찾지 못했습니다.").toString());
         setStatus(totalCount > 0
