@@ -11,7 +11,14 @@
  *     잘못된 서명은 401로 거부된다 (= 서명+검증 경로가 끝까지 동작한다).
  *  4. OTP 왕복 전체: 세션 생성 → 일치하는 OTP·발신번호가 담긴 webhook POST
  *     → 세션 status가 "verified"로 전환됨을 확인한다.
- *  5. (선택) PROD_DEVICE_ID + PROD_DEVICE_SECRET 환경변수가 설정돼 있으면
+ *  5. 다중 기기·세션 격리 (실제 운영에서 기기를 여러 대 관리할 때의 회귀 방지):
+ *     - 기기 2대 등록 후 1대를 revoke → 활성 기기가 남아있어도 revoke된 기기의
+ *       서명은 (X-Device-Id 유무와 무관하게) 거부된다.
+ *     - X-Device-Id 헤더 없이 보낸 webhook이 fallback 전체 순회로 활성 기기와
+ *       올바르게 매칭된다.
+ *     - 발신번호가 다른 pending 세션 2건이 있을 때, 한쪽 번호로 온 OTP가
+ *       오직 해당 세션만 verified로 바꾸고 다른 세션은 pending으로 남긴다.
+ *  6. (선택) PROD_DEVICE_ID + PROD_DEVICE_SECRET 환경변수가 설정돼 있으면
  *     실제 운영 webhook 엔드포인트에 서명 요청을 보내 200/401을 검증한다.
  *
  * 실행:
@@ -341,13 +348,224 @@ async function verifyOtpRoundTrip(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// 5. (선택) 운영 webhook 엔드포인트 직접 프로브
+// 5. 다중 기기·세션 격리 엣지 케이스
+//    실제 운영에서 관리자가 기기를 여러 대 다루기 시작했을 때의 회귀를 막는다.
+// ---------------------------------------------------------------------------
+async function verifyMultiDeviceAndSessionIsolation(): Promise<void> {
+  console.log("=== 5. 다중 기기·세션 격리 엣지 케이스 ===");
+
+  const server = buildTestApp().listen(0);
+  await new Promise<void>((r) => server.once("listening", () => r()));
+  const port = (server.address() as AddressInfo).port;
+  const endpoint = `http://127.0.0.1:${port}/api/v1/sms/webhook`;
+
+  const sign = (secret: string, payload: string): string =>
+    "sha256=" + crypto.createHmac("sha256", secret).update(payload).digest("hex");
+
+  const post = (payload: string, headers: Record<string, string>) =>
+    fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: payload,
+    });
+
+  const createdDeviceIds: string[] = [];
+  const createdUserIds: string[] = [];
+  const createdSessionIds: string[] = [];
+
+  try {
+    const suffix = crypto.randomBytes(4).toString("hex");
+    const secretActive = crypto.randomBytes(24).toString("hex");
+    const secretRevoked = crypto.randomBytes(24).toString("hex");
+
+    // 활성 기기 + (나중에 revoke할) 또 다른 기기를 등록
+    let activeId: string;
+    let revokedId: string;
+    try {
+      const [active] = await db
+        .insert(smsDevicesTable)
+        .values({ label: `verify-harness-active-${suffix}`, secret: secretActive })
+        .returning({ id: smsDevicesTable.id });
+      activeId = active!.id;
+      createdDeviceIds.push(activeId);
+
+      const [toRevoke] = await db
+        .insert(smsDevicesTable)
+        .values({ label: `verify-harness-revoked-${suffix}`, secret: secretRevoked })
+        .returning({ id: smsDevicesTable.id });
+      revokedId = toRevoke!.id;
+      createdDeviceIds.push(revokedId);
+    } catch (e) {
+      throw new Error(
+        `임시 기기 등록 실패 (DATABASE_URL의 sms_devices 테이블 확인 필요). ` +
+          `스키마가 없으면 먼저 'pnpm --filter @workspace/db run push'를 실행하세요. ` +
+          `원본 오류: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+
+    // 두 번째 기기를 revoke (관리자가 분실 기기를 폐기하는 흐름과 동일)
+    await db
+      .update(smsDevicesTable)
+      .set({ revokedAt: new Date() })
+      .where(eq(smsDevicesTable.id, revokedId));
+
+    const noMatchPayload = JSON.stringify({
+      from: "01000000000",
+      body: "[verify-harness] no matching session",
+      receivedAt: Date.now(),
+    });
+
+    // --- (a) revoke된 기기 secret은 활성 기기가 남아있어도 거부된다 ---
+    // a-1: X-Device-Id를 명시한 fast-path
+    const revokedFast = await post(noMatchPayload, {
+      "X-Signature": sign(secretRevoked, noMatchPayload),
+      "X-Device-Id": revokedId,
+    });
+    if (revokedFast.status === 401) {
+      pass("revoke된 기기(+X-Device-Id) → HTTP 401 (거부)");
+    } else {
+      fail(`revoke된 기기(+X-Device-Id)인데 HTTP ${revokedFast.status} (401 기대)`);
+    }
+
+    // a-2: X-Device-Id 없이 fallback 전체 순회 — revoke된 기기는 순회 대상에서 빠진다
+    const revokedScan = await post(noMatchPayload, {
+      "X-Signature": sign(secretRevoked, noMatchPayload),
+    });
+    if (revokedScan.status === 401) {
+      pass("revoke된 기기(헤더 없음, fallback 순회) → HTTP 401 (거부)");
+    } else {
+      fail(`revoke된 기기(헤더 없음)인데 HTTP ${revokedScan.status} (401 기대)`);
+    }
+
+    // a-3: 활성 기기는 revoke 작업 후에도 정상 통과 (다른 기기 폐기가 영향 없음)
+    const activeFast = await post(noMatchPayload, {
+      "X-Signature": sign(secretActive, noMatchPayload),
+      "X-Device-Id": activeId,
+    });
+    if (activeFast.status === 200) {
+      pass("활성 기기(+X-Device-Id) → HTTP 200 (통과)");
+    } else {
+      fail(`활성 기기(+X-Device-Id)인데 HTTP ${activeFast.status} (200 기대)`);
+    }
+
+    // --- (b) X-Device-Id 헤더 없이도 fallback 순회로 활성 기기와 매칭된다 ---
+    const activeScan = await post(noMatchPayload, {
+      "X-Signature": sign(secretActive, noMatchPayload),
+    });
+    if (activeScan.status === 200) {
+      pass("활성 기기(헤더 없음, fallback 순회) → HTTP 200 (통과)");
+    } else {
+      fail(`활성 기기(헤더 없음)인데 HTTP ${activeScan.status} (200 기대)`);
+    }
+
+    // --- (c) 발신번호가 다른 pending 세션 2건 — 한쪽만 verified, 다른쪽 pending 유지 ---
+    // 두 세션에 일부러 같은 OTP를 부여해, 매칭이 OTP가 아니라 발신번호로
+    // 올바르게 격리되는지(교차 매칭이 없는지) 확인한다.
+    const sharedOtp = String(crypto.randomInt(100000, 999999));
+    const phoneTarget = "01088" + String(crypto.randomInt(100000, 999999));
+    const phoneOther = "01077" + String(crypto.randomInt(100000, 999999));
+
+    const mkSession = async (phone: string): Promise<string> => {
+      const [user] = await db
+        .insert(usersTable)
+        .values({
+          email: `verify-harness-iso-${crypto.randomBytes(4).toString("hex")}@__test.internal`,
+          passwordHash: "x",
+          name: "verify-harness",
+          company: "verify-harness",
+        })
+        .returning({ id: usersTable.id });
+      createdUserIds.push(user!.id);
+      const [session] = await db
+        .insert(verificationSessionsTable)
+        .values({
+          userId: user!.id,
+          method: "sms",
+          status: "pending",
+          phone,
+          metadata: JSON.stringify({ otp: sharedOtp }),
+          expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+        })
+        .returning({ id: verificationSessionsTable.id });
+      createdSessionIds.push(session!.id);
+      return session!.id;
+    };
+
+    const targetSessionId = await mkSession(phoneTarget);
+    const otherSessionId = await mkSession(phoneOther);
+    pass(
+      `발신번호가 다른 pending 세션 2건 생성 (target=${phoneTarget}, other=${phoneOther}, otp=${sharedOtp})`,
+    );
+
+    // target 번호로 온 SMS만 전달
+    const isoPayload = JSON.stringify({
+      from: phoneTarget,
+      body: `[verify-harness] 인증번호: ${sharedOtp}`,
+      receivedAt: Date.now(),
+    });
+    const isoRes = await post(isoPayload, {
+      "X-Signature": sign(secretActive, isoPayload),
+      "X-Device-Id": activeId,
+    });
+
+    if (isoRes.status !== 200) {
+      const body = await isoRes.text().catch(() => "");
+      fail(`세션 격리 webhook POST 실패 — HTTP ${isoRes.status}: ${body}`);
+    } else {
+      const json = (await isoRes.json()) as { matched?: boolean };
+      if (!json.matched) {
+        fail(`세션 격리 webhook이 matched=false — 발신번호 매칭 실패: ${JSON.stringify(json)}`);
+      }
+    }
+
+    const [target] = await db
+      .select({ status: verificationSessionsTable.status })
+      .from(verificationSessionsTable)
+      .where(eq(verificationSessionsTable.id, targetSessionId))
+      .limit(1);
+    const [other] = await db
+      .select({ status: verificationSessionsTable.status })
+      .from(verificationSessionsTable)
+      .where(eq(verificationSessionsTable.id, otherSessionId))
+      .limit(1);
+
+    if (target?.status === "verified") {
+      pass(`대상 세션(${phoneTarget}) → "verified"`);
+    } else {
+      fail(`대상 세션이 "verified"가 아님 — 현재: "${target?.status ?? "알 수 없음"}"`);
+    }
+    if (other?.status === "pending") {
+      pass(`다른 세션(${phoneOther}) → "pending" 유지 (교차 매칭 없음)`);
+    } else {
+      fail(
+        `다른 세션이 영향받음 — "pending"이어야 하는데 현재: "${other?.status ?? "알 수 없음"}"`,
+      );
+    }
+  } finally {
+    for (const id of createdSessionIds) {
+      await db
+        .delete(verificationSessionsTable)
+        .where(eq(verificationSessionsTable.id, id))
+        .catch(() => {});
+    }
+    for (const id of createdUserIds) {
+      await db.delete(usersTable).where(eq(usersTable.id, id)).catch(() => {});
+    }
+    for (const id of createdDeviceIds) {
+      await db.delete(smsDevicesTable).where(eq(smsDevicesTable.id, id)).catch(() => {});
+    }
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 6. (선택) 운영 webhook 엔드포인트 직접 프로브
 //    PROD_DEVICE_ID + PROD_DEVICE_SECRET 환경변수가 설정된 경우에만 실행.
 //    운영 DB에 등록된 기기 secret으로 서명해 200이 오는지 확인하고,
 //    잘못된 서명이 401로 거부되는지도 확인한다.
 // ---------------------------------------------------------------------------
 async function verifyProdEndpoint(): Promise<void> {
-  console.log("=== 5. 운영 webhook 엔드포인트 프로브 ===");
+  console.log("=== 6. 운영 webhook 엔드포인트 프로브 ===");
 
   // 스케줄러(`sms-probe-scheduler`)와 동일한 프로브 로직을 공유한다 — 단일 진실원천.
   const result = await runSmsForwardingProbe({
@@ -380,6 +598,7 @@ async function main(): Promise<void> {
     inspectDex();
     await verifyWebhookAuth();
     await verifyOtpRoundTrip();
+    await verifyMultiDeviceAndSessionIsolation();
     await verifyProdEndpoint();
   } catch (e) {
     if (!(e instanceof Error) || !["apk-missing", "build-failed"].includes(e.message)) {
