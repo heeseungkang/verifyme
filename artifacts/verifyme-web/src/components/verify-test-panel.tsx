@@ -353,6 +353,9 @@ function useCarrierFlow(getAuthHeaders: () => Record<string, string> | null) {
   });
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const shotRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Saved from the most recent startVerify call so confirmOtp can build rich failure messages.
+  const lastCarrierRef = useRef<CarrierCode>("kt");
+  const lastPortalRef = useRef<"kt" | "skt" | "lgu" | undefined>(undefined);
 
   const stopPolling = useCallback(() => {
     if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
@@ -397,6 +400,8 @@ function useCarrierFlow(getAuthHeaders: () => Record<string, string> | null) {
   }) => {
     const authHeaders = getAuthHeaders();
     if (!authHeaders) return;
+    lastCarrierRef.current = payload.carrier;
+    lastPortalRef.current = payload.portal;
     stopPolling();
     setPhase({ kind: "requesting" });
 
@@ -451,19 +456,48 @@ function useCarrierFlow(getAuthHeaders: () => Record<string, string> | null) {
     setPhase({ kind: "confirming", sessionId });
 
     try {
-      const res = await apiFetch<{ verified: boolean; verifiedAt?: string }>(
-        "/api/v1/verify/carrier/confirm",
-        {
-          method: "POST",
-          headers: { ...authHeaders, "Content-Type": "application/json" },
-          body: JSON.stringify({ sessionId, code: otp.trim() }),
-        },
-      );
-      if (res.verified) {
-        setPhase({ kind: "verified", verifiedAt: res.verifiedAt ?? new Date().toISOString() });
-      } else {
-        setPhase({ kind: "failed", reason: "인증번호가 올바르지 않습니다. 다시 확인해주세요." });
+      const raw = await fetch("/api/v1/verify/carrier/confirm", {
+        method: "POST",
+        headers: { ...authHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId, code: otp.trim() }),
+      });
+      const data = (await raw.json()) as {
+        verified?: boolean;
+        verifiedAt?: string;
+        error?: string;
+        code?: string;
+      };
+
+      if (raw.ok && data.verified) {
+        setPhase({ kind: "verified", verifiedAt: data.verifiedAt ?? new Date().toISOString() });
+        return;
       }
+
+      // Session expired
+      if (raw.status === 410) {
+        setPhase({ kind: "expired" });
+        return;
+      }
+
+      // Automation-level failure (AUTOMATION_ERROR / SESSION_LOST): show portal + cause
+      if (data.code === "AUTOMATION_ERROR" || data.code === "SESSION_LOST") {
+        const { reason, guidance } = buildCarrierFailure(
+          data.code,
+          lastPortalRef.current,
+          lastCarrierRef.current,
+        );
+        setPhase({ kind: "failed", reason, guidance });
+        return;
+      }
+
+      // OTP 불일치 (HTTP 422, code 없음): 간단한 안내 유지
+      if (raw.status === 422) {
+        setPhase({ kind: "failed", reason: "인증번호가 올바르지 않습니다. 다시 확인해주세요." });
+        return;
+      }
+
+      // 그 외 HTTP 오류 (409 세션 충돌 등)
+      setPhase({ kind: "error", message: data.error ?? `HTTP ${raw.status}` });
     } catch (err: unknown) {
       setPhase({ kind: "error", message: err instanceof Error ? err.message : "확인 중 오류" });
     }
