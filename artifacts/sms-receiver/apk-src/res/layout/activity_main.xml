@@ -26,7 +26,19 @@
             android:text="SMS를 수신하면 아래 Webhook URL로 HMAC-SHA256 서명된 POST 요청을 보냅니다."
             android:textSize="13sp"
             android:textColor="#666666"
-            android:layout_marginBottom="24dp"/>
+            android:layout_marginBottom="16dp"/>
+
+        <!-- 권한 상태 (항상 표시, 별도 관리) -->
+        <TextView
+            android:id="@+id/tvPermStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="권한 확인 중..."
+            android:textSize="13sp"
+            android:textColor="#333333"
+            android:padding="12dp"
+            android:background="#E8F5E9"
+            android:layout_marginBottom="16dp"/>
 
         <TextView
             android:layout_width="match_parent"
@@ -64,13 +76,14 @@
             android:inputType="textPassword"
             android:background="#FFFFFF"
             android:padding="12dp"
-            android:layout_marginBottom="24dp"/>
+            android:layout_marginBottom="16dp"/>
 
+        <!-- 버튼 행 1: 저장 / 테스트 전송 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:layout_marginBottom="16dp">
+            android:layout_marginBottom="8dp">
 
             <Button
                 android:id="@+id/btnSave"
@@ -92,6 +105,17 @@
                 android:textColor="#FFFFFF"/>
         </LinearLayout>
 
+        <!-- 버튼 행 2: 문자 읽어오기 (진단 포함) -->
+        <Button
+            android:id="@+id/btnReadSms"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="📩 문자 읽어오기 (받은편지함 조회)"
+            android:backgroundTint="#FF9800"
+            android:textColor="#FFFFFF"
+            android:layout_marginBottom="16dp"/>
+
+        <!-- 테스트/전달 상태 -->
         <TextView
             android:id="@+id/tvStatus"
             android:layout_width="match_parent"
@@ -100,7 +124,7 @@
             android:textSize="13sp"
             android:textColor="#555555"
             android:padding="12dp"
-            android:background="#E8F5E9"
+            android:background="#EEEEEE"
             android:layout_marginBottom="16dp"/>
 
         <TextView
