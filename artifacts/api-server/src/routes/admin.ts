@@ -356,4 +356,37 @@ router.get("/admin/sms-probe", async (_req, res) => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// GET /admin/sms-probe/history?limit=50 — 최근 프로브 점검 이력(타임라인)
+//
+// sms_probe_results 의 최근 N개 행을 시간 역순으로 반환한다. 운영자가 장애가
+// 언제 시작됐는지, 얼마나 지속됐는지, 실패가 깜빡이는지(flapping)를 한눈에 볼 수
+// 있게 한다. 행은 스케줄러가 7일치만 유지한다.
+// ---------------------------------------------------------------------------
+router.get("/admin/sms-probe/history", async (req, res) => {
+  const limit = Math.min(Math.max(Number(req.query["limit"] ?? 50), 1), 200);
+
+  const rows = await db
+    .select({
+      id: smsProbeResultsTable.id,
+      ok: smsProbeResultsTable.ok,
+      detail: smsProbeResultsTable.detail,
+      latencyMs: smsProbeResultsTable.latencyMs,
+      checkedAt: smsProbeResultsTable.checkedAt,
+    })
+    .from(smsProbeResultsTable)
+    .orderBy(desc(smsProbeResultsTable.checkedAt))
+    .limit(limit);
+
+  res.json(
+    rows.map((r) => ({
+      id: r.id,
+      ok: r.ok,
+      detail: r.detail,
+      latencyMs: r.latencyMs,
+      checkedAt: r.checkedAt.toISOString(),
+    })),
+  );
+});
+
 export default router;

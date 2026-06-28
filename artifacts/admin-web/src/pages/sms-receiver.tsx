@@ -1,7 +1,7 @@
 import { AdminLayout } from "@/components/layout";
 import { useState, useEffect, useCallback } from "react";
 import { Copy, Check, Download, Terminal, Smartphone, Wifi, Shield, Plus, Trash2, KeyRound, Activity, AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
-import { api, type SmsDevice, type SmsDeviceCreated, type SmsProbeStatus } from "@/lib/api";
+import { api, type SmsDevice, type SmsDeviceCreated, type SmsProbeStatus, type SmsProbeResult } from "@/lib/api";
 
 const PROD_WEBHOOK_URL = "https://api.verify.me.kr/api/v1/sms/webhook";
 const DEV_WEBHOOK_URL  = `${window.location.origin.replace("admin.", "api.")}/api/v1/sms/webhook`;
@@ -35,17 +35,62 @@ function CodeBlock({ children }: { children: string }) {
   );
 }
 
+function ProbeHistoryTimeline({ history }: { history: SmsProbeResult[] }) {
+  if (history.length === 0) {
+    return (
+      <p className="text-xs text-muted-foreground">아직 기록된 점검 이력이 없습니다.</p>
+    );
+  }
+  return (
+    <ul className="space-y-1.5">
+      {history.map((r) => (
+        <li
+          key={r.id}
+          className="flex items-center gap-2 text-xs rounded-md border px-2.5 py-1.5"
+        >
+          <span
+            className={`inline-block h-2 w-2 rounded-full shrink-0 ${
+              r.ok ? "bg-green-500" : "bg-red-500"
+            }`}
+            title={r.ok ? "정상" : "실패"}
+          />
+          <span
+            className={`font-medium shrink-0 w-9 ${
+              r.ok ? "text-green-600" : "text-red-600"
+            }`}
+          >
+            {r.ok ? "정상" : "실패"}
+          </span>
+          <span className="text-muted-foreground shrink-0 tabular-nums">
+            {new Date(r.checkedAt).toLocaleString()}
+          </span>
+          {r.latencyMs != null && (
+            <span className="text-muted-foreground shrink-0 tabular-nums">
+              {r.latencyMs}ms
+            </span>
+          )}
+          <span className="text-muted-foreground truncate" title={r.detail}>
+            {r.detail}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function ProbeStatusCard() {
   const [status, setStatus] = useState<SmsProbeStatus | null>(null);
+  const [history, setHistory] = useState<SmsProbeResult[] | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const load = useCallback(() => {
     setLoading(true);
-    api
-      .smsProbe()
-      .then((s) => {
+    Promise.all([api.smsProbe(), api.smsProbeHistory(50)])
+      .then(([s, h]) => {
         setStatus(s);
+        setHistory(h);
         setError(null);
       })
       .catch((e) => setError(e instanceof Error ? e.message : "프로브 상태를 불러오지 못했습니다"))
@@ -136,6 +181,25 @@ function ProbeStatusCard() {
             {!status.alertEmailConfigured && (
               <div className="text-amber-500">
                 ⚠ ALERT_EMAIL 미설정 — 실패해도 알림 메일이 발송되지 않습니다.
+              </div>
+            )}
+          </div>
+
+          <div className="pt-1 border-t">
+            <button
+              onClick={() => setShowHistory((v) => !v)}
+              className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <Activity className="h-3.5 w-3.5" />
+              최근 점검 이력 {showHistory ? "숨기기" : `보기${history ? ` (${history.length})` : ""}`}
+            </button>
+            {showHistory && (
+              <div className="mt-3 max-h-72 overflow-y-auto">
+                {history ? (
+                  <ProbeHistoryTimeline history={history} />
+                ) : (
+                  <p className="text-xs text-muted-foreground">불러오는 중...</p>
+                )}
               </div>
             )}
           </div>

@@ -106,6 +106,14 @@ export interface SmsDeviceCreated {
   secret: string;
 }
 
+export interface SmsProbeResult {
+  id: string;
+  ok: boolean;
+  detail: string;
+  latencyMs: number | null;
+  checkedAt: string;
+}
+
 export interface SmsProbeStatus {
   configured: boolean;
   alertEmailConfigured: boolean;
@@ -163,4 +171,7 @@ export const api = {
     }),
 
   smsProbe: () => apiFetch<SmsProbeStatus>("/api/admin/sms-probe"),
+
+  smsProbeHistory: (limit = 50) =>
+    apiFetch<SmsProbeResult[]>(`/api/admin/sms-probe/history?limit=${limit}`),
 };
