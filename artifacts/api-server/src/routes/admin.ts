@@ -18,6 +18,7 @@ import { requireAdmin } from "../middlewares/requireAdmin";
 import { requireAdminIp } from "../middlewares/requireAdminIp";
 import { signToken } from "../lib/jwt";
 import type { AuthRequest } from "../middlewares/requireJwt";
+import { detectCarrierFromEmail, extractPhoneFromEmail } from "./email";
 
 const router = Router();
 
@@ -401,6 +402,121 @@ router.get("/admin/sms-probe/history", async (req, res) => {
       checkedAt: r.checkedAt.toISOString(),
     })),
   );
+});
+
+// ---------------------------------------------------------------------------
+// POST /admin/email/force-verify
+//
+// Resend 웹훅이 미설정이거나 서명 오류로 자동 처리가 안 된 경우,
+// 어드민이 이메일 메타데이터를 직접 입력해 인증을 수동으로 완료시킨다.
+//
+// Body: { from, to, subject?, text?, bodyCode? }
+//   from     — 통신사 발신 주소 (예: 01090557017@mmsmail.uplus.co.kr)
+//   to       — 수신 주소      (예: 01090557017@verime.kr)
+//   subject  — 이메일 제목 (선택, SMS→MMS 변환 시 여기에 코드가 들어옴)
+//   text     — 이메일 본문 (선택)
+//   bodyCode — 인증 코드를 직접 지정 (선택, subject/text 파싱 실패 시 우선 사용)
+// ---------------------------------------------------------------------------
+router.post("/admin/email/force-verify", async (req, res) => {
+  const { from, to, subject, text, bodyCode: explicitCode } = req.body ?? {};
+
+  if (!from || !to) {
+    res.status(400).json({ error: "from, to 필드가 필요합니다" });
+    return;
+  }
+
+  const fromClean = String(from).trim().toLowerCase().replace(/^.*<(.+)>$/, "$1");
+  const toClean   = String(to).trim().toLowerCase().replace(/^.*<(.+)>$/, "$1");
+
+  const fromCarrier = detectCarrierFromEmail(fromClean);
+  if (!fromCarrier) {
+    res.status(422).json({
+      ok: false,
+      reason: "sender_not_carrier",
+      message: `발신 도메인이 통신사 화이트리스트에 없습니다: ${fromClean.split("@")[1]}`,
+    });
+    return;
+  }
+
+  const toPhone = extractPhoneFromEmail(toClean);
+  if (!toPhone) {
+    res.status(422).json({ ok: false, reason: "invalid_to_address", message: "수신 주소에서 전화번호를 추출할 수 없습니다" });
+    return;
+  }
+
+  // 코드 추출: 명시적 > subject > text 순
+  const CODE_RE = /\b([0-9]{4})\b/;
+  let bodyCode: string | null = explicitCode ? String(explicitCode).trim() : null;
+  if (!bodyCode && subject) { const m = String(subject).match(CODE_RE); if (m) bodyCode = m[1]!; }
+  if (!bodyCode && text)    { const m = String(text).match(CODE_RE);    if (m) bodyCode = m[1]!; }
+
+  if (!bodyCode) {
+    res.status(422).json({ ok: false, reason: "no_body_code", message: "코드를 찾을 수 없습니다. bodyCode, subject, text 중 하나에 4자리 숫자를 포함해 주세요." });
+    return;
+  }
+
+  // 세션 조회 및 업데이트
+  const CARRIER_CANONICAL: Record<string, string> = { skt: "skt", kt: "kt", lgu: "lgu" };
+  const now = new Date();
+
+  const sessions = await db
+    .select()
+    .from(verificationSessionsTable)
+    .where(
+      and(
+        eq(verificationSessionsTable.method, "email"),
+        eq(verificationSessionsTable.status, "pending"),
+        eq(verificationSessionsTable.phone, toPhone),
+        sql`${verificationSessionsTable.expiresAt} > ${now}`,
+      ),
+    )
+    .orderBy(sql`${verificationSessionsTable.createdAt} DESC`)
+    .limit(20);
+
+  const matched = sessions.find((s) => {
+    try {
+      const meta = s.metadata ? JSON.parse(s.metadata) : {};
+      const codeMatch    = meta.code === bodyCode!.toUpperCase().trim();
+      const carrierMatch = !meta.carrier || CARRIER_CANONICAL[meta.carrier] === fromCarrier;
+      return codeMatch && carrierMatch;
+    } catch { return false; }
+  });
+
+  if (!matched) {
+    const hint = sessions.length > 0
+      ? `세션은 ${sessions.length}건 있으나 코드(${bodyCode}) 또는 통신사(${fromCarrier}) 불일치`
+      : `phone=${toPhone} 에 해당하는 pending 세션 없음`;
+    res.status(422).json({ ok: false, reason: "no_session_match", message: hint });
+    return;
+  }
+
+  const updated = await db
+    .update(verificationSessionsTable)
+    .set({
+      status:     "verified",
+      verifiedAt: now,
+      metadata:   JSON.stringify({ carrier: fromCarrier, verifiedFrom: fromClean, verifiedTo: toClean, forcedByAdmin: true }),
+    })
+    .where(
+      and(
+        eq(verificationSessionsTable.id, matched.id),
+        eq(verificationSessionsTable.status, "pending"),
+      ),
+    );
+
+  if (!updated.rowCount || updated.rowCount === 0) {
+    res.json({ ok: false, reason: "already_verified" });
+    return;
+  }
+
+  res.json({
+    ok: true,
+    sessionId: matched.id,
+    phone: toPhone,
+    carrier: fromCarrier,
+    code: bodyCode,
+    message: `세션 ${matched.id.slice(0, 8)}… 수동 인증 완료`,
+  });
 });
 
 export default router;

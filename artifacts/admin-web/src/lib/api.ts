@@ -177,4 +177,10 @@ export const api = {
 
   smsProbeHistory: (limit = 50) =>
     apiFetch<SmsProbeResult[]>(`/api/admin/sms-probe/history?limit=${limit}`),
+
+  emailForceVerify: (params: { from: string; to: string; bodyCode: string }) =>
+    apiFetch<{ ok: boolean; sessionId?: string; phone?: string; carrier?: string; message: string; reason?: string }>(
+      "/api/admin/email/force-verify",
+      { method: "POST", body: JSON.stringify(params) },
+    ),
 };
