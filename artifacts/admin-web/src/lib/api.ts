@@ -103,6 +103,17 @@ export interface SmsDeviceCreated {
   secret: string;
 }
 
+export interface SmsProbeStatus {
+  configured: boolean;
+  alertEmailConfigured: boolean;
+  latest: {
+    ok: boolean;
+    detail: string;
+    latencyMs: number | null;
+    checkedAt: string;
+  } | null;
+}
+
 // ─── API helpers ──────────────────────────────────────────────────────────────
 
 export const api = {
@@ -147,4 +158,6 @@ export const api = {
     apiFetch<{ id: string; revoked: boolean }>(`/api/admin/sms-devices/${id}/revoke`, {
       method: "POST",
     }),
+
+  smsProbe: () => apiFetch<SmsProbeStatus>("/api/admin/sms-probe"),
 };

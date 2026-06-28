@@ -12,7 +12,7 @@
 
 import { Router } from "express";
 import crypto from "crypto";
-import { db, usersTable, usageLogsTable, verificationSessionsTable, apiKeysTable, smsDevicesTable } from "@workspace/db";
+import { db, usersTable, usageLogsTable, verificationSessionsTable, apiKeysTable, smsDevicesTable, smsProbeResultsTable } from "@workspace/db";
 import { eq, and, desc, count, sql, inArray, isNull } from "drizzle-orm";
 import { requireAdmin } from "../middlewares/requireAdmin";
 import { requireAdminIp } from "../middlewares/requireAdminIp";
@@ -292,6 +292,43 @@ router.post("/admin/sms-devices/:id/revoke", async (req, res) => {
     return;
   }
   res.json({ id, revoked: true });
+});
+
+// ---------------------------------------------------------------------------
+// GET /admin/sms-probe — 운영 SMS 전달 헬스체크(프로브) 최근 상태
+//
+// 스케줄러가 주기적으로 기록한 sms_probe_results 의 가장 최근 행을 반환한다.
+// configured=false 면 PROD_DEVICE_ID/SECRET 미설정으로 프로브가 비활성 상태다.
+// ---------------------------------------------------------------------------
+router.get("/admin/sms-probe", async (_req, res) => {
+  const configured = Boolean(
+    process.env["PROD_DEVICE_ID"] && process.env["PROD_DEVICE_SECRET"],
+  );
+  const alertEmailConfigured = Boolean((process.env["ALERT_EMAIL"] ?? "").trim());
+
+  const [latest] = await db
+    .select({
+      ok: smsProbeResultsTable.ok,
+      detail: smsProbeResultsTable.detail,
+      latencyMs: smsProbeResultsTable.latencyMs,
+      checkedAt: smsProbeResultsTable.checkedAt,
+    })
+    .from(smsProbeResultsTable)
+    .orderBy(desc(smsProbeResultsTable.checkedAt))
+    .limit(1);
+
+  res.json({
+    configured,
+    alertEmailConfigured,
+    latest: latest
+      ? {
+          ok: latest.ok,
+          detail: latest.detail,
+          latencyMs: latest.latencyMs,
+          checkedAt: latest.checkedAt.toISOString(),
+        }
+      : null,
+  });
 });
 
 export default router;

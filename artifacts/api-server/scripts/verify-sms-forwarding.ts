@@ -38,6 +38,7 @@ import express from "express";
 import { eq, and } from "drizzle-orm";
 import { db, pool, smsDevicesTable, verificationSessionsTable, usersTable } from "@workspace/db";
 import smsRouter from "../src/routes/sms.js";
+import { runSmsForwardingProbe } from "../src/lib/sms-probe.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const WORKSPACE_DIR = resolve(__dirname, "../../..");
@@ -348,7 +349,14 @@ async function verifyOtpRoundTrip(): Promise<void> {
 async function verifyProdEndpoint(): Promise<void> {
   console.log("=== 5. 운영 webhook 엔드포인트 프로브 ===");
 
-  if (!PROD_DEVICE_ID || !PROD_DEVICE_SECRET) {
+  // 스케줄러(`sms-probe-scheduler`)와 동일한 프로브 로직을 공유한다 — 단일 진실원천.
+  const result = await runSmsForwardingProbe({
+    deviceId: PROD_DEVICE_ID || undefined,
+    deviceSecret: PROD_DEVICE_SECRET || undefined,
+    webhookUrl: PROD_WEBHOOK_URL,
+  });
+
+  if (!result.configured) {
     console.log("  ℹ  PROD_DEVICE_ID / PROD_DEVICE_SECRET 미설정 — 건너뜀");
     console.log(
       "  ℹ  운영 배포 후 확인하려면 환경변수를 설정해 스크립트를 재실행하세요.\n" +
@@ -357,73 +365,10 @@ async function verifyProdEndpoint(): Promise<void> {
     return;
   }
 
-  const payload = JSON.stringify({
-    from: "01000000000",
-    body: "[verify-harness] prod probe — no matching session",
-    receivedAt: Date.now(),
-  });
-  const goodSig =
-    "sha256=" +
-    crypto.createHmac("sha256", PROD_DEVICE_SECRET).update(payload).digest("hex");
-
-  let okStatus: number;
-  try {
-    const okRes = await fetch(PROD_WEBHOOK_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Signature": goodSig,
-        "X-Device-Id": PROD_DEVICE_ID,
-      },
-      body: payload,
-    });
-    okStatus = okRes.status;
-  } catch (e) {
-    fail(
-      `운영 엔드포인트 도달 불가 (${PROD_WEBHOOK_URL}): ${e instanceof Error ? e.message : String(e)}`,
-    );
-    return;
-  }
-
-  if (okStatus === 200) {
-    pass(`운영 엔드포인트 유효 서명 → HTTP 200 (인증 통과)`);
-  } else if (okStatus === 401) {
-    fail(
-      `운영 엔드포인트가 유효 서명임에도 401 반환 — ` +
-        `운영 DB에 PROD_DEVICE_ID(${PROD_DEVICE_ID})의 활성 기기 행이 없거나 ` +
-        `secret이 일치하지 않습니다. admin 콘솔에서 기기를 등록/확인하세요.`,
-    );
+  if (result.ok) {
+    pass(`운영 엔드포인트 프로브 통과 — ${result.detail}`);
   } else {
-    fail(`운영 엔드포인트에서 예상치 못한 HTTP ${okStatus} (200 기대)`);
-  }
-
-  // 잘못된 서명 거부도 확인
-  const badPayload = JSON.stringify({
-    from: "01000000000",
-    body: "[verify-harness] bad-sig probe",
-    receivedAt: Date.now(),
-  });
-  let badStatus: number;
-  try {
-    const badRes = await fetch(PROD_WEBHOOK_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Signature": "sha256=" + "0".repeat(64),
-        "X-Device-Id": PROD_DEVICE_ID,
-      },
-      body: badPayload,
-    });
-    badStatus = badRes.status;
-  } catch (e) {
-    fail(`운영 잘못된-서명 프로브 요청 실패: ${e instanceof Error ? e.message : String(e)}`);
-    return;
-  }
-
-  if (badStatus === 401) {
-    pass("운영 엔드포인트 잘못된 서명 → HTTP 401 (올바르게 거부)");
-  } else {
-    fail(`운영 엔드포인트 잘못된 서명에 대해 HTTP ${badStatus} (401 기대)`);
+    fail(`운영 엔드포인트 프로브 실패 — ${result.detail}`);
   }
 }
 

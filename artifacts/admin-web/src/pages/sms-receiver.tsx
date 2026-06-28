@@ -1,7 +1,7 @@
 import { AdminLayout } from "@/components/layout";
 import { useState, useEffect, useCallback } from "react";
-import { Copy, Check, Download, Terminal, Smartphone, Wifi, Shield, Plus, Trash2, KeyRound } from "lucide-react";
-import { api, type SmsDevice, type SmsDeviceCreated } from "@/lib/api";
+import { Copy, Check, Download, Terminal, Smartphone, Wifi, Shield, Plus, Trash2, KeyRound, Activity, AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
+import { api, type SmsDevice, type SmsDeviceCreated, type SmsProbeStatus } from "@/lib/api";
 
 const PROD_WEBHOOK_URL = "https://api.verify.me.kr/api/v1/sms/webhook";
 const DEV_WEBHOOK_URL  = `${window.location.origin.replace("admin.", "api.")}/api/v1/sms/webhook`;
@@ -31,6 +31,116 @@ function CodeBlock({ children }: { children: string }) {
     <div className="flex items-center justify-between bg-muted/60 rounded-md px-3 py-2 font-mono text-sm break-all">
       <span className="text-foreground">{children}</span>
       <CopyBtn text={children} />
+    </div>
+  );
+}
+
+function ProbeStatusCard() {
+  const [status, setStatus] = useState<SmsProbeStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const load = useCallback(() => {
+    setLoading(true);
+    api
+      .smsProbe()
+      .then((s) => {
+        setStatus(s);
+        setError(null);
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : "프로브 상태를 불러오지 못했습니다"))
+      .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 60_000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  const latest = status?.latest ?? null;
+  const ok = latest?.ok ?? false;
+
+  return (
+    <div className="rounded-lg border p-5 space-y-4">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2 font-medium">
+          <Activity className="h-4 w-4 text-primary" />
+          전달 경로 헬스체크
+        </div>
+        <button
+          onClick={load}
+          disabled={loading}
+          className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+          새로고침
+        </button>
+      </div>
+      <p className="text-sm text-muted-foreground">
+        운영 webhook에 주기적으로 서명 요청을 보내 SMS 전달 경로가 살아있는지 자동으로 점검합니다.
+        실패가 감지되면 운영자에게 알림 메일이 발송됩니다.
+      </p>
+
+      {error && (
+        <div className="rounded-md border border-red-500/30 bg-red-500/5 px-3 py-2 text-xs text-red-500">
+          {error}
+        </div>
+      )}
+
+      {status && !status.configured && (
+        <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 flex items-start gap-2">
+          <AlertTriangle className="h-4 w-4 text-amber-500 mt-0.5 shrink-0" />
+          <p className="text-xs text-muted-foreground">
+            헬스체크가 <strong className="text-foreground">비활성</strong> 상태입니다.
+            점검 전용 기기를 등록한 뒤, 그 기기의 UUID와 secret을{" "}
+            <code className="font-mono">PROD_DEVICE_ID</code> /{" "}
+            <code className="font-mono">PROD_DEVICE_SECRET</code> 환경변수로 설정하세요.
+            알림 수신 메일은 <code className="font-mono">ALERT_EMAIL</code> 로 지정합니다.
+          </p>
+        </div>
+      )}
+
+      {status?.configured && (
+        <>
+          <div
+            className={`flex items-center justify-between rounded-md border px-4 py-3 ${
+              ok
+                ? "border-green-500/30 bg-green-500/5"
+                : "border-red-500/30 bg-red-500/5"
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {ok ? (
+                <CheckCircle2 className="h-5 w-5 text-green-500" />
+              ) : (
+                <AlertTriangle className="h-5 w-5 text-red-500" />
+              )}
+              <span className={`font-semibold ${ok ? "text-green-600" : "text-red-600"}`}>
+                {latest ? (ok ? "정상" : "실패") : "점검 결과 없음"}
+              </span>
+            </div>
+            {latest?.latencyMs != null && (
+              <span className="text-xs text-muted-foreground">{latest.latencyMs}ms</span>
+            )}
+          </div>
+
+          <div className="space-y-1 text-xs text-muted-foreground">
+            <div>
+              마지막 점검:{" "}
+              <span className="text-foreground">
+                {latest ? new Date(latest.checkedAt).toLocaleString() : "아직 실행되지 않음"}
+              </span>
+            </div>
+            {latest && <div className="break-words">상세: {latest.detail}</div>}
+            {!status.alertEmailConfigured && (
+              <div className="text-amber-500">
+                ⚠ ALERT_EMAIL 미설정 — 실패해도 알림 메일이 발송되지 않습니다.
+              </div>
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -181,6 +291,9 @@ export default function SmsReceiverPage() {
             앱이 백그라운드 상태에서도 계속 동작합니다.
           </p>
         </div>
+
+        {/* 전달 경로 헬스체크 */}
+        <ProbeStatusCard />
 
         {/* 다운로드 */}
         <div className="rounded-lg border p-5 space-y-4">
