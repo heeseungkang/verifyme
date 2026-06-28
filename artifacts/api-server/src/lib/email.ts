@@ -324,3 +324,93 @@ export async function sendSmsProbeAlert(opts: {
     return false;
   }
 }
+
+// ---------------------------------------------------------------------------
+// 운영 서버 IP 변경 알림
+// ---------------------------------------------------------------------------
+export async function sendIpChangeAlert(opts: {
+  oldIp: string | null;
+  newIp: string;
+}): Promise<boolean> {
+  const recipients = (process.env.ALERT_EMAIL ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (recipients.length === 0) return false;
+
+  const resend = getResendClient();
+  if (!resend) return false;
+
+  const when = new Date().toLocaleString("ko-KR", { timeZone: "Asia/Seoul" });
+
+  try {
+    const { error } = await resend.emails.send({
+      from: `Verifyme.kr 모니터링 <${FROM_ADDRESS}>`,
+      to: recipients,
+      subject: `[Verifyme.kr] 🌐 운영 서버 IP 변경 감지 — ${opts.newIp}`,
+      html: `
+<!DOCTYPE html>
+<html lang="ko">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:0;background:#f9fafb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f9fafb;padding:40px 0;">
+    <tr><td align="center">
+      <table width="540" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:12px;border:1px solid #e5e7eb;overflow:hidden;">
+        <tr>
+          <td style="background:#2563eb;padding:24px 40px;text-align:center;">
+            <span style="color:#ffffff;font-size:18px;font-weight:700;">🌐 운영 서버 IP 변경 감지</span>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:36px 40px 28px;">
+            <h1 style="margin:0 0 8px;font-size:20px;font-weight:700;color:#111827;">서버 공인 IP가 바뀌었습니다</h1>
+            <p style="margin:0 0 24px;color:#6b7280;font-size:14px;line-height:1.6;">
+              통신사 자동화가 이 IP를 사용합니다. 기존 화이트리스트 설정을 새 IP로 업데이트하세요.
+            </p>
+            <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:14px;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;">
+              <tr style="background:#f9fafb;">
+                <td style="padding:10px 16px;color:#9ca3af;width:130px;border-bottom:1px solid #f3f4f6;">이전 IP</td>
+                <td style="padding:10px 16px;color:#6b7280;font-family:monospace;font-size:15px;border-bottom:1px solid #f3f4f6;">${opts.oldIp ?? "(최초 감지)"}</td>
+              </tr>
+              <tr>
+                <td style="padding:10px 16px;color:#9ca3af;border-bottom:1px solid #f3f4f6;">새 IP</td>
+                <td style="padding:10px 16px;color:#1d4ed8;font-family:monospace;font-weight:700;font-size:15px;border-bottom:1px solid #f3f4f6;">${opts.newIp}</td>
+              </tr>
+              <tr style="background:#f9fafb;">
+                <td style="padding:10px 16px;color:#9ca3af;">변경 감지 시각</td>
+                <td style="padding:10px 16px;color:#111827;">${when}</td>
+              </tr>
+            </table>
+            <div style="margin:20px 0 0;padding:16px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;">
+              <p style="margin:0;color:#1e40af;font-size:13px;line-height:1.6;">
+                <strong>조치 사항:</strong><br>
+                SOCKS5 프록시 서버에 새 IP <code style="background:#dbeafe;padding:1px 4px;border-radius:3px;">${opts.newIp}</code>의 출력 트래픽을 허용하세요.<br>
+                통신사 포털이 IP 기반 차단을 사용한다면 화이트리스트를 업데이트하세요.
+              </p>
+            </div>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:18px 40px;border-top:1px solid #f3f4f6;text-align:center;">
+            <p style="margin:0;color:#d1d5db;font-size:12px;">Verifyme.kr 자동 모니터링 — IP 변경 감지 주기 5분</p>
+          </td>
+        </tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`,
+    });
+
+    if (error) {
+      logger.error({ error }, "IP 변경 알림 메일 발송 실패");
+      return false;
+    }
+    logger.info({ oldIp: opts.oldIp, newIp: opts.newIp }, "IP 변경 알림 메일 발송");
+    return true;
+  } catch (err) {
+    logger.error({ err }, "IP 변경 알림 메일 예외");
+    return false;
+  }
+}

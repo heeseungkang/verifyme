@@ -1,7 +1,7 @@
 import { AdminLayout } from "@/components/layout";
 import { useState, useEffect, useCallback } from "react";
-import { Copy, Check, Download, Terminal, Smartphone, Wifi, Shield, Plus, Trash2, KeyRound, Activity, AlertTriangle, CheckCircle2, RefreshCw, TrendingUp } from "lucide-react";
-import { api, type SmsDevice, type SmsDeviceCreated, type SmsProbeStatus, type SmsProbeResult } from "@/lib/api";
+import { Copy, Check, Download, Terminal, Smartphone, Wifi, Shield, Plus, Trash2, KeyRound, Activity, AlertTriangle, CheckCircle2, RefreshCw, TrendingUp, Server, Loader2 } from "lucide-react";
+import { api, type SmsDevice, type SmsDeviceCreated, type SmsProbeStatus, type SmsProbeResult, type ServerInfo } from "@/lib/api";
 
 const PROD_WEBHOOK_URL = "https://api.verify.me.kr/api/v1/sms/webhook";
 const DEV_WEBHOOK_URL  = `${window.location.origin.replace("admin.", "api.")}/api/v1/sms/webhook`;
@@ -609,15 +609,55 @@ function SmsDeviceManager() {
 }
 
 export default function SmsReceiverPage() {
+  const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
+  const [serverIpLoading, setServerIpLoading] = useState(true);
+
+  const fetchServerIp = useCallback(() => {
+    setServerIpLoading(true);
+    api.serverInfo()
+      .then(setServerInfo)
+      .catch(() => setServerInfo({ ip: null }))
+      .finally(() => setServerIpLoading(false));
+  }, []);
+
+  useEffect(() => { fetchServerIp(); }, [fetchServerIp]);
+
   return (
     <AdminLayout>
       <div className="p-6 max-w-3xl mx-auto space-y-6">
-        <div>
-          <h1 className="text-xl font-semibold">SMS Receiver APK</h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Android 기기에 설치해 수신 SMS를 자동으로 서버 웹훅으로 전달하는 앱입니다.
-            앱이 백그라운드 상태에서도 계속 동작합니다.
-          </p>
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h1 className="text-xl font-semibold">SMS Receiver APK</h1>
+            <p className="text-sm text-muted-foreground mt-1">
+              Android 기기에 설치해 수신 SMS를 자동으로 서버 웹훅으로 전달하는 앱입니다.
+              앱이 백그라운드 상태에서도 계속 동작합니다.
+            </p>
+          </div>
+
+          {/* 운영 서버 공인 IP */}
+          <div className="bg-card border border-border rounded-xl px-4 py-3 flex items-center gap-3 min-w-[210px] flex-shrink-0">
+            <div className="p-2 rounded-lg bg-slate-400/10 text-slate-400 flex-shrink-0">
+              <Server className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider mb-0.5">운영 서버 IP</p>
+              {serverIpLoading ? (
+                <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+              ) : (
+                <p className="font-mono text-sm font-semibold text-foreground truncate">
+                  {serverInfo?.ip ?? "조회 실패"}
+                </p>
+              )}
+            </div>
+            <button
+              onClick={fetchServerIp}
+              disabled={serverIpLoading}
+              className="ml-auto flex-shrink-0 p-1.5 rounded-md hover:bg-muted text-muted-foreground disabled:opacity-40 transition-colors"
+              title="새로고침"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${serverIpLoading ? "animate-spin" : ""}`} />
+            </button>
+          </div>
         </div>
 
         {/* 전달 경로 헬스체크 */}

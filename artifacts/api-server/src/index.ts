@@ -3,6 +3,7 @@ import app from "./app";
 import { logger } from "./lib/logger";
 import { startSessionCleanupScheduler } from "./lib/session-cleanup";
 import { startSmsProbeScheduler } from "./lib/sms-probe-scheduler";
+import { startIpWatcherScheduler } from "./lib/proxy-alert";
 import { initLocalProxies } from "./lib/local-proxy";
 
 const rawPort = process.env["PORT"];
@@ -28,6 +29,7 @@ app.listen(port, (err) => {
   logger.info({ port }, "Server listening");
   startSessionCleanupScheduler();
   startSmsProbeScheduler();
+  startIpWatcherScheduler();
 
   // Start local SOCKS5 forwarders so Chromium (which cannot do SOCKS5 auth)
   // can reach Korean carrier sites through the authenticated upstream proxies.

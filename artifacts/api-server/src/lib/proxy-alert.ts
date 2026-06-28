@@ -6,7 +6,7 @@
  */
 
 import { logger } from "./logger";
-import { sendProxyFailureAlert } from "./email";
+import { sendProxyFailureAlert, sendIpChangeAlert } from "./email";
 
 const COOLDOWN_MS = 30 * 60 * 1000;
 const IP_CACHE_MS  =  5 * 60 * 1000;
@@ -59,3 +59,33 @@ export async function notifyProxyFailure(opts: {
 }
 
 export { getServerIp };
+
+// ---------------------------------------------------------------------------
+// IP 변경 감시 스케줄러 (5분 주기)
+// ---------------------------------------------------------------------------
+const IP_WATCH_INTERVAL_MS = 5 * 60 * 1000;
+let lastKnownIp: string | null = null;
+let ipWatcherStarted = false;
+
+export function startIpWatcherScheduler(): void {
+  if (ipWatcherStarted) return;
+  ipWatcherStarted = true;
+
+  const check = async () => {
+    const ip = await getServerIp();
+    if (!ip) return;
+    if (ip !== lastKnownIp) {
+      const oldIp = lastKnownIp;
+      lastKnownIp = ip;
+      logger.info({ oldIp, newIp: ip }, "ip-watcher: 서버 IP 변경 감지");
+      await sendIpChangeAlert({ oldIp, newIp: ip }).catch((err) => {
+        logger.error({ err }, "ip-watcher: 알림 메일 발송 실패");
+      });
+    }
+  };
+
+  // 서버 시작 직후 최초 IP 등록 (최초에도 알림 발송)
+  check().catch(() => {});
+  setInterval(() => { check().catch(() => {}); }, IP_WATCH_INTERVAL_MS);
+  logger.info({ intervalMs: IP_WATCH_INTERVAL_MS }, "ip-watcher: IP 변경 감시 스케줄러 시작");
+}
