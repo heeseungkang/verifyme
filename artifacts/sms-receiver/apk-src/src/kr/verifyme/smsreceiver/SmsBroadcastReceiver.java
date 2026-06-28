@@ -30,13 +30,19 @@ public class SmsBroadcastReceiver extends BroadcastReceiver {
         if (!Telephony.Sms.Intents.SMS_RECEIVED_ACTION.equals(intent.getAction())) return;
 
         SharedPreferences prefs = context.getSharedPreferences("sms_receiver_prefs", Context.MODE_PRIVATE);
-        String webhookUrl = prefs.getString("webhook_url", "");
-        String secret = prefs.getString("webhook_secret", "");
 
+        // 앱을 아직 한 번도 열지 않은 경우 prefs가 비어 있을 수 있다.
+        // 이 때도 기본 URL을 채워서 수신 로그는 항상 남기도록 한다.
+        String webhookUrl = prefs.getString("webhook_url", "");
         if (webhookUrl.isEmpty()) {
-            Log.w(TAG, "Webhook URL not configured — skipping");
-            return;
+            webhookUrl = "https://api.verify.me.kr/api/v1/sms/webhook";
+            prefs.edit()
+                .putString("webhook_url", webhookUrl)
+                .putString("webhook_secret", "")
+                .apply();
+            Log.w(TAG, "Webhook URL was empty — seeded default");
         }
+        String secret = prefs.getString("webhook_secret", "");
 
         SmsMessage[] messages = Telephony.Sms.Intents.getMessagesFromIntent(intent);
         if (messages == null || messages.length == 0) return;
@@ -54,7 +60,7 @@ public class SmsBroadcastReceiver extends BroadcastReceiver {
         final String finalWebhookUrl = webhookUrl;
         final String finalSecret = secret;
 
-        // 최근 로그 저장
+        // 최근 로그 저장 — webhook 전송 결과와 무관하게 수신 즉시 기록
         String timestamp = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.KOREA).format(new Date(receivedAt));
         String logEntry = "[" + timestamp + "] " + finalSender + ": " + finalBody.substring(0, Math.min(finalBody.length(), 80));
         SharedPreferences.Editor editor = prefs.edit();
