@@ -27,7 +27,12 @@
  *       FOR UPDATE로 잠가 SELECT-이후-UPDATE 레이스 창을 강제하면, 패자 요청은
  *       반드시 already_verified로 거부되고 usage도 기록하지 않는다.
  *     - 서로 다른 두 세션을 동시에 처리해도 교차 매칭 없이 각자 검증된다.
- *  7. (선택) PROD_DEVICE_ID + PROD_DEVICE_SECRET 환경변수가 설정돼 있으면
+ *  7. 프로브 알림 전환 회귀 — 스케줄러가 "상태 전환" 순간에만 알림을 보내는지.
+ *     - 실제 sms 라우터를 임시 포트에 띄우고 기기 revoke/복구로 ok/fail을 만들어
+ *       runProbeOnce를 ok→fail→fail→ok 순서로 4회 호출한다.
+ *     - sendAlert(알림 발송)가 정확히 두 전환(장애 1 + 복구 1)에서만 호출되고,
+ *       반복 실패 사이클에는 호출되지 않음을 확인한다.
+ *  8. (선택) PROD_DEVICE_ID + PROD_DEVICE_SECRET 환경변수가 설정돼 있으면
  *     실제 운영 webhook 엔드포인트에 서명 요청을 보내 200/401을 검증한다.
  *
  * 실행:
@@ -51,7 +56,7 @@ import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import type { AddressInfo } from "node:net";
 import express from "express";
-import { eq, and } from "drizzle-orm";
+import { eq, and, gte } from "drizzle-orm";
 import {
   db,
   pool,
@@ -59,9 +64,14 @@ import {
   verificationSessionsTable,
   usersTable,
   usageLogsTable,
+  smsProbeResultsTable,
 } from "@workspace/db";
 import smsRouter from "../src/routes/sms.js";
 import { runSmsForwardingProbe } from "../src/lib/sms-probe.js";
+import {
+  runProbeOnce,
+  __setProbeAlertBaselineForTest,
+} from "../src/lib/sms-probe-scheduler.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const WORKSPACE_DIR = resolve(__dirname, "../../..");
@@ -915,13 +925,156 @@ async function verifyConcurrentWebhookRace(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// 7. (선택) 운영 webhook 엔드포인트 직접 프로브
+// 7. 프로브 알림 전환 회귀 테스트 (ok → fail → fail → ok)
+//    스케줄러는 "상태가 전환되는 순간"에만 알림 메일을 보낸다(반복 실패엔 미발송).
+//    이 전환 로직이 향후 리팩터로 조용히 깨지지 않도록, 실제 sms 라우터를 임시
+//    포트에 띄우고 기기 revoke/복구로 ok/fail을 만들어 runProbeOnce를 4회 호출하며,
+//    sendAlert가 정확히 두 전환(장애 1 + 복구 1)에서만 불리는지 검증한다.
+// ---------------------------------------------------------------------------
+function restoreEnv(key: string, value: string | undefined): void {
+  if (value === undefined) delete process.env[key];
+  else process.env[key] = value;
+}
+
+async function verifyProbeAlertTransitions(): Promise<void> {
+  console.log("=== 7. 프로브 알림 전환 (ok→fail→fail→ok) ===");
+
+  const server = buildTestApp().listen(0);
+  await new Promise<void>((r) => server.once("listening", () => r()));
+  const port = (server.address() as AddressInfo).port;
+  const endpoint = `http://127.0.0.1:${port}/api/v1/sms/webhook`;
+
+  const secret = crypto.randomBytes(24).toString("hex");
+  const testStart = new Date();
+
+  // 프로브가 운영이 아닌 로컬 라우터를 두드리도록 env를 임시로 가리킨다(끝나면 복원).
+  const savedEnv = {
+    id: process.env["PROD_DEVICE_ID"],
+    secret: process.env["PROD_DEVICE_SECRET"],
+    url: process.env["PROD_WEBHOOK_URL"],
+  };
+
+  // 실제 메일 발송 대신 호출만 기록하는 스파이.
+  const alertCalls: Array<{ ok: boolean; detail: string; checkedAt: Date }> = [];
+  const sendAlertSpy = async (opts: {
+    ok: boolean;
+    detail: string;
+    checkedAt: Date;
+  }): Promise<boolean> => {
+    alertCalls.push(opts);
+    return true;
+  };
+
+  let deviceId: string | undefined;
+
+  try {
+    try {
+      const [device] = await db
+        .insert(smsDevicesTable)
+        .values({
+          label: `verify-harness-probe-${crypto.randomBytes(4).toString("hex")}`,
+          secret,
+        })
+        .returning({ id: smsDevicesTable.id });
+      deviceId = device!.id;
+    } catch (e) {
+      throw new Error(
+        `임시 기기 등록 실패 (DATABASE_URL의 sms_devices 테이블 확인 필요). ` +
+          `스키마가 없으면 먼저 'pnpm --filter @workspace/db run push'를 실행하세요. ` +
+          `원본 오류: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+
+    process.env["PROD_DEVICE_ID"] = deviceId;
+    process.env["PROD_DEVICE_SECRET"] = secret;
+    process.env["PROD_WEBHOOK_URL"] = endpoint;
+
+    // baseline=ok: 첫 ok 프로브는 "전환"이 아니므로 알림이 없어야 한다.
+    // (DB에 남은 과거 행에 흔들리지 않도록 baseline을 명시적으로 고정한다.)
+    __setProbeAlertBaselineForTest(true);
+
+    // (1) ok — 활성 기기 → 유효 서명 200 / 잘못된 서명 401. 전환 아님 → 알림 0건.
+    await runProbeOnce({ sendAlert: sendAlertSpy });
+    if (alertCalls.length === 0) {
+      pass("ok (baseline ok) → 알림 없음 (전환 아님)");
+    } else {
+      fail(`첫 ok에서 알림이 발송됨 (누적 ${alertCalls.length}건) — 전환이 아닌데 발송`);
+    }
+
+    // (2) fail — 기기 revoke → 유효 서명도 401 → 프로브 ok=false. ok→fail 전환 → 경보 1건.
+    await db
+      .update(smsDevicesTable)
+      .set({ revokedAt: new Date() })
+      .where(eq(smsDevicesTable.id, deviceId));
+    await runProbeOnce({ sendAlert: sendAlertSpy });
+    if (alertCalls.length === 1 && alertCalls[0]!.ok === false) {
+      pass("ok→fail 전환 → 장애 경보 1건 (ok=false)");
+    } else {
+      fail(
+        `ok→fail 전환에서 장애 경보 1건(ok=false)이어야 하는데 ` +
+          `누적 ${alertCalls.length}건 (${JSON.stringify(alertCalls.map((a) => a.ok))})`,
+      );
+    }
+
+    // (3) fail 반복 — 같은 실패 상태 유지. 전환 아님 → 추가 알림 없음 (스팸 방지).
+    await runProbeOnce({ sendAlert: sendAlertSpy });
+    if (alertCalls.length === 1) {
+      pass("fail 반복 → 추가 알림 없음 (스팸 방지)");
+    } else {
+      fail(`fail 반복에서 추가 알림이 없어야 하는데 누적 ${alertCalls.length}건`);
+    }
+
+    // (4) ok — 기기 복구(un-revoke) → 유효 서명 200 / 잘못된 서명 401. fail→ok 전환 → 복구 1건.
+    await db
+      .update(smsDevicesTable)
+      .set({ revokedAt: null })
+      .where(eq(smsDevicesTable.id, deviceId));
+    await runProbeOnce({ sendAlert: sendAlertSpy });
+    if (alertCalls.length === 2 && alertCalls[1]!.ok === true) {
+      pass("fail→ok 전환 → 복구 알림 1건 (ok=true)");
+    } else {
+      fail(
+        `fail→ok 전환에서 복구 알림(ok=true)이 와야 하는데 ` +
+          `누적 ${alertCalls.length}건 (${JSON.stringify(alertCalls.map((a) => a.ok))})`,
+      );
+    }
+
+    // 종합: 전체 ok→fail→fail→ok에서 정확히 2건(전환 2회)만, [fail, ok] 순서로 발송.
+    const seq = alertCalls.map((a) => a.ok);
+    if (seq.length === 2 && seq[0] === false && seq[1] === true) {
+      pass("전체 시퀀스 알림 정확히 2건 [fail, ok] — 반복 실패엔 미발송");
+    } else {
+      fail(`전체 시퀀스 알림이 [false, true] 2건이어야 하는데 ${JSON.stringify(seq)}`);
+    }
+  } catch (e) {
+    if (e instanceof Error && e.message.includes("sms_devices")) throw e;
+    fail(`프로브 알림 전환 검증 중 예기치 못한 오류: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    restoreEnv("PROD_DEVICE_ID", savedEnv.id);
+    restoreEnv("PROD_DEVICE_SECRET", savedEnv.secret);
+    restoreEnv("PROD_WEBHOOK_URL", savedEnv.url);
+    // 전환 baseline을 원래 상태(미확정)로 되돌려 step 8 등에 영향 없게 한다.
+    __setProbeAlertBaselineForTest(null);
+    // 이 테스트가 만든 probe 결과 행만 정리.
+    await db
+      .delete(smsProbeResultsTable)
+      .where(gte(smsProbeResultsTable.checkedAt, testStart))
+      .catch(() => {});
+    if (deviceId) {
+      await db.delete(smsDevicesTable).where(eq(smsDevicesTable.id, deviceId)).catch(() => {});
+    }
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 8. (선택) 운영 webhook 엔드포인트 직접 프로브
 //    PROD_DEVICE_ID + PROD_DEVICE_SECRET 환경변수가 설정된 경우에만 실행.
 //    운영 DB에 등록된 기기 secret으로 서명해 200이 오는지 확인하고,
 //    잘못된 서명이 401로 거부되는지도 확인한다.
 // ---------------------------------------------------------------------------
 async function verifyProdEndpoint(): Promise<void> {
-  console.log("=== 7. 운영 webhook 엔드포인트 프로브 ===");
+  console.log("=== 8. 운영 webhook 엔드포인트 프로브 ===");
 
   // 스케줄러(`sms-probe-scheduler`)와 동일한 프로브 로직을 공유한다 — 단일 진실원천.
   const result = await runSmsForwardingProbe({
@@ -956,6 +1109,7 @@ async function main(): Promise<void> {
     await verifyOtpRoundTrip();
     await verifyMultiDeviceAndSessionIsolation();
     await verifyConcurrentWebhookRace();
+    await verifyProbeAlertTransitions();
     await verifyProdEndpoint();
   } catch (e) {
     if (!(e instanceof Error) || !["apk-missing", "build-failed"].includes(e.message)) {

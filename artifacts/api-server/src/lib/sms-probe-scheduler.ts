@@ -23,6 +23,23 @@ const RETENTION_MS = 7 * 24 * 60 * 60 * 1000; // 7일치 결과만 보관
 /** 직전 프로브의 ok 상태 (전환 감지용). null = 아직 결과 없음 */
 let lastOk: boolean | null = null;
 
+/**
+ * 테스트 전용: 전환 감지용 baseline(lastOk)을 강제로 설정한다.
+ *
+ * runProbeOnce는 lastOk===null일 때만 DB에서 마지막 상태를 읽어오므로, 회귀
+ * 테스트가 DB에 남은 과거 행에 흔들리지 않도록 시작 baseline을 명시적으로
+ * 고정할 때 사용한다. (운영 코드 경로에서는 호출되지 않는다.)
+ */
+export function __setProbeAlertBaselineForTest(value: boolean | null): void {
+  lastOk = value;
+}
+
+/** runProbeOnce에 주입 가능한 의존성 (테스트에서 알림 발송을 가로채기 위함). */
+export interface RunProbeOnceDeps {
+  /** 상태 전환 시 호출할 알림 발송 함수. 미지정 시 실제 메일 발송을 사용한다. */
+  sendAlert?: typeof sendSmsProbeAlert;
+}
+
 async function pruneOldResults(): Promise<void> {
   try {
     await db
@@ -33,7 +50,8 @@ async function pruneOldResults(): Promise<void> {
   }
 }
 
-export async function runProbeOnce(): Promise<void> {
+export async function runProbeOnce(deps: RunProbeOnceDeps = {}): Promise<void> {
+  const sendAlert = deps.sendAlert ?? sendSmsProbeAlert;
   const result = await runSmsForwardingProbe();
 
   // 자격증명 미설정이면 기록도 알림도 하지 않는다 (개발 환경 보호).
@@ -79,7 +97,7 @@ export async function runProbeOnce(): Promise<void> {
   const transitionedToOk = result.ok === true && lastOk === false;
 
   if (transitionedToFail || transitionedToOk) {
-    void sendSmsProbeAlert({
+    void sendAlert({
       ok: result.ok,
       detail: result.detail,
       checkedAt,
