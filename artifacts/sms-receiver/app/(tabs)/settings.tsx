@@ -14,7 +14,7 @@ import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useColors } from "@/hooks/useColors";
 import { useApp } from "@/context/AppContext";
-import { setWebhookConfig, isAvailable as isSmsNativeAvailable } from "../../modules/SmsReceiver";
+import { setFullConfig, isAvailable as isSmsNativeAvailable } from "../../modules/SmsReceiver";
 
 const DEFAULT_WEBHOOK_URL = "https://verifyme-kr.replit.app/api/v1/sms/webhook";
 
@@ -104,6 +104,7 @@ export default function SettingsScreen() {
   const { settings, updateSettings, isConfigured } = useApp();
   const [webhookUrl, setWebhookUrl] = useState(settings.webhookUrl || DEFAULT_WEBHOOK_URL);
   const [webhookSecret, setWebhookSecret] = useState(settings.webhookSecret);
+  const [deviceId, setDeviceId] = useState(settings.deviceId);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
 
@@ -117,10 +118,12 @@ export default function SettingsScreen() {
     try {
       const url = webhookUrl.trim();
       const secret = webhookSecret.trim();
-      await updateSettings({ webhookUrl: url, webhookSecret: secret });
+      const did = deviceId.trim();
+      await updateSettings({ webhookUrl: url, webhookSecret: secret, deviceId: did });
       // 네이티브 SharedPreferences에도 저장 (BroadcastReceiver가 앱 종료 시에도 참조)
+      // setFullConfig는 동시에 하트비트 WorkManager 작업도 예약한다.
       if (isSmsNativeAvailable()) {
-        setWebhookConfig(url, secret);
+        setFullConfig(url, secret, did);
       }
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       Alert.alert("저장 완료", "설정이 저장되었습니다.");
@@ -214,11 +217,20 @@ export default function SettingsScreen() {
         />
         <View style={[styles.divider, { backgroundColor: colors.border }]} />
         <SettingRow
-          label="앱 시크릿 키"
-          hint="서버 환경변수 SMS_WEBHOOK_SECRET 와 동일한 값"
+          label="기기 UUID"
+          hint="관리자 콘솔에서 발급한 기기 UUID (하트비트 전송 및 빠른 인증에 사용)"
+          value={deviceId}
+          onChangeText={setDeviceId}
+          placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+          testID="device-id-input"
+        />
+        <View style={[styles.divider, { backgroundColor: colors.border }]} />
+        <SettingRow
+          label="기기 시크릿 키"
+          hint="관리자 콘솔에서 기기 등록 시 발급한 secret (한 번만 표시됨)"
           value={webhookSecret}
           onChangeText={setWebhookSecret}
-          placeholder="your-secret-key"
+          placeholder="your-device-secret"
           secureTextEntry
           testID="webhook-secret-input"
         />

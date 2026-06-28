@@ -246,6 +246,7 @@ router.get("/admin/sms-devices", async (_req, res) => {
       createdAt: smsDevicesTable.createdAt,
       revokedAt: smsDevicesTable.revokedAt,
       lastUsedAt: smsDevicesTable.lastUsedAt,
+      lastSeenAt: smsDevicesTable.lastSeenAt,
     })
     .from(smsDevicesTable)
     .orderBy(desc(smsDevicesTable.createdAt));
@@ -256,20 +257,33 @@ router.get("/admin/sms-devices", async (_req, res) => {
   res.json(
     devices.map((d) => {
       const revoked = d.revokedAt !== null;
+
       const minutesSinceLastUse =
         d.lastUsedAt != null
           ? Math.floor((now - d.lastUsedAt.getTime()) / 60_000)
           : null;
-      // stale은 "전달에 성공한 적이 있으나 임계값 넘게 잠잠한" 활성 기기에만 의미가 있다.
-      const stale =
-        !revoked &&
-        d.lastUsedAt != null &&
-        now - d.lastUsedAt.getTime() > thresholdMs;
+
+      const minutesSinceLastSeen =
+        d.lastSeenAt != null
+          ? Math.floor((now - d.lastSeenAt.getTime()) / 60_000)
+          : null;
+
+      // 하트비트가 있는 기기 → lastSeenAt 기준으로 생존 여부 판단.
+      // 하트비트 미지원 구버전 → lastUsedAt으로 폴백 (업그레이드 전 오탐 방지).
+      const heartbeatAvailable = d.lastSeenAt != null;
+      const stale = !revoked && (
+        heartbeatAvailable
+          ? now - d.lastSeenAt!.getTime() > thresholdMs
+          : d.lastUsedAt != null && now - d.lastUsedAt.getTime() > thresholdMs
+      );
+
       return {
         ...d,
         revoked,
         stale,
+        heartbeatAvailable,
         minutesSinceLastUse,
+        minutesSinceLastSeen,
         staleThresholdMinutes: SMS_DEVICE_STALE_MINUTES,
       };
     }),

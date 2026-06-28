@@ -8,6 +8,7 @@ export interface SmsMessage {
 
 declare class SmsReceiverModule extends NativeModule {
   setWebhookConfig(url: string, secret: string): void;
+  setFullConfig(url: string, secret: string, deviceId: string): void;
   clearWebhookConfig(): void;
 }
 
@@ -39,6 +40,14 @@ export function addSmsListener(callback: (message: SmsMessage) => void): { remov
  */
 export function setWebhookConfig(url: string, secret: string): void {
   module?.setWebhookConfig(url, secret);
+}
+
+/**
+ * 웹훅 URL, 시크릿, 기기 UUID를 함께 저장하고 하트비트 스케줄러를 시작한다.
+ * 설정 저장 시 이 함수를 사용하면 서버가 기기 생존 여부를 추적할 수 있게 된다.
+ */
+export function setFullConfig(url: string, secret: string, deviceId: string): void {
+  module?.setFullConfig(url, secret, deviceId);
 }
 
 export function clearWebhookConfig(): void {

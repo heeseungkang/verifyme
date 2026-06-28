@@ -4,6 +4,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 const STORAGE_KEYS = {
   WEBHOOK_URL: "@sms_receiver/webhook_url",
   WEBHOOK_SECRET: "@sms_receiver/webhook_secret",
+  DEVICE_ID: "@sms_receiver/device_id",
   LOGS: "@sms_receiver/logs",
 };
 
@@ -19,6 +20,7 @@ export interface SmsLog {
 interface AppSettings {
   webhookUrl: string;
   webhookSecret: string;
+  deviceId: string;
 }
 
 interface AppContextValue {
@@ -37,20 +39,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<AppSettings>({
     webhookUrl: "",
     webhookSecret: "",
+    deviceId: "",
   });
   const [logs, setLogs] = useState<SmsLog[]>([]);
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     void (async () => {
-      const [url, secret, storedLogs] = await Promise.all([
+      const [url, secret, deviceId, storedLogs] = await Promise.all([
         AsyncStorage.getItem(STORAGE_KEYS.WEBHOOK_URL),
         AsyncStorage.getItem(STORAGE_KEYS.WEBHOOK_SECRET),
+        AsyncStorage.getItem(STORAGE_KEYS.DEVICE_ID),
         AsyncStorage.getItem(STORAGE_KEYS.LOGS),
       ]);
       setSettings({
         webhookUrl: url ?? "",
         webhookSecret: secret ?? "",
+        deviceId: deviceId ?? "",
       });
       if (storedLogs) {
         try {
@@ -72,6 +77,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     await Promise.all([
       AsyncStorage.setItem(STORAGE_KEYS.WEBHOOK_URL, next.webhookUrl),
       AsyncStorage.setItem(STORAGE_KEYS.WEBHOOK_SECRET, next.webhookSecret),
+      AsyncStorage.setItem(STORAGE_KEYS.DEVICE_ID, next.deviceId),
     ]);
   };
 

@@ -93,9 +93,12 @@ export interface SmsDevice {
   createdAt: string;
   revokedAt: string | null;
   lastUsedAt: string | null;
+  lastSeenAt: string | null;
   revoked: boolean;
   stale: boolean;
+  heartbeatAvailable: boolean;
   minutesSinceLastUse: number | null;
+  minutesSinceLastSeen: number | null;
   staleThresholdMinutes: number;
 }
 

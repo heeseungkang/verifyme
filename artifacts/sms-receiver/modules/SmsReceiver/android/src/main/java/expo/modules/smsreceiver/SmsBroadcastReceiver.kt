@@ -53,6 +53,7 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
 
     val webhookUrl = SmsReceiverModule.getWebhookUrl(context)
     val webhookSecret = SmsReceiverModule.getWebhookSecret(context)
+    val deviceId = SmsReceiverModule.getDeviceId(context)
 
     if (webhookUrl.isNullOrBlank()) {
       Log.w(TAG, "Webhook URL not configured — SMS dropped. Configure in app settings.")
@@ -63,7 +64,7 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
     val pendingResult = goAsync()
     Thread {
       try {
-        postToWebhook(webhookUrl, webhookSecret, from, body, receivedAt)
+        postToWebhook(webhookUrl, webhookSecret, deviceId, from, body, receivedAt)
       } catch (e: Exception) {
         Log.e(TAG, "Failed to forward SMS to webhook: ${e.message}", e)
       } finally {
@@ -75,6 +76,7 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
   private fun postToWebhook(
     webhookUrl: String,
     secret: String?,
+    deviceId: String?,
     from: String,
     body: String,
     receivedAt: String,
@@ -87,7 +89,10 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
     try {
       conn.requestMethod = "POST"
       conn.setRequestProperty("Content-Type", "application/json")
-      conn.setRequestProperty("X-Webhook-Signature", signature)
+      conn.setRequestProperty("X-Signature", signature)
+      if (!deviceId.isNullOrBlank()) {
+        conn.setRequestProperty("X-Device-Id", deviceId)
+      }
       conn.connectTimeout = CONNECT_TIMEOUT_MS
       conn.readTimeout = READ_TIMEOUT_MS
       conn.doOutput = true

@@ -297,4 +297,39 @@ router.post("/v1/sms/webhook", async (req, res) => {
   res.json({ matched: true, count: 1 });
 });
 
+// ---------------------------------------------------------------------------
+// POST /v1/sms/heartbeat  (Android 앱 → 서버, 기기 생존 신호)
+//
+// 앱이 주기적으로 서명된 핑을 보내 서버가 기기의 생존 여부를 알 수 있게 한다.
+// 실제 SMS 수신이 없어도 lastSeenAt이 갱신되므로, 관리자 화면의 "전달 끊김 의심"
+// 배지가 산발적 SMS 부재(정상)를 오탐하지 않게 된다.
+//
+// Headers: X-Device-Id (기기 UUID), X-Signature (sha256=<hmac>)
+// Body:    { "ts": "<ISO timestamp>" }
+// ---------------------------------------------------------------------------
+router.post("/v1/sms/heartbeat", async (req, res) => {
+  const rawBody = req.rawBody?.toString("utf8") ?? JSON.stringify(req.body);
+  const signature = String(
+    req.headers["x-signature"] ?? req.headers["x-webhook-signature"] ?? ""
+  );
+  const deviceIdHeader = String(req.headers["x-device-id"] ?? "");
+
+  const verified = await verifyWebhookSignature(rawBody, signature, deviceIdHeader);
+  if (!verified.ok) {
+    logger.warn({ ip: req.ip }, "Heartbeat signature verification failed");
+    res.status(401).json({ error: "Invalid heartbeat signature" });
+    return;
+  }
+
+  if (verified.deviceId) {
+    void db
+      .update(smsDevicesTable)
+      .set({ lastSeenAt: new Date() })
+      .where(eq(smsDevicesTable.id, verified.deviceId))
+      .catch(() => {});
+  }
+
+  res.json({ ok: true });
+});
+
 export default router;

@@ -219,12 +219,22 @@ function formatRelative(minutes: number | null): string {
   return `${days}일 ${hours % 24}시간 전`;
 }
 
-type DeviceHealth = "revoked" | "never" | "stale" | "healthy";
+/**
+ * 기기 상태 분류:
+ *  - revoked  : 폐기됨
+ *  - never    : 한 번도 연결된 적 없음 (하트비트·SMS 모두 없음)
+ *  - dead     : 하트비트 침묵 → 기기/앱이 오프라인으로 추정
+ *  - idle     : 최근 하트비트 있음 + SMS 전달 없음 → 앱 살아있으나 SMS 미수신 (정상)
+ *  - healthy  : 최근 하트비트 있음 + SMS 전달도 최근 → 완전 정상
+ */
+type DeviceHealth = "revoked" | "never" | "dead" | "idle" | "healthy";
 
 function deviceHealth(d: SmsDevice): DeviceHealth {
   if (d.revoked) return "revoked";
-  if (d.lastUsedAt == null) return "never";
-  if (d.stale) return "stale";
+  if (d.stale) return "dead";
+  if (!d.heartbeatAvailable && d.lastUsedAt == null) return "never";
+  if (d.heartbeatAvailable && d.minutesSinceLastUse == null) return "idle";
+  if (d.heartbeatAvailable && d.minutesSinceLastUse != null && d.minutesSinceLastUse > d.staleThresholdMinutes) return "idle";
   return "healthy";
 }
 
@@ -234,17 +244,24 @@ function HealthBadge({ health }: { health: DeviceHealth }) {
       return (
         <span className="text-[11px] rounded bg-red-500/10 text-red-500 px-1.5 py-0.5">폐기됨</span>
       );
-    case "stale":
+    case "dead":
       return (
         <span className="inline-flex items-center gap-1 text-[11px] rounded bg-amber-500/10 text-amber-600 px-1.5 py-0.5">
           <AlertTriangle className="h-3 w-3" />
-          전달 끊김 의심
+          응답 없음
         </span>
       );
     case "never":
       return (
         <span className="text-[11px] rounded bg-muted text-muted-foreground px-1.5 py-0.5">
-          전달 이력 없음
+          연결 이력 없음
+        </span>
+      );
+    case "idle":
+      return (
+        <span className="inline-flex items-center gap-1 text-[11px] rounded bg-blue-500/10 text-blue-600 px-1.5 py-0.5">
+          <CheckCircle2 className="h-3 w-3" />
+          활성 (SMS 없음)
         </span>
       );
     case "healthy":
@@ -278,7 +295,7 @@ function SmsDeviceManager() {
   }, [load]);
 
   const activeDevices = devices?.filter((d) => !d.revoked) ?? [];
-  const staleCount = activeDevices.filter((d) => d.stale).length;
+  const deadCount = activeDevices.filter((d) => deviceHealth(d) === "dead").length;
   const thresholdMin = devices?.[0]?.staleThresholdMinutes ?? 60;
 
   const create = () => {
@@ -329,20 +346,20 @@ function SmsDeviceManager() {
       </p>
 
       {devices !== null && activeDevices.length > 0 && (
-        staleCount > 0 ? (
+        deadCount > 0 ? (
           <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 flex items-start gap-2">
             <AlertTriangle className="h-4 w-4 text-amber-500 mt-0.5 shrink-0" />
             <p className="text-xs text-muted-foreground">
               활성 기기 {activeDevices.length}대 중{" "}
-              <strong className="text-amber-600">{staleCount}대</strong>가 최근{" "}
-              {thresholdMin}분간 SMS를 전달하지 않았습니다. 해당 기기의 전원·신호·앱 상태를 확인하세요.
+              <strong className="text-amber-600">{deadCount}대</strong>가 최근{" "}
+              {thresholdMin}분간 하트비트가 없습니다. 해당 기기의 전원·신호·앱 상태를 확인하세요.
             </p>
           </div>
         ) : (
           <div className="rounded-md border border-green-500/30 bg-green-500/5 px-3 py-2 flex items-start gap-2">
             <CheckCircle2 className="h-4 w-4 text-green-500 mt-0.5 shrink-0" />
             <p className="text-xs text-muted-foreground">
-              활성 기기 {activeDevices.length}대가 모두 정상 전달 중입니다.
+              활성 기기 {activeDevices.length}대가 모두 응답 중입니다.
             </p>
           </div>
         )
@@ -409,7 +426,7 @@ function SmsDeviceManager() {
                 className={`flex items-center justify-between rounded-md border px-3 py-2 text-sm ${
                   d.revoked
                     ? "opacity-50"
-                    : health === "stale"
+                    : health === "dead"
                       ? "border-amber-500/40"
                       : ""
                 }`}
@@ -422,6 +439,16 @@ function SmsDeviceManager() {
                   <div className="flex items-center gap-1 text-[11px] text-muted-foreground font-mono">
                     <span className="truncate">{d.id}</span>
                     <CopyBtn text={d.id} />
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    하트비트:{" "}
+                    {d.lastSeenAt ? (
+                      <span title={new Date(d.lastSeenAt).toLocaleString()}>
+                        {formatRelative(d.minutesSinceLastSeen)}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground/60">없음 (구버전 앱)</span>
+                    )}
                   </div>
                   <div className="text-[11px] text-muted-foreground">
                     마지막 전달:{" "}
