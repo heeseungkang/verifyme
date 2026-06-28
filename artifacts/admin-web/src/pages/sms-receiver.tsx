@@ -291,11 +291,18 @@ function SmsDeviceManager() {
       )}
 
       {newSecret && (
-        <div className="rounded-md border border-green-500/40 bg-green-500/5 px-3 py-3 space-y-2">
+        <div className="rounded-md border border-green-500/40 bg-green-500/5 px-3 py-3 space-y-3">
           <p className="text-xs font-medium text-foreground">
-            "{newSecret.label}" 등록됨 — 아래 secret을 지금 복사해 앱에 입력하세요 (다시 표시되지 않습니다):
+            "{newSecret.label}" 등록됨 — 아래 값을 지금 복사해두세요 (secret은 다시 표시되지 않습니다):
           </p>
-          <CodeBlock>{newSecret.secret}</CodeBlock>
+          <div className="space-y-1.5">
+            <p className="text-[11px] text-muted-foreground font-medium">기기 UUID <span className="font-mono text-foreground">(PROD_DEVICE_ID)</span></p>
+            <CodeBlock>{newSecret.id}</CodeBlock>
+          </div>
+          <div className="space-y-1.5">
+            <p className="text-[11px] text-muted-foreground font-medium">기기 Secret <span className="font-mono text-foreground">(PROD_DEVICE_SECRET)</span> — 지금만 표시</p>
+            <CodeBlock>{newSecret.secret}</CodeBlock>
+          </div>
           <button
             onClick={() => setNewSecret(null)}
             className="text-xs text-muted-foreground hover:text-foreground"
@@ -347,6 +354,10 @@ function SmsDeviceManager() {
                   <div className="flex items-center gap-2">
                     <span className="font-medium truncate">{d.label}</span>
                     <HealthBadge health={health} />
+                  </div>
+                  <div className="flex items-center gap-1 text-[11px] text-muted-foreground font-mono">
+                    <span className="truncate">{d.id}</span>
+                    <CopyBtn text={d.id} />
                   </div>
                   <div className="text-[11px] text-muted-foreground">
                     마지막 전달:{" "}
