@@ -1,6 +1,6 @@
 import { AdminLayout } from "@/components/layout";
 import { useState, useEffect, useCallback } from "react";
-import { Copy, Check, Download, Terminal, Smartphone, Wifi, Shield, Plus, Trash2, KeyRound, Activity, AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
+import { Copy, Check, Download, Terminal, Smartphone, Wifi, Shield, Plus, Trash2, KeyRound, Activity, AlertTriangle, CheckCircle2, RefreshCw, TrendingUp } from "lucide-react";
 import { api, type SmsDevice, type SmsDeviceCreated, type SmsProbeStatus, type SmsProbeResult } from "@/lib/api";
 
 const PROD_WEBHOOK_URL = "https://api.verify.me.kr/api/v1/sms/webhook";
@@ -31,6 +31,131 @@ function CodeBlock({ children }: { children: string }) {
     <div className="flex items-center justify-between bg-muted/60 rounded-md px-3 py-2 font-mono text-sm break-all">
       <span className="text-foreground">{children}</span>
       <CopyBtn text={children} />
+    </div>
+  );
+}
+
+interface OutageSpan {
+  start: Date;
+  end: Date | null;
+  durationMs: number;
+}
+
+interface ProbeSummary {
+  totalChecks: number;
+  okChecks: number;
+  uptimePct: number;
+  outages: OutageSpan[];
+  longestOutageMs: number;
+  msSinceLastFailure: number | null;
+}
+
+function computeProbeSummary(history: SmsProbeResult[]): ProbeSummary {
+  if (history.length === 0) {
+    return { totalChecks: 0, okChecks: 0, uptimePct: 100, outages: [], longestOutageMs: 0, msSinceLastFailure: null };
+  }
+
+  const sorted = [...history].sort(
+    (a, b) => new Date(a.checkedAt).getTime() - new Date(b.checkedAt).getTime()
+  );
+
+  const okChecks = sorted.filter((r) => r.ok).length;
+  const uptimePct = Math.round((okChecks / sorted.length) * 1000) / 10;
+
+  const outages: OutageSpan[] = [];
+  let outageStart: Date | null = null;
+  let lastFailTime: number | null = null;
+
+  for (const r of sorted) {
+    const t = new Date(r.checkedAt).getTime();
+    if (!r.ok) {
+      lastFailTime = t;
+      if (!outageStart) outageStart = new Date(r.checkedAt);
+    } else {
+      if (outageStart) {
+        const end = new Date(r.checkedAt);
+        outages.push({ start: outageStart, end, durationMs: end.getTime() - outageStart.getTime() });
+        outageStart = null;
+      }
+    }
+  }
+  if (outageStart) {
+    outages.push({ start: outageStart, end: null, durationMs: Date.now() - outageStart.getTime() });
+  }
+
+  const longestOutageMs = outages.reduce((max, o) => Math.max(max, o.durationMs), 0);
+  const msSinceLastFailure = lastFailTime != null ? Date.now() - lastFailTime : null;
+
+  return { totalChecks: sorted.length, okChecks, uptimePct, outages, longestOutageMs, msSinceLastFailure };
+}
+
+function formatDurationMs(ms: number): string {
+  if (ms < 60_000) return `${Math.round(ms / 1000)}초`;
+  const mins = Math.floor(ms / 60_000);
+  if (mins < 60) return `${mins}분`;
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  if (hours < 24) return remMins > 0 ? `${hours}시간 ${remMins}분` : `${hours}시간`;
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return remHours > 0 ? `${days}일 ${remHours}시간` : `${days}일`;
+}
+
+function ProbeOutageSummary({ history }: { history: SmsProbeResult[] }) {
+  const s = computeProbeSummary(history);
+
+  if (s.totalChecks === 0) return null;
+
+  const allGood = s.outages.length === 0;
+
+  return (
+    <div className="rounded-md border bg-muted/30 px-4 py-3 space-y-3">
+      <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+        <TrendingUp className="h-3.5 w-3.5" />
+        최근 {s.totalChecks}회 점검 요약
+      </div>
+      <div className="grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-4">
+        <div>
+          <p className="text-[11px] text-muted-foreground mb-0.5">업타임</p>
+          <p className={`text-lg font-semibold tabular-nums leading-none ${s.uptimePct >= 99 ? "text-green-600" : s.uptimePct >= 95 ? "text-amber-600" : "text-red-600"}`}>
+            {s.uptimePct % 1 === 0 ? s.uptimePct.toFixed(0) : s.uptimePct.toFixed(1)}%
+          </p>
+        </div>
+        <div>
+          <p className="text-[11px] text-muted-foreground mb-0.5">장애 횟수</p>
+          <p className={`text-lg font-semibold tabular-nums leading-none ${s.outages.length === 0 ? "text-green-600" : "text-red-600"}`}>
+            {s.outages.length}건
+          </p>
+        </div>
+        <div>
+          <p className="text-[11px] text-muted-foreground mb-0.5">최장 장애</p>
+          <p className={`text-lg font-semibold leading-none ${s.longestOutageMs === 0 ? "text-muted-foreground" : "text-red-600"}`}>
+            {s.longestOutageMs === 0 ? "—" : formatDurationMs(s.longestOutageMs)}
+          </p>
+        </div>
+        <div>
+          <p className="text-[11px] text-muted-foreground mb-0.5">마지막 실패</p>
+          <p className={`text-lg font-semibold leading-none ${s.msSinceLastFailure == null ? "text-muted-foreground" : "text-amber-600"}`}>
+            {s.msSinceLastFailure == null ? "없음" : formatDurationMs(s.msSinceLastFailure) + " 전"}
+          </p>
+        </div>
+      </div>
+      {allGood ? (
+        <p className="text-[11px] text-green-600">✓ 이 기간 내 장애 없음</p>
+      ) : (
+        <div className="space-y-1">
+          {s.outages.map((o, i) => (
+            <div key={i} className="flex items-center gap-2 text-[11px] text-muted-foreground">
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-red-500 shrink-0" />
+              <span>
+                {o.start.toLocaleString()} →{" "}
+                {o.end ? o.end.toLocaleString() : <span className="text-red-600 font-medium">진행 중</span>}
+              </span>
+              <span className="text-red-600 font-medium">({formatDurationMs(o.durationMs)})</span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -184,6 +309,10 @@ function ProbeStatusCard() {
               </div>
             )}
           </div>
+
+          {history && history.length > 0 && (
+            <ProbeOutageSummary history={history} />
+          )}
 
           <div className="pt-1 border-t">
             <button
