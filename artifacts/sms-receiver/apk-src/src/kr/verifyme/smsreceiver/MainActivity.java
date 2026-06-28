@@ -11,6 +11,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.provider.Telephony;
 import android.text.TextUtils;
@@ -176,13 +177,29 @@ public class MainActivity extends Activity {
               .append("  → SMS 허용 후 이 칸을 눌러 알림 접근도 켜세요");
         }
 
-        // 배경색: SMS 권한 기준 (녹색=완전, 노랑=SMS만, 빨강=SMS 없음)
-        setPermStatus(sb.toString(), smsOk ? (hasNotif ? "#E8F5E9" : "#FFF9C4") : "#FFEBEE");
+        // 배터리 최적화 예외 여부 확인 — 미예외 시 Doze에서 WakeLock이 있어도
+        // 네트워크가 간헐적으로 차단될 수 있으므로 반드시 예외 추가 권장
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        boolean batteryOk = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+        if (!batteryOk) {
+            sb.append("\n⚡ 배터리 최적화 예외 미설정 — 화면 꺼짐 시 간헐 차단 가능\n");
+            sb.append("  → 이 칸을 눌러 [배터리 최적화 제외]를 허용하세요");
+        } else {
+            sb.append("\n✅ 배터리 최적화 예외 설정됨");
+        }
 
-        // 칸 클릭: SMS 미허용이면 앱 정보(권한) 화면, 허용됐으면 알림 접근 설정
+        // 배경색: 모두 완전하면 녹색, 배터리만 미설정이면 노랑, SMS 없으면 빨강
+        String bg = !smsOk ? "#FFEBEE"
+                  : !batteryOk ? "#FFF9C4"
+                  : (hasNotif ? "#E8F5E9" : "#FFF9C4");
+        setPermStatus(sb.toString(), bg);
+
+        // 칸 클릭: 우선순위 SMS → 배터리 최적화 → 알림 접근
         tvPermStatus.setOnClickListener(v -> {
             if (!smsOk) {
                 openAppDetailsSettings();
+            } else if (!batteryOk) {
+                requestBatteryOptimizationExemption();
             } else {
                 try {
                     startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
@@ -203,6 +220,24 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "권한 → SMS → 허용 으로 설정하세요", Toast.LENGTH_LONG).show();
         } catch (Exception e) {
             Toast.makeText(this, "설정 → 앱 → SMS수신기 → 권한 → SMS 허용", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** 배터리 최적화 예외 요청 — Doze 모드에서도 네트워크 차단 없이 동작하게 */
+    private void requestBatteryOptimizationExemption() {
+        try {
+            Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        } catch (Exception e) {
+            // 일부 기기(Samsung DeX 등)에서 직접 요청이 막히면 일반 배터리 설정 화면으로
+            try {
+                startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+            } catch (Exception e2) {
+                Toast.makeText(this,
+                    "설정 → 배터리 → 배터리 사용량 최적화 → SMS수신기 → 최적화 안함",
+                    Toast.LENGTH_LONG).show();
+            }
         }
     }
 

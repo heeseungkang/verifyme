@@ -17,6 +17,6 @@ The downloadable `artifacts/sms-receiver/sms-receiver.apk` is the **pure-Java** 
 **Why:** the minimal manifest (only RECEIVE_SMS/READ_SMS/INTERNET + activity + receiver) installs on every Android 8.0+ device; the FGS additions were the only meaningful diff from the version that installed fine.
 **How to apply:** keep the manifest minimal. Do not re-introduce a foreground service / `<property>` / specialUse unless you confirm every target phone is Android 12+. Signing scheme is NOT the culprit (both working and broken builds were v1=false, v2+v3=true).
 
-**Signing gotcha:** `debug.keystore` (now committed, alias androiddebugkey, storepass/keypass "android", cert SHA-256 1e5299779056…) must be preserved. If missing it regenerates → new signature → Android refuses in-place update. With it committed, future rebuilds install in-place; a one-time uninstall is only needed when migrating off the lost original key.
+**Signing gotcha:** `debug.keystore` (now committed, alias androiddebugkey) must be preserved. If missing it regenerates → new signature → Android refuses in-place update. With it committed, future rebuilds install in-place; a one-time uninstall is only needed when migrating off the lost original key. Keystore credentials are standard debug defaults — do not commit production credentials here.
 
 **Security tradeoff (open):** committing the signing keystore lets anyone with repo access sign a "valid update" for the same package. Rotate to a private release keystore before broad distribution.

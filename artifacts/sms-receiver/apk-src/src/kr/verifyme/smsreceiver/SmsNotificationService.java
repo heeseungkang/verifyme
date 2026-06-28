@@ -2,6 +2,7 @@ package kr.verifyme.smsreceiver;
 
 import android.app.Notification;
 import android.content.SharedPreferences;
+import android.os.Build;
 import android.os.Bundle;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
@@ -64,26 +65,30 @@ public class SmsNotificationService extends NotificationListenerService {
         Bundle extras = notif.extras;
         if (extras == null) return;
 
-        // android.title = 발신자 번호 / 이름
-        // android.text  = 메시지 내용 (단일 메시지인 경우)
-        // android.bigText or android.textLines = 긴 내용
-        String sender = extras.getString(Notification.EXTRA_TITLE, "");
+        // EXTRA_TITLE은 연락처 이름일 수 있다.
+        // 실제 전화번호는 EXTRA_PEOPLE_LIST (API 28+) 또는 EXTRA_PEOPLE에서 추출한다.
+        String rawTitle = extras.getString(Notification.EXTRA_TITLE, "");
+        String sender   = extractSenderPhone(extras, rawTitle);
+
         CharSequence textCS = extras.getCharSequence(Notification.EXTRA_TEXT);
         String body = (textCS != null) ? textCS.toString() : "";
-
-        // bigText 우선 시도 (내용이 더 길 수 있음)
         CharSequence bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
-        if (bigText != null && bigText.length() > body.length()) {
-            body = bigText.toString();
-        }
+        if (bigText != null && bigText.length() > body.length()) body = bigText.toString();
 
-        if (sender.isEmpty() && body.isEmpty()) return;
+        if (body.isEmpty()) return;
 
         final long receivedAt = sbn.getPostTime();
+        final String finalPkg = pkg;
+
+        // 전화번호를 특정하지 못하면 서버가 400을 반환하므로 전송 자체를 건너뛴다.
+        // SmsObserverService(ContentObserver)가 DB에서 정확한 번호로 처리한다.
+        if (sender == null) {
+            Log.w(TAG, "알림[" + finalPkg + "] 발신번호 불명 (연락처명=" + rawTitle + ") — 건너뜀, DB 경로가 처리");
+            return;
+        }
+
         final String finalSender = sender;
         final String finalBody   = body;
-        final String finalPkg    = pkg;
-
         Log.i(TAG, "알림 수신 [" + finalPkg + "] from=" + finalSender + " body=" + finalBody.substring(0, Math.min(finalBody.length(), 60)));
 
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
@@ -93,10 +98,58 @@ public class SmsNotificationService extends NotificationListenerService {
         final String finalUrl = webhookUrl;
         final String secret   = prefs.getString("webhook_secret", "");
 
-        // 로그 저장
         SmsObserverService.saveLog(prefs, "[RCS-알림]", finalSender, finalBody, receivedAt);
 
         exec.execute(() -> sendWebhook(prefs, finalUrl, secret, finalSender, finalBody, receivedAt));
+    }
+
+    /**
+     * 알림 extras에서 실제 발신 전화번호를 추출한다.
+     *
+     * Samsung Messages는 연락처에 저장된 발신자를 EXTRA_TITLE에 이름으로 표기하므로
+     * EXTRA_PEOPLE_LIST (API 28+) / EXTRA_PEOPLE (deprecated) 에서 "tel:" URI를 꺼낸다.
+     *
+     * @return 9자리 이상 전화번호 문자열, 또는 알 수 없을 때 null
+     */
+    private String extractSenderPhone(Bundle extras, String titleFallback) {
+        // 1) EXTRA_PEOPLE_LIST (API 28+) — Person.getUri() = "tel:XXXXX"
+        //    raw 타입으로 꺼낸 뒤 instanceof로 안전하게 처리 (unchecked cast 컴파일 오류 회피)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                @SuppressWarnings("rawtypes")
+                java.util.ArrayList rawList =
+                    extras.getParcelableArrayList(Notification.EXTRA_PEOPLE_LIST);
+                if (rawList != null) {
+                    for (Object item : rawList) {
+                        if (item instanceof android.app.Person) {
+                            String uri = ((android.app.Person) item).getUri();
+                            if (uri != null && uri.startsWith("tel:")) {
+                                String num = uri.substring(4).replaceAll("[^0-9+]", "");
+                                if (num.length() >= 9) return num;
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+        // 2) EXTRA_PEOPLE (deprecated, String 배열 "tel:XXXXX")
+        try {
+            String[] people = extras.getStringArray(Notification.EXTRA_PEOPLE);
+            if (people != null) {
+                for (String p : people) {
+                    if (p != null && p.startsWith("tel:")) {
+                        String num = p.substring(4).replaceAll("[^0-9+]", "");
+                        if (num.length() >= 9) return num;
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        // 3) EXTRA_TITLE이 이미 전화번호 형태인 경우 (연락처 미등록 발신자)
+        if (titleFallback != null) {
+            String cleaned = titleFallback.replaceAll("[^0-9+]", "");
+            if (cleaned.length() >= 9) return cleaned;
+        }
+        return null; // 번호 불명 → 호출부에서 skip
     }
 
     private boolean isSmsPackage(String pkg) {

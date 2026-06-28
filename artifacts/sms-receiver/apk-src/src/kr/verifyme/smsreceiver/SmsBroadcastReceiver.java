@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.os.PowerManager;
 import android.provider.Telephony;
 import android.telephony.SmsMessage;
 import android.util.Log;
@@ -73,7 +74,21 @@ public class SmsBroadcastReceiver extends BroadcastReceiver {
         // 수신 즉시 로그 저장 (전송 결과와 무관)
         SmsObserverService.saveLog(prefs, "[SMS]", finalSender, finalBody, receivedAt);
 
-        executor.execute(() -> sendWebhook(finalPrefs, finalWebhookUrl, finalSecret, finalSender, finalBody, receivedAt));
+        // 화면이 꺼진(Doze) 상태에서 네트워크 콜이 완료되기 전에 장치가 다시 잠들지
+        // 않도록 partial WakeLock을 잡고 executor 내부에서 해제한다.
+        PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+        if (pm == null) return;
+        final PowerManager.WakeLock wl = pm.newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK, "smsreceiver:smsbcast");
+        wl.acquire(60_000L); // 최대 60초 (네트워크 타임아웃 10s보다 충분히 길게)
+
+        executor.execute(() -> {
+            try {
+                sendWebhook(finalPrefs, finalWebhookUrl, finalSecret, finalSender, finalBody, receivedAt);
+            } finally {
+                if (wl.isHeld()) wl.release();
+            }
+        });
     }
 
     private void recordDelivery(SharedPreferences prefs, String status) {

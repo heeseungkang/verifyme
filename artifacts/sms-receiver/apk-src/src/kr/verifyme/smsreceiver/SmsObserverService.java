@@ -17,6 +17,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.util.Log;
 
 import java.io.OutputStream;
@@ -123,9 +124,17 @@ public class SmsObserverService extends Service {
             }
             @Override
             public void onChange(boolean selfChange, Uri changedUri) {
-                // changedUri가 특정 행 URI(content://sms/inbox/123)이면
-                // 해당 행을 직접 조회하고, 아니면 전체 타임스탬프 기반 스캔
-                exec.execute(() -> checkNewMessages(changedUri));
+                // 화면 꺼짐(Doze) 상태에서 네트워크 콜이 끝나기 전에 장치가 다시
+                // 잠들지 않도록 partial WakeLock을 잡고 처리 완료 후 해제한다.
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (pm == null) return;
+                final PowerManager.WakeLock wl = pm.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK, "smsreceiver:observer");
+                wl.acquire(60_000L);
+                exec.execute(() -> {
+                    try { checkNewMessages(changedUri); }
+                    finally { if (wl.isHeld()) wl.release(); }
+                });
             }
         };
         getContentResolver().registerContentObserver(URI_SMS, true, observer);
