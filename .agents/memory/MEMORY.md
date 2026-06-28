@@ -8,6 +8,7 @@
 - [KT agreement button — aria-checked <button> not checkbox](kt-agreement-button.md) — agreement toggles are custom <button aria-checked>, not checkboxes; text-match on div/span misses; must click the button and verify aria-checked=true with retry.
 - [SKT mpost DOM (동의/캡차)](skt-mpost-dom.md) — 전체동의 id는 certAllCheck1(1 포함, certAllCheck는 없음); label[for=certAllCheck1] 클릭으로 전체 체크; 캡차 input은 중복 ID라 visible만 골라 입력.
 - [통신사 OTP confirm은 page를 만든 automation으로](carrier-confirm-automation.md) — confirm을 carrier 기준이 아닌 session.automation으로; KT포털로 SKT 인증 시 confirm을 SKT mpost로 하면 셀렉터 불일치로 실패.
+- [Android restricted-SMS ANR loop](android-restricted-sms-anr.md) — sideloaded SMS 앱은 권한 재요청 루프로 ANR 자살; 1회만 요청+앱정보 설정으로 유도해야 함.
 - [SMS webhook per-device secret](sms-webhook-per-device-secret.md) — webhook auth는 sms_devices 테이블의 기기별 secret 사용; APK엔 secret 미주입, 전역 SMS_WEBHOOK_SECRET 폐지, env fallback 재도입 금지.
 - [SMS forwarding verify harness](sms-forwarding-verify-harness.md) — build-apk.sh fails on leftover __WEBHOOK* placeholders; `verify:sms` tests dex + signed 200/bad-sig 401 against real router (needs dev DB schema pushed).
 - [SMS forwarding probe monitoring](sms-forwarding-probe-monitoring.md) — in-process scheduler probes prod webhook, alerts on transition; gated to prod, needs PROD_DEVICE_ID/SECRET + ALERT_EMAIL.

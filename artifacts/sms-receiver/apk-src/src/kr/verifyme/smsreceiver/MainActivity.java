@@ -46,6 +46,7 @@ public class MainActivity extends Activity {
     private EditText etWebhookUrl, etSecret;
     private TextView tvPermStatus, tvStatus, tvLog;
     private SharedPreferences prefs;
+    private boolean permissionRequested = false;   // SMS 권한 요청 1회 제한 (ANR 방지)
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
@@ -144,10 +145,11 @@ public class MainActivity extends Activity {
         boolean hasReceive = checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED;
         boolean hasRead    = checkSelfPermission(Manifest.permission.READ_SMS)     == PackageManager.PERMISSION_GRANTED;
         boolean hasNotif   = isNotificationListenerEnabled();
+        boolean smsOk      = hasReceive && hasRead;
 
         StringBuilder sb = new StringBuilder();
 
-        if (hasReceive && hasRead) {
+        if (smsOk) {
             sb.append("✅ SMS 권한 허용됨 — 수신 대기 중 (SMS+RCS)\n");
             try { startService(new Intent(this, SmsObserverService.class)); } catch (Exception ignored) {}
         } else {
@@ -155,26 +157,52 @@ public class MainActivity extends Activity {
             if (!hasReceive) missing.add("RECEIVE_SMS");
             if (!hasRead)    missing.add("READ_SMS");
             sb.append("⚠ SMS 권한 없음: ").append(String.join(", ", missing)).append("\n");
-            requestPermissions(missing.toArray(new String[0]), SMS_PERM_CODE);
+            sb.append("  → 이 칸을 눌러 [앱 정보 → 권한]에서 SMS를 허용하세요\n");
+
+            // SMS는 '제한된 권한'이라 사이드로드 앱에서는 권한 팝업이 즉시 거부될
+            // 수 있다. 매 onResume마다 재요청하면 콜백→재요청 무한 루프로 ANR이
+            // 발생하므로, 요청은 최초 1회로 제한하고 이후엔 앱 정보 화면으로 유도한다.
+            if (!permissionRequested) {
+                permissionRequested = true;
+                try { requestPermissions(missing.toArray(new String[0]), SMS_PERM_CODE); } catch (Exception ignored) {}
+            }
         }
 
-        // 알림 접근 권한: 삼성 채팅+ RCS를 알림으로도 잡기 위해 필요
+        // 알림 접근 권한 안내 (삼성 채팅+ RCS를 알림으로도 잡기 위해 필요)
         if (hasNotif) {
             sb.append("✅ 알림 접근 허용됨 — 채팅+ RCS 알림 감지 활성");
-            setPermStatus(sb.toString(), hasReceive && hasRead ? "#E8F5E9" : "#FFEBEE");
         } else {
             sb.append("⚠ 알림 접근 미허용 — 채팅+ RCS 알림 감지 비활성\n")
-              .append("  → 설정에서 허용하면 RCS 수신 정확도가 높아집니다");
-            setPermStatus(sb.toString(), hasReceive && hasRead ? "#FFF9C4" : "#FFEBEE");
+              .append("  → SMS 허용 후 이 칸을 눌러 알림 접근도 켜세요");
+        }
 
-            // 알림 접근 설정 화면으로 이동하는 버튼을 tvPermStatus 클릭에 바인딩
-            tvPermStatus.setOnClickListener(v -> {
+        // 배경색: SMS 권한 기준 (녹색=완전, 노랑=SMS만, 빨강=SMS 없음)
+        setPermStatus(sb.toString(), smsOk ? (hasNotif ? "#E8F5E9" : "#FFF9C4") : "#FFEBEE");
+
+        // 칸 클릭: SMS 미허용이면 앱 정보(권한) 화면, 허용됐으면 알림 접근 설정
+        tvPermStatus.setOnClickListener(v -> {
+            if (!smsOk) {
+                openAppDetailsSettings();
+            } else {
                 try {
                     startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
                 } catch (Exception e) {
                     Toast.makeText(this, "설정 → 알림 → 알림 접근 허용에서 SMS수신기를 켜세요", Toast.LENGTH_LONG).show();
                 }
-            });
+            }
+        });
+    }
+
+    /** 앱 정보(권한) 화면으로 이동 — 제한 권한(SMS)을 수동 허용하도록 유도 */
+    private void openAppDetailsSettings() {
+        try {
+            Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:" + getPackageName()));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+            Toast.makeText(this, "권한 → SMS → 허용 으로 설정하세요", Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "설정 → 앱 → SMS수신기 → 권한 → SMS 허용", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -228,10 +256,8 @@ public class MainActivity extends Activity {
             tvLog.setText(msg.toString());
             setPermStatus("⚠ SMS 권한 없음\n부족: "
                 + (!hasReceive ? "RECEIVE_SMS " : "") + (!hasRead ? "READ_SMS" : ""), "#FFEBEE");
-            List<String> needed = new ArrayList<>();
-            if (!hasReceive) needed.add(Manifest.permission.RECEIVE_SMS);
-            if (!hasRead)    needed.add(Manifest.permission.READ_SMS);
-            requestPermissions(needed.toArray(new String[0]), SMS_PERM_CODE);
+            // SMS는 제한 권한이라 사이드로드 앱에서는 팝업이 안 뜬다 → 앱 정보(권한) 화면으로 유도
+            openAppDetailsSettings();
             return;
         }
 
