@@ -18,7 +18,16 @@
  *       올바르게 매칭된다.
  *     - 발신번호가 다른 pending 세션 2건이 있을 때, 한쪽 번호로 온 OTP가
  *       오직 해당 세션만 verified로 바꾸고 다른 세션은 pending으로 남긴다.
- *  6. (선택) PROD_DEVICE_ID + PROD_DEVICE_SECRET 환경변수가 설정돼 있으면
+ *  6. 동시성(병렬) 레이스 — 실제 운영의 webhook 중복 전달/재시도를 모사한다.
+ *     - 동일하게 매칭되는 webhook을 Promise.all로 동시에 여러 건 발사했을 때
+ *       정확히 1건만 matched=true이고, 나머지는 모두 안전하게 거부되며
+ *       (already_verified 또는 no_session_match — 둘 다 하이재킹 없음을 의미),
+ *       세션은 단 한 번만 verified, usage 로그도 단 한 건만 기록된다.
+ *     - status=pending 조건부 UPDATE 가드를 결정론적으로 증명: 세션 행을
+ *       FOR UPDATE로 잠가 SELECT-이후-UPDATE 레이스 창을 강제하면, 패자 요청은
+ *       반드시 already_verified로 거부되고 usage도 기록하지 않는다.
+ *     - 서로 다른 두 세션을 동시에 처리해도 교차 매칭 없이 각자 검증된다.
+ *  7. (선택) PROD_DEVICE_ID + PROD_DEVICE_SECRET 환경변수가 설정돼 있으면
  *     실제 운영 webhook 엔드포인트에 서명 요청을 보내 200/401을 검증한다.
  *
  * 실행:
@@ -43,7 +52,14 @@ import crypto from "node:crypto";
 import type { AddressInfo } from "node:net";
 import express from "express";
 import { eq, and } from "drizzle-orm";
-import { db, pool, smsDevicesTable, verificationSessionsTable, usersTable } from "@workspace/db";
+import {
+  db,
+  pool,
+  smsDevicesTable,
+  verificationSessionsTable,
+  usersTable,
+  usageLogsTable,
+} from "@workspace/db";
 import smsRouter from "../src/routes/sms.js";
 import { runSmsForwardingProbe } from "../src/lib/sms-probe.js";
 
@@ -559,13 +575,353 @@ async function verifyMultiDeviceAndSessionIsolation(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// 6. (선택) 운영 webhook 엔드포인트 직접 프로브
+// 6. 동시성(병렬) 레이스
+//    동일하게 매칭되는 webhook이 동시에 여러 번 도착해도(중복 전달/재시도)
+//    세션은 단 한 번만 verified 되고 usage 로그도 단 한 건만 남는다.
+//    서로 다른 두 세션이 동시에 처리돼도 교차 매칭이 없다.
+// ---------------------------------------------------------------------------
+async function verifyConcurrentWebhookRace(): Promise<void> {
+  console.log("=== 6. 동시성 레이스(병렬 webhook) ===");
+
+  const server = buildTestApp().listen(0);
+  await new Promise<void>((r) => server.once("listening", () => r()));
+  const port = (server.address() as AddressInfo).port;
+  const endpoint = `http://127.0.0.1:${port}/api/v1/sms/webhook`;
+
+  const sign = (secret: string, payload: string): string =>
+    "sha256=" + crypto.createHmac("sha256", secret).update(payload).digest("hex");
+  const post = (payload: string, headers: Record<string, string>) =>
+    fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: payload,
+    });
+
+  const createdDeviceIds: string[] = [];
+  const createdUserIds: string[] = [];
+  const createdSessionIds: string[] = [];
+
+  const countUsage = async (userId: string): Promise<number> => {
+    const rows = await db
+      .select({ id: usageLogsTable.id })
+      .from(usageLogsTable)
+      .where(eq(usageLogsTable.userId, userId));
+    return rows.length;
+  };
+
+  const mkSession = async (
+    phone: string,
+    otp: string,
+  ): Promise<{ sessionId: string; userId: string }> => {
+    const [user] = await db
+      .insert(usersTable)
+      .values({
+        email: `verify-harness-race-${crypto.randomBytes(4).toString("hex")}@__test.internal`,
+        passwordHash: "x",
+        name: "verify-harness",
+        company: "verify-harness",
+      })
+      .returning({ id: usersTable.id });
+    createdUserIds.push(user!.id);
+    const [session] = await db
+      .insert(verificationSessionsTable)
+      .values({
+        userId: user!.id,
+        method: "sms",
+        status: "pending",
+        phone,
+        metadata: JSON.stringify({ otp }),
+        expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+      })
+      .returning({ id: verificationSessionsTable.id });
+    createdSessionIds.push(session!.id);
+    return { sessionId: session!.id, userId: user!.id };
+  };
+
+  try {
+    const suffix = crypto.randomBytes(4).toString("hex");
+    const secret = crypto.randomBytes(24).toString("hex");
+
+    let deviceId: string;
+    try {
+      const [device] = await db
+        .insert(smsDevicesTable)
+        .values({ label: `verify-harness-race-${suffix}`, secret })
+        .returning({ id: smsDevicesTable.id });
+      deviceId = device!.id;
+      createdDeviceIds.push(deviceId);
+    } catch (e) {
+      throw new Error(
+        `임시 기기 등록 실패 (DATABASE_URL의 sms_devices 테이블 확인 필요). ` +
+          `스키마가 없으면 먼저 'pnpm --filter @workspace/db run push'를 실행하세요. ` +
+          `원본 오류: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+
+    // --- (a) 동일 세션에 매칭되는 webhook을 N건 동시 발사 ---
+    const otp = String(crypto.randomInt(100000, 999999));
+    const phone = "01066" + String(crypto.randomInt(100000, 999999));
+    const { sessionId, userId } = await mkSession(phone, otp);
+
+    const payload = JSON.stringify({
+      from: phone,
+      body: `[verify-harness] 인증번호: ${otp}`,
+      receivedAt: Date.now(),
+    });
+    const sig = sign(secret, payload);
+    const N = 8;
+
+    const results = await Promise.all(
+      Array.from({ length: N }, () =>
+        post(payload, { "X-Signature": sig, "X-Device-Id": deviceId }),
+      ),
+    );
+    const bodies = await Promise.all(
+      results.map(async (r) => ({
+        status: r.status,
+        json: (await r.json().catch(() => ({}))) as {
+          matched?: boolean;
+          reason?: string;
+        },
+      })),
+    );
+
+    if (bodies.every((b) => b.status === 200)) {
+      pass(`동일 세션 동시 webhook ${N}건 모두 HTTP 200 (인증 통과)`);
+    } else {
+      fail(`동시 webhook 중 일부가 200이 아님: ${bodies.map((b) => b.status).join(",")}`);
+    }
+
+    const matchedCount = bodies.filter((b) => b.json.matched === true).length;
+    if (matchedCount === 1) {
+      pass(`동시 webhook ${N}건 중 정확히 1건만 matched=true`);
+    } else {
+      fail(`matched=true가 정확히 1건이어야 하는데 ${matchedCount}건 (세션 하이재킹 위험)`);
+    }
+
+    // 승자를 제외한 나머지는 모두 안전하게 거부돼야 한다. 거부 지점은 타이밍에
+    // 따라 둘 중 하나다:
+    //   - already_verified : SELECT에서 pending을 봤지만 조건부 UPDATE(status=pending
+    //     가드)에서 rowCount=0 → 원자적 가드가 이중 인증을 차단한 경로.
+    //   - no_session_match : 승자가 이미 commit한 뒤 SELECT가 돌아 pending 세션이
+    //     아예 안 보인 경로.
+    // 둘 다 "남의 인증코드를 가로채지 못함"을 의미하므로 모두 안전 거부로 인정한다.
+    const alreadyVerified = bodies.filter(
+      (b) => b.json.matched === false && b.json.reason === "already_verified",
+    ).length;
+    const noSessionMatch = bodies.filter(
+      (b) => b.json.matched === false && b.json.reason === "no_session_match",
+    ).length;
+    const safeRejections = alreadyVerified + noSessionMatch;
+    if (safeRejections === N - 1) {
+      pass(
+        `나머지 ${N - 1}건 모두 안전하게 거부 ` +
+          `(already_verified=${alreadyVerified}, no_session_match=${noSessionMatch}) — 하이재킹 없음`,
+      );
+    } else {
+      fail(
+        `나머지 ${N - 1}건이 안전 거부여야 하는데 ${safeRejections}건 ` +
+          `(응답: ${JSON.stringify(bodies.map((b) => b.json))})`,
+      );
+    }
+
+    const [racedSession] = await db
+      .select({ status: verificationSessionsTable.status })
+      .from(verificationSessionsTable)
+      .where(eq(verificationSessionsTable.id, sessionId))
+      .limit(1);
+    if (racedSession?.status === "verified") {
+      pass(`세션이 단 한 번 verified로 전환`);
+    } else {
+      fail(`세션 status가 "verified"가 아님 — 현재: "${racedSession?.status ?? "알 수 없음"}"`);
+    }
+
+    const usageCount = await countUsage(userId);
+    if (usageCount === 1) {
+      pass(`usage 로그 정확히 1건 (이중 과금 없음)`);
+    } else {
+      fail(`usage 로그가 1건이어야 하는데 ${usageCount}건 (이중 과금 위험)`);
+    }
+
+    // --- (a-2) already_verified 원자적 가드 경로를 결정론적으로 증명 ---
+    // (a)의 병렬 발사는 실제 타이밍을 모사하지만, 패자가 SELECT 단계(no_session_match)에서
+    //  걸러질 수도 있어 status=pending 조건부 UPDATE 가드가 매번 작동한다는 보장은 못 한다.
+    //  여기서는 핸들러의 SELECT(pending 확인)와 UPDATE 사이의 레이스 창을 인위적으로 강제해
+    //  가드(already_verified)가 확실히 작동하는지 명시적으로 검증한다.
+    //  방법: 별도 커넥션에서 세션 행을 FOR UPDATE로 잠근 뒤 webhook을 발사한다.
+    //   → 핸들러는 (잠금 없는) SELECT에서 pending을 보고, UPDATE에서 우리 잠금에 막힌다.
+    //   → 우리가 먼저 verified로 바꾸고 commit하면, 깨어난 핸들러의 UPDATE는
+    //     WHERE status='pending' 재평가에서 0행 → already_verified를 반환해야 한다.
+    {
+      const guardOtp = String(crypto.randomInt(100000, 999999));
+      const guardPhone = "01033" + String(crypto.randomInt(100000, 999999));
+      const { sessionId: guardSessionId, userId: guardUserId } = await mkSession(
+        guardPhone,
+        guardOtp,
+      );
+      const guardPayload = JSON.stringify({
+        from: guardPhone,
+        body: `[verify-harness] 인증번호: ${guardOtp}`,
+        receivedAt: Date.now(),
+      });
+      const guardSig = sign(secret, guardPayload);
+
+      const client = await pool.connect();
+      let guardReason: string | undefined;
+      try {
+        await client.query("BEGIN");
+        // 세션 행을 잠가 핸들러의 UPDATE가 우리 commit까지 대기하게 만든다.
+        await client.query(
+          "SELECT id FROM verification_sessions WHERE id = $1 FOR UPDATE",
+          [guardSessionId],
+        );
+
+        // webhook 발사: 핸들러 SELECT는 pending을 보고, 이어지는 UPDATE가 잠금에 막힌다.
+        const respPromise = post(guardPayload, {
+          "X-Signature": guardSig,
+          "X-Device-Id": deviceId,
+        });
+
+        // 핸들러가 SELECT를 끝내고 UPDATE에서 블록될 시간을 충분히 준다.
+        await new Promise<void>((r) => setTimeout(r, 400));
+
+        // 우리가 먼저 verified로 전환하고 commit → 잠금 해제 → 핸들러 UPDATE 재평가.
+        await client.query(
+          "UPDATE verification_sessions SET status = 'verified', verified_at = now() WHERE id = $1",
+          [guardSessionId],
+        );
+        await client.query("COMMIT");
+
+        const resp = await respPromise;
+        guardReason = (
+          (await resp.json().catch(() => ({}))) as { reason?: string }
+        ).reason;
+      } catch (e) {
+        await client.query("ROLLBACK").catch(() => {});
+        fail(`가드 경로 강제 중 오류: ${e instanceof Error ? e.message : String(e)}`);
+      } finally {
+        client.release();
+      }
+
+      if (guardReason === "already_verified") {
+        pass(`select-before-update 레이스 창 강제 → 패자가 already_verified로 거부 (원자적 가드 증명)`);
+      } else {
+        fail(`원자적 가드가 already_verified를 반환해야 하는데 reason="${guardReason ?? "알 수 없음"}"`);
+      }
+
+      // 가드로 막힌 요청은 logUsage를 호출하지 않아야 한다 (우리가 직접 verified로 바꿨으므로 0건).
+      const guardUsage = await countUsage(guardUserId);
+      if (guardUsage === 0) {
+        pass(`가드로 막힌 요청은 usage를 기록하지 않음 (0건)`);
+      } else {
+        fail(`가드로 막힌 요청이 usage를 ${guardUsage}건 기록함 (이중 과금 위험)`);
+      }
+    }
+
+    // --- (b) 서로 다른 두 세션을 동시에 처리 — 교차 매칭 없음 ---
+    // 같은 OTP·다른 발신번호의 세션 2건을 만들고, 각 번호로 온 webhook을
+    // (세션당 M건씩) 한꺼번에 발사한다. 발신번호로 격리되므로 교차 매칭은 없어야 한다.
+    const sharedOtp = String(crypto.randomInt(100000, 999999));
+    const phoneA = "01055" + String(crypto.randomInt(100000, 999999));
+    const phoneB = "01044" + String(crypto.randomInt(100000, 999999));
+    const a = await mkSession(phoneA, sharedOtp);
+    const b = await mkSession(phoneB, sharedOtp);
+
+    const mkPayload = (p: string) =>
+      JSON.stringify({
+        from: p,
+        body: `[verify-harness] 인증번호: ${sharedOtp}`,
+        receivedAt: Date.now(),
+      });
+    const payloadA = mkPayload(phoneA);
+    const payloadB = mkPayload(phoneB);
+    const M = 4;
+
+    const mixed = [
+      ...Array.from({ length: M }, () => ({ which: "A" as const, p: payloadA })),
+      ...Array.from({ length: M }, () => ({ which: "B" as const, p: payloadB })),
+    ];
+    const mixedResults = await Promise.all(
+      mixed.map(async (m) => {
+        const res = await post(m.p, {
+          "X-Signature": sign(secret, m.p),
+          "X-Device-Id": deviceId,
+        });
+        return {
+          which: m.which,
+          json: (await res.json().catch(() => ({}))) as {
+            matched?: boolean;
+            reason?: string;
+          },
+        };
+      }),
+    );
+
+    const aMatched = mixedResults.filter(
+      (r) => r.which === "A" && r.json.matched === true,
+    ).length;
+    const bMatched = mixedResults.filter(
+      (r) => r.which === "B" && r.json.matched === true,
+    ).length;
+    if (aMatched === 1 && bMatched === 1) {
+      pass(`두 세션 각각 정확히 1건씩만 matched=true (동시 처리, 교차 매칭 없음)`);
+    } else {
+      fail(`A/B 각 1건씩 matched여야 하는데 A=${aMatched}, B=${bMatched}`);
+    }
+
+    const [sa] = await db
+      .select({ status: verificationSessionsTable.status })
+      .from(verificationSessionsTable)
+      .where(eq(verificationSessionsTable.id, a.sessionId))
+      .limit(1);
+    const [sb] = await db
+      .select({ status: verificationSessionsTable.status })
+      .from(verificationSessionsTable)
+      .where(eq(verificationSessionsTable.id, b.sessionId))
+      .limit(1);
+    if (sa?.status === "verified" && sb?.status === "verified") {
+      pass(`두 세션 모두 verified (각자 자기 발신번호로만 검증)`);
+    } else {
+      fail(`두 세션 모두 verified여야 하는데 A="${sa?.status ?? "알 수 없음"}", B="${sb?.status ?? "알 수 없음"}"`);
+    }
+
+    const usageA = await countUsage(a.userId);
+    const usageB = await countUsage(b.userId);
+    if (usageA === 1 && usageB === 1) {
+      pass(`두 세션 각각 usage 로그 1건씩 (교차/중복 과금 없음)`);
+    } else {
+      fail(`각 세션 usage 1건씩이어야 하는데 A=${usageA}, B=${usageB}`);
+    }
+  } catch (e) {
+    if (e instanceof Error && e.message.includes("sms_devices")) {
+      throw e;
+    }
+    fail(`동시성 레이스 중 예기치 못한 오류: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    for (const id of createdSessionIds) {
+      await db
+        .delete(verificationSessionsTable)
+        .where(eq(verificationSessionsTable.id, id))
+        .catch(() => {});
+    }
+    for (const id of createdUserIds) {
+      await db.delete(usersTable).where(eq(usersTable.id, id)).catch(() => {});
+    }
+    for (const id of createdDeviceIds) {
+      await db.delete(smsDevicesTable).where(eq(smsDevicesTable.id, id)).catch(() => {});
+    }
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 7. (선택) 운영 webhook 엔드포인트 직접 프로브
 //    PROD_DEVICE_ID + PROD_DEVICE_SECRET 환경변수가 설정된 경우에만 실행.
 //    운영 DB에 등록된 기기 secret으로 서명해 200이 오는지 확인하고,
 //    잘못된 서명이 401로 거부되는지도 확인한다.
 // ---------------------------------------------------------------------------
 async function verifyProdEndpoint(): Promise<void> {
-  console.log("=== 6. 운영 webhook 엔드포인트 프로브 ===");
+  console.log("=== 7. 운영 webhook 엔드포인트 프로브 ===");
 
   // 스케줄러(`sms-probe-scheduler`)와 동일한 프로브 로직을 공유한다 — 단일 진실원천.
   const result = await runSmsForwardingProbe({
@@ -599,6 +955,7 @@ async function main(): Promise<void> {
     await verifyWebhookAuth();
     await verifyOtpRoundTrip();
     await verifyMultiDeviceAndSessionIsolation();
+    await verifyConcurrentWebhookRace();
     await verifyProdEndpoint();
   } catch (e) {
     if (!(e instanceof Error) || !["apk-missing", "build-failed"].includes(e.message)) {
