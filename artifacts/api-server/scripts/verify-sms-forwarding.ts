@@ -32,6 +32,10 @@
  *       runProbeOnce를 ok→fail→fail→ok 순서로 4회 호출한다.
  *     - sendAlert(알림 발송)가 정확히 두 전환(장애 1 + 복구 1)에서만 호출되고,
  *       반복 실패 사이클에는 호출되지 않음을 확인한다.
+ *  10. 알림 발송 실패 시 다음 주기 재시도 — ok→fail 전환 주기에 sendAlert가
+ *      false를 반환하면(실제 sendSmsProbeAlert 실패 계약) baseline(lastOk)이
+ *      전진하지 않아 다음 주기에 재시도됨을 검증한다.
+ *      재시도 성공 후에는 baseline이 전진해 반복 fail에서 스팸이 없음을 확인한다.
  *  8. (선택) PROD_DEVICE_ID + PROD_DEVICE_SECRET 환경변수가 설정돼 있으면
  *     실제 운영 webhook 엔드포인트에 서명 요청을 보내 200/401을 검증한다.
  *
@@ -1069,6 +1073,139 @@ async function verifyProbeAlertTransitions(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// 10. 알림 발송 실패 시 다음 주기 재시도 회귀
+//
+//     ok→fail 전환 주기에 sendAlert가 throw하면:
+//       - lastOk가 전진하지 않아야 한다 (baseline 유지).
+//       - 다음 주기에도 여전히 "전환"으로 감지해 알림을 재시도해야 한다.
+//     재시도 성공 후에는 baseline이 전진해 그 이후 반복 실패엔 알림이 없어야 한다.
+// ---------------------------------------------------------------------------
+async function verifyAlertRetryOnSendFailure(): Promise<void> {
+  console.log("=== 10. 알림 발송 실패 시 다음 주기 재시도 ===");
+
+  const server = buildTestApp().listen(0);
+  await new Promise<void>((r) => server.once("listening", () => r()));
+  const port = (server.address() as AddressInfo).port;
+  const endpoint = `http://127.0.0.1:${port}/api/v1/sms/webhook`;
+
+  const secret = crypto.randomBytes(24).toString("hex");
+  const testStart = new Date();
+
+  const savedEnv = {
+    id: process.env["PROD_DEVICE_ID"],
+    secret: process.env["PROD_DEVICE_SECRET"],
+    url: process.env["PROD_WEBHOOK_URL"],
+  };
+
+  const alertCalls: Array<{ ok: boolean }> = [];
+  let callCount = 0;
+
+  // 첫 번째 호출은 false 반환 (실제 sendSmsProbeAlert가 Resend 실패 시 반환하는 값),
+  // 이후는 true 반환 (발송 성공).
+  // ※ 실제 sendSmsProbeAlert는 예외를 던지지 않고 false를 반환한다. throw 모사가 아닌
+  //   false 반환으로 회귀를 검증해야 프로덕션 실패 경로를 정확히 커버한다.
+  const flakyAlertSpy = async (opts: {
+    ok: boolean;
+    detail: string;
+    checkedAt: Date;
+  }): Promise<boolean> => {
+    callCount++;
+    if (callCount === 1) {
+      return false; // Resend 일시 장애 모사 (false = 발송 실패)
+    }
+    alertCalls.push({ ok: opts.ok });
+    return true;
+  };
+
+  let deviceId: string | undefined;
+
+  try {
+    try {
+      const [device] = await db
+        .insert(smsDevicesTable)
+        .values({
+          label: `verify-harness-retry-${crypto.randomBytes(4).toString("hex")}`,
+          secret,
+        })
+        .returning({ id: smsDevicesTable.id });
+      deviceId = device!.id;
+    } catch (e) {
+      throw new Error(
+        `임시 기기 등록 실패 (DATABASE_URL의 sms_devices 테이블 확인 필요). ` +
+          `스키마가 없으면 먼저 'pnpm --filter @workspace/db run push'를 실행하세요. ` +
+          `원본 오류: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+
+    process.env["PROD_DEVICE_ID"] = deviceId;
+    process.env["PROD_DEVICE_SECRET"] = secret;
+    process.env["PROD_WEBHOOK_URL"] = endpoint;
+
+    // baseline = ok (이전 상태가 정상이었다고 가정)
+    __setProbeAlertBaselineForTest(true);
+
+    // (1) ok→fail 전환 — 기기 revoke → 프로브 fail. spy가 throw → baseline 유지.
+    await db
+      .update(smsDevicesTable)
+      .set({ revokedAt: new Date() })
+      .where(eq(smsDevicesTable.id, deviceId));
+
+    await runProbeOnce({ sendAlert: flakyAlertSpy });
+
+    // spy가 throw했으므로 alertCalls에는 아무것도 없어야 한다.
+    if (alertCalls.length === 0) {
+      pass("ok→fail 전환 + sendAlert throw → alertCalls 비어있음 (발송 실패 확인)");
+    } else {
+      fail(
+        `sendAlert가 throw했는데 alertCalls에 ${alertCalls.length}건이 있음`,
+      );
+    }
+
+    // (2) 같은 상태(fail)지만 baseline이 전진하지 않아 여전히 "전환"으로 감지됨.
+    //    이번엔 spy가 성공 → alertCalls에 1건(ok=false), baseline이 fail로 전진.
+    await runProbeOnce({ sendAlert: flakyAlertSpy });
+
+    if (alertCalls.length === 1 && alertCalls[0]!.ok === false) {
+      pass("다음 주기에 재시도 성공 → alertCalls 1건 (ok=false) — 알림 유실 없음");
+    } else {
+      fail(
+        `다음 주기 재시도에서 alertCalls가 [{ok:false}] 1건이어야 하는데 ` +
+          `${JSON.stringify(alertCalls)}`,
+      );
+    }
+
+    // (3) baseline이 전진했으므로 이후 반복 fail에서는 알림이 없어야 한다 (스팸 방지).
+    await runProbeOnce({ sendAlert: flakyAlertSpy });
+
+    if (alertCalls.length === 1) {
+      pass("재시도 성공 후 반복 fail → 추가 알림 없음 (스팸 방지)");
+    } else {
+      fail(
+        `재시도 성공 후 반복 fail에서 추가 알림이 없어야 하는데 누적 ${alertCalls.length}건`,
+      );
+    }
+  } catch (e) {
+    if (e instanceof Error && e.message.includes("sms_devices")) throw e;
+    fail(
+      `알림 재시도 검증 중 예기치 못한 오류: ${e instanceof Error ? e.message : String(e)}`,
+    );
+  } finally {
+    restoreEnv("PROD_DEVICE_ID", savedEnv.id);
+    restoreEnv("PROD_DEVICE_SECRET", savedEnv.secret);
+    restoreEnv("PROD_WEBHOOK_URL", savedEnv.url);
+    __setProbeAlertBaselineForTest(null);
+    await db
+      .delete(smsProbeResultsTable)
+      .where(gte(smsProbeResultsTable.checkedAt, testStart))
+      .catch(() => {});
+    if (deviceId) {
+      await db.delete(smsDevicesTable).where(eq(smsDevicesTable.id, deviceId)).catch(() => {});
+    }
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+}
+
+// ---------------------------------------------------------------------------
 // 8. (선택) 운영 webhook 엔드포인트 직접 프로브
 //    PROD_DEVICE_ID + PROD_DEVICE_SECRET 환경변수가 설정된 경우에만 실행.
 //    운영 DB에 등록된 기기 secret으로 서명해 200이 오는지 확인하고,
@@ -1168,6 +1305,7 @@ async function main(): Promise<void> {
     await verifyConcurrentWebhookRace();
     await verifyProbeAlertTransitions();
     await verifyAlertMisconfigDetectable();
+    await verifyAlertRetryOnSendFailure();
     await verifyProdEndpoint();
   } catch (e) {
     if (!(e instanceof Error) || !["apk-missing", "build-failed"].includes(e.message)) {

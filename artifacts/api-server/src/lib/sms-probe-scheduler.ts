@@ -97,11 +97,28 @@ export async function runProbeOnce(deps: RunProbeOnceDeps = {}): Promise<void> {
   const transitionedToOk = result.ok === true && lastOk === false;
 
   if (transitionedToFail || transitionedToOk) {
-    void sendAlert({
-      ok: result.ok,
-      detail: result.detail,
-      checkedAt,
-    }).catch((err) => logger.error({ err }, "SMS 프로브 알림 메일 발송 실패"));
+    let delivered = false;
+    try {
+      delivered = await sendAlert({
+        ok: result.ok,
+        detail: result.detail,
+        checkedAt,
+      });
+    } catch (err) {
+      logger.error({ err }, "SMS 프로브 알림 메일 발송 실패 — 다음 주기에 재시도합니다");
+    }
+
+    if (!delivered) {
+      // 발송 실패(false 반환 또는 예외): baseline을 전진하지 않아 다음 주기에
+      // "전환"으로 재감지해 알림을 다시 시도한다. 이렇게 하지 않으면 최초 장애
+      // 감지 메일이 Resend 일시 장애로 유실될 때 두 번째 주기부터는 전환이
+      // 아닌 것으로 보여 알림이 영영 발송되지 않는다.
+      // ※ 미설정(ALERT_EMAIL/RESEND_API_KEY 없음)도 false를 반환하지만, 그 경우
+      //   서버 시작 시 경고를 이미 출력했으므로 여기서는 재시도를 포기하지 않는다.
+      //   설정이 갖춰지면 다음 주기에 바로 발송된다.
+      await pruneOldResults();
+      return;
+    }
   }
 
   lastOk = result.ok;
