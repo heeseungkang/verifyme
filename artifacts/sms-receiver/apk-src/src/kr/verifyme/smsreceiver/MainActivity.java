@@ -20,6 +20,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.OutputStream;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -56,6 +58,11 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // 크래시 진단: 잡히지 않은 예외의 스택을 prefs에 저장 → 다음 실행 시 로그에 표시.
+        // (기기 logcat 없이 원인을 파악하기 위함. 저장 후 기존 핸들러로 위임해
+        //  Android 표준 "앱 중단" 동작은 그대로 유지)
+        installCrashHandler();
+
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
@@ -77,9 +84,32 @@ public class MainActivity extends Activity {
         etWebhookUrl.setText(prefs.getString("webhook_url", DEFAULT_WEBHOOK_URL));
         etSecret.setText(prefs.getString("webhook_secret", DEFAULT_WEBHOOK_SECRET));
 
+        // 직전 실행에서 크래시가 저장돼 있으면 로그 영역에 표시 (1회)
+        String lastCrash = prefs.getString("last_crash", "");
+        if (!lastCrash.isEmpty()) {
+            prefs.edit()
+                .putString("recent_log", "⚠ 직전 실행 크래시 (개발자 전달용):\n" + lastCrash)
+                .remove("last_crash")
+                .apply();
+        }
+
         findViewById(R.id.btnSave).setOnClickListener(v -> saveSettings());
         findViewById(R.id.btnTest).setOnClickListener(v -> sendTestWebhook());
         findViewById(R.id.btnReadSms).setOnClickListener(v -> readSmsFromInbox());
+    }
+
+    /** 잡히지 않은 예외를 prefs("last_crash")에 저장한 뒤 기존 핸들러로 위임 */
+    private void installCrashHandler() {
+        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+            try {
+                StringWriter sw = new StringWriter();
+                throwable.printStackTrace(new PrintWriter(sw));
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putString("last_crash", sw.toString()).apply();
+            } catch (Throwable ignored) {}
+            if (prev != null) prev.uncaughtException(thread, throwable);
+        });
     }
 
     @Override
@@ -97,6 +127,20 @@ public class MainActivity extends Activity {
 
     /** 권한 상태 확인, SmsObserverService 시작, 알림 접근 권한 안내 */
     private void updatePermissionStatus() {
+        try {
+            updatePermissionStatusInner();
+        } catch (Throwable th) {
+            // 시작 경로에서 예외가 나도 앱이 죽지 않도록 잡아 로그에 남긴다
+            StringWriter sw = new StringWriter();
+            th.printStackTrace(new PrintWriter(sw));
+            try {
+                prefs.edit().putString("recent_log", "⚠ 권한확인 오류:\n" + sw).apply();
+            } catch (Throwable ignored) {}
+            setPermStatus("⚠ 권한 확인 중 오류 — 로그 확인", "#FFEBEE");
+        }
+    }
+
+    private void updatePermissionStatusInner() {
         boolean hasReceive = checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED;
         boolean hasRead    = checkSelfPermission(Manifest.permission.READ_SMS)     == PackageManager.PERMISSION_GRANTED;
         boolean hasNotif   = isNotificationListenerEnabled();
