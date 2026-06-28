@@ -120,6 +120,20 @@ export function startSmsProbeScheduler(): void {
     return;
   }
 
+  // Alert-delivery sanity check — fail loudly so a misconfigured deploy is
+  // immediately visible in the server log rather than silently no-alerting.
+  const missingAlertConfig: string[] = [];
+  if (!process.env["ALERT_EMAIL"]) missingAlertConfig.push("ALERT_EMAIL");
+  if (!process.env["RESEND_API_KEY"]) missingAlertConfig.push("RESEND_API_KEY");
+  if (missingAlertConfig.length > 0) {
+    logger.error(
+      { missing: missingAlertConfig },
+      "⚠ SMS 프로브 스케줄러 활성화됐으나 알림 전달 불가 — " +
+        `${missingAlertConfig.join(", ")} 환경변수 미설정. ` +
+        "장애 발생 시 운영자에게 알림이 도달하지 않습니다. 즉시 설정하세요.",
+    );
+  }
+
   void runProbeOnce().catch((err) => logger.error({ err }, "초기 SMS 프로브 실행 오류"));
 
   const timer = setInterval(() => {

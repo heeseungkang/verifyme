@@ -68,6 +68,7 @@ import {
 } from "@workspace/db";
 import smsRouter from "../src/routes/sms.js";
 import { runSmsForwardingProbe } from "../src/lib/sms-probe.js";
+import { sendSmsProbeAlert } from "../src/lib/email.js";
 import {
   runProbeOnce,
   __setProbeAlertBaselineForTest,
@@ -1100,6 +1101,62 @@ async function verifyProdEndpoint(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// 9. 알림 미설정 시 detectably-false 반환 회귀
+//    ALERT_EMAIL 또는 RESEND_API_KEY가 없을 때 sendSmsProbeAlert가 false를
+//    반환하는지 확인한다. "조용히 true 반환"으로 회귀하면 운영자는 알림이
+//    가고 있다고 믿지만 실제론 아무것도 전달되지 않는다.
+// ---------------------------------------------------------------------------
+async function verifyAlertMisconfigDetectable(): Promise<void> {
+  console.log("=== 9. 알림 미설정 시 false 반환 (무음 no-op 회귀 방지) ===");
+
+  const dummyOpts = { ok: false, detail: "test", checkedAt: new Date() };
+
+  const savedEmail = process.env["ALERT_EMAIL"];
+  const savedKey = process.env["RESEND_API_KEY"];
+
+  try {
+    // (a) ALERT_EMAIL 미설정 → false
+    delete process.env["ALERT_EMAIL"];
+    process.env["RESEND_API_KEY"] = "dummy-key-for-test";
+    const resultNoEmail = await sendSmsProbeAlert(dummyOpts);
+    if (resultNoEmail === false) {
+      pass("ALERT_EMAIL 미설정 → sendSmsProbeAlert returns false (미설정 감지 가능)");
+    } else {
+      fail(
+        "ALERT_EMAIL 미설정인데 sendSmsProbeAlert가 true를 반환함 — " +
+          "운영자는 알림이 전달됐다고 오해하지만 실제로는 아무도 받지 못합니다",
+      );
+    }
+
+    // (b) RESEND_API_KEY 미설정 → false
+    process.env["ALERT_EMAIL"] = "ops@example.com";
+    delete process.env["RESEND_API_KEY"];
+    const resultNoKey = await sendSmsProbeAlert(dummyOpts);
+    if (resultNoKey === false) {
+      pass("RESEND_API_KEY 미설정 → sendSmsProbeAlert returns false (미설정 감지 가능)");
+    } else {
+      fail(
+        "RESEND_API_KEY 미설정인데 sendSmsProbeAlert가 true를 반환함 — " +
+          "알림 발송이 비활성화됐지만 호출자는 성공으로 인식합니다",
+      );
+    }
+
+    // (c) 둘 다 미설정 → false
+    delete process.env["ALERT_EMAIL"];
+    delete process.env["RESEND_API_KEY"];
+    const resultNone = await sendSmsProbeAlert(dummyOpts);
+    if (resultNone === false) {
+      pass("ALERT_EMAIL + RESEND_API_KEY 모두 미설정 → sendSmsProbeAlert returns false");
+    } else {
+      fail("ALERT_EMAIL + RESEND_API_KEY 모두 미설정인데 sendSmsProbeAlert가 true를 반환함");
+    }
+  } finally {
+    restoreEnv("ALERT_EMAIL", savedEmail);
+    restoreEnv("RESEND_API_KEY", savedKey);
+  }
+}
+
+// ---------------------------------------------------------------------------
 async function main(): Promise<void> {
   console.log(`SMS 전달 무결성 검증 (WEBHOOK_URL=${WEBHOOK_URL})\n`);
   try {
@@ -1110,6 +1167,7 @@ async function main(): Promise<void> {
     await verifyMultiDeviceAndSessionIsolation();
     await verifyConcurrentWebhookRace();
     await verifyProbeAlertTransitions();
+    await verifyAlertMisconfigDetectable();
     await verifyProdEndpoint();
   } catch (e) {
     if (!(e instanceof Error) || !["apk-missing", "build-failed"].includes(e.message)) {
