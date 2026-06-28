@@ -2,6 +2,7 @@ package kr.verifyme.smsreceiver;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
@@ -34,7 +35,7 @@ public class MainActivity extends Activity {
     private static final String PREFS = "sms_receiver_prefs";
     private static final long LOG_REFRESH_INTERVAL_MS = 2000;
 
-    private static final String DEFAULT_WEBHOOK_URL = "__WEBHOOK_URL__";
+    private static final String DEFAULT_WEBHOOK_URL    = "__WEBHOOK_URL__";
     private static final String DEFAULT_WEBHOOK_SECRET = "__WEBHOOK_SECRET__";
 
     private EditText etWebhookUrl, etSecret;
@@ -44,8 +45,7 @@ public class MainActivity extends Activity {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private final Runnable logRefresher = new Runnable() {
-        @Override
-        public void run() {
+        @Override public void run() {
             refreshLog();
             mainHandler.postDelayed(this, LOG_REFRESH_INTERVAL_MS);
         }
@@ -67,9 +67,9 @@ public class MainActivity extends Activity {
 
         tvPermStatus = findViewById(R.id.tvPermStatus);
         etWebhookUrl = findViewById(R.id.etWebhookUrl);
-        etSecret = findViewById(R.id.etSecret);
-        tvStatus = findViewById(R.id.tvStatus);
-        tvLog = findViewById(R.id.tvLog);
+        etSecret     = findViewById(R.id.etSecret);
+        tvStatus     = findViewById(R.id.tvStatus);
+        tvLog        = findViewById(R.id.tvLog);
 
         etWebhookUrl.setText(prefs.getString("webhook_url", DEFAULT_WEBHOOK_URL));
         etSecret.setText(prefs.getString("webhook_secret", DEFAULT_WEBHOOK_SECRET));
@@ -82,7 +82,6 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        // 항상 최신 권한 상태를 재확인 (설정 앱에서 권한을 바꾸고 돌아올 때도 반영)
         updatePermissionStatus();
         mainHandler.post(logRefresher);
     }
@@ -93,15 +92,17 @@ public class MainActivity extends Activity {
         mainHandler.removeCallbacks(logRefresher);
     }
 
-    /** 현재 권한 상태를 tvPermStatus에 표시 */
+    /** 권한 상태 확인 및 SmsObserverService 시작 */
     private void updatePermissionStatus() {
-        boolean hasReceive = checkSelfPermission(Manifest.permission.RECEIVE_SMS)
-                             == PackageManager.PERMISSION_GRANTED;
-        boolean hasRead    = checkSelfPermission(Manifest.permission.READ_SMS)
-                             == PackageManager.PERMISSION_GRANTED;
+        boolean hasReceive = checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED;
+        boolean hasRead    = checkSelfPermission(Manifest.permission.READ_SMS)     == PackageManager.PERMISSION_GRANTED;
 
         if (hasReceive && hasRead) {
-            setPermStatus("✅ SMS 권한 허용됨 — 수신 대기 중", "#E8F5E9");
+            setPermStatus("✅ SMS 권한 허용됨 — 수신 대기 중 (RCS 포함)", "#E8F5E9");
+            // ContentObserver 서비스 시작 (이미 실행 중이면 무시)
+            try {
+                startService(new Intent(this, SmsObserverService.class));
+            } catch (Exception ignored) {}
         } else {
             List<String> missing = new ArrayList<>();
             if (!hasReceive) missing.add("RECEIVE_SMS");
@@ -110,43 +111,35 @@ public class MainActivity extends Activity {
                        + "누락된 권한: " + String.join(", ", missing) + "\n"
                        + "→ 아래 버튼을 눌러 권한을 허용하세요";
             setPermStatus(msg, "#FFEBEE");
-            // 런타임 권한 요청
             requestPermissions(missing.toArray(new String[0]), SMS_PERM_CODE);
         }
     }
 
     private void refreshLog() {
         String log = prefs.getString("recent_log", "");
-        tvLog.setText(log.isEmpty() ? "(수신된 SMS 없음)" : log);
+        tvLog.setText(log.isEmpty() ? "(수신된 SMS/RCS 없음)" : log);
 
         String delivery = prefs.getString("last_delivery", "");
         if (!delivery.isEmpty()) {
-            boolean ok = delivery.contains("\u2713");
+            boolean ok = delivery.contains("✓");
             setStatus(delivery, ok ? "#E8F5E9" : "#FFEBEE");
         }
     }
 
     private void saveSettings() {
-        String url = etWebhookUrl.getText().toString().trim();
+        String url    = etWebhookUrl.getText().toString().trim();
         String secret = etSecret.getText().toString().trim();
-        prefs.edit()
-            .putString("webhook_url", url)
-            .putString("webhook_secret", secret)
-            .apply();
+        prefs.edit().putString("webhook_url", url).putString("webhook_secret", secret).apply();
         Toast.makeText(this, "저장되었습니다", Toast.LENGTH_SHORT).show();
-        setStatus("설정 저장됨 — SMS 수신 대기 중", "#E8F5E9");
+        setStatus("설정 저장됨 — SMS/RCS 수신 대기 중", "#E8F5E9");
     }
 
-    /**
-     * 받은편지함에서 최근 SMS를 직접 읽어 로그에 표시한다.
-     * 권한이 없거나 조회 실패 시 부족한 권한을 구체적으로 안내한다.
-     */
+    // -----------------------------------------------------------------------
+    // 받은편지함 읽어오기 — SMS + RCS 모두 시도
+    // -----------------------------------------------------------------------
     private void readSmsFromInbox() {
-        // 1) 권한 진단
-        boolean hasRead    = checkSelfPermission(Manifest.permission.READ_SMS)
-                             == PackageManager.PERMISSION_GRANTED;
-        boolean hasReceive = checkSelfPermission(Manifest.permission.RECEIVE_SMS)
-                             == PackageManager.PERMISSION_GRANTED;
+        boolean hasRead    = checkSelfPermission(Manifest.permission.READ_SMS)     == PackageManager.PERMISSION_GRANTED;
+        boolean hasReceive = checkSelfPermission(Manifest.permission.RECEIVE_SMS)  == PackageManager.PERMISSION_GRANTED;
 
         if (!hasRead || !hasReceive) {
             StringBuilder msg = new StringBuilder("📵 문자 읽어오기 실패 — 권한 부족\n\n");
@@ -155,12 +148,10 @@ public class MainActivity extends Activity {
             msg.append("\n해결 방법:\n"
                 + "1. 스마트폰 설정 → 앱 → SMS수신기\n"
                 + "2. 권한 → SMS → 허용\n"
-                + "3. 앱으로 돌아오면 권한이 자동으로 반영됩니다");
+                + "3. 앱으로 돌아오면 자동 반영됩니다");
             tvLog.setText(msg.toString());
-            setPermStatus("⚠ SMS 권한 없음 — 수신 불가\n권한 부족 항목: "
-                + (!hasReceive ? "RECEIVE_SMS " : "")
-                + (!hasRead ? "READ_SMS" : ""), "#FFEBEE");
-            // 다시 요청
+            setPermStatus("⚠ SMS 권한 없음\n부족: "
+                + (!hasReceive ? "RECEIVE_SMS " : "") + (!hasRead ? "READ_SMS" : ""), "#FFEBEE");
             List<String> needed = new ArrayList<>();
             if (!hasReceive) needed.add(Manifest.permission.RECEIVE_SMS);
             if (!hasRead)    needed.add(Manifest.permission.READ_SMS);
@@ -168,71 +159,112 @@ public class MainActivity extends Activity {
             return;
         }
 
-        // 2) ContentResolver로 받은편지함 최근 20건 조회
+        StringBuilder result = new StringBuilder();
+        int totalCount = 0;
+
+        // ── 방법 1: content://sms (표준 SMS + 채팅+ RCS) ─────────────────────
         try {
-            Uri uri = Telephony.Sms.Inbox.CONTENT_URI;
-            String[] projection = {
-                Telephony.Sms.ADDRESS,
-                Telephony.Sms.BODY,
-                Telephony.Sms.DATE
-            };
-            Cursor cursor = getContentResolver().query(
-                uri, projection, null, null,
-                Telephony.Sms.DATE + " DESC LIMIT 20"
+            Cursor c = getContentResolver().query(
+                Uri.parse("content://sms"),
+                new String[]{ "address", "body", "date", "type" },
+                "type = 1",   // 1 = INBOX
+                null,
+                "date DESC"
             );
-
-            if (cursor == null) {
-                tvLog.setText("⚠ 받은편지함 조회 실패 (ContentResolver가 null 반환)\n"
-                    + "일부 제조사(Samsung 등)는 기본 SMS 앱이 아닌 경우 조회를 막을 수 있습니다.");
-                return;
+            if (c != null) {
+                int smsCnt = 0;
+                SimpleDateFormat sdf = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.KOREA);
+                StringBuilder section = new StringBuilder();
+                while (c.moveToNext() && smsCnt < 20) {
+                    String addr = safeCol(c, "address");
+                    String body = safeCol(c, "body");
+                    long   date = safeLong(c, "date");
+                    section.append("[").append(sdf.format(new Date(date))).append("] ")
+                           .append(addr).append(": ")
+                           .append(body.length() > 80 ? body.substring(0, 80) + "…" : body)
+                           .append("\n");
+                    smsCnt++;
+                }
+                c.close();
+                if (smsCnt > 0) {
+                    result.append("📱 [SMS/채팅+ RCS — content://sms] ").append(smsCnt).append("건\n");
+                    result.append(section);
+                    totalCount += smsCnt;
+                } else {
+                    result.append("📱 [content://sms] 수신 메시지 없음\n");
+                }
             }
-
-            if (cursor.getCount() == 0) {
-                cursor.close();
-                tvLog.setText("받은편지함에 SMS 없음\n(문자가 도착하면 여기 표시됩니다)");
-                return;
-            }
-
-            SimpleDateFormat sdf = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.KOREA);
-            StringBuilder sb = new StringBuilder("[받은편지함 최근 " + cursor.getCount() + "건]\n\n");
-            while (cursor.moveToNext()) {
-                String addr = cursor.getString(cursor.getColumnIndexOrThrow(Telephony.Sms.ADDRESS));
-                String body = cursor.getString(cursor.getColumnIndexOrThrow(Telephony.Sms.BODY));
-                long date  = cursor.getLong(cursor.getColumnIndexOrThrow(Telephony.Sms.DATE));
-                sb.append("[").append(sdf.format(new Date(date))).append("] ")
-                  .append(addr).append(": ")
-                  .append(body.length() > 80 ? body.substring(0, 80) + "…" : body)
-                  .append("\n");
-            }
-            cursor.close();
-
-            tvLog.setText(sb.toString());
-            // 조회 성공했으면 prefs에도 저장해 BroadcastReceiver와 공유
-            prefs.edit().putString("recent_log", sb.toString()).apply();
-            setStatus("📩 받은편지함 조회 성공 (" + cursor.getCount() + "건)", "#E8F5E9");
-
         } catch (SecurityException se) {
-            tvLog.setText("🔒 보안 예외 — READ_SMS 권한이 런타임에 거부됨\n\n"
-                + "설정 → 앱 → SMS수신기 → 권한 → SMS → 허용 후 다시 시도하세요.\n\n"
-                + "오류: " + se.getMessage());
-            setPermStatus("⚠ READ_SMS 권한 거부 (SecurityException)", "#FFEBEE");
+            result.append("🔒 content://sms SecurityException: ").append(se.getMessage()).append("\n");
         } catch (Exception e) {
-            tvLog.setText("❌ 받은편지함 조회 오류: " + e.getMessage());
+            result.append("⚠ content://sms 조회 오류: ").append(e.getMessage()).append("\n");
+        }
+
+        result.append("\n");
+
+        // ── 방법 2: content://mms-sms/conversations (MMS + 일부 RCS) ─────────
+        try {
+            Uri convUri = Uri.parse("content://mms-sms/conversations");
+            Cursor c = getContentResolver().query(
+                convUri,
+                null, null, null,
+                "date DESC"
+            );
+            if (c != null && c.getCount() > 0) {
+                result.append("💬 [MMS/RCS — content://mms-sms] ")
+                      .append(Math.min(c.getCount(), 5)).append("개 대화 스레드 존재\n");
+                result.append("  → 이 방식은 개별 메시지가 아닌 스레드 요약만 제공합니다.\n");
+                c.close();
+            } else {
+                result.append("💬 [content://mms-sms] 대화 없음\n");
+                if (c != null) c.close();
+            }
+        } catch (Exception e) {
+            result.append("💬 [content://mms-sms] 조회 불가: ").append(e.getMessage()).append("\n");
+        }
+
+        result.append("\n");
+
+        // ── RCS 안내 ──────────────────────────────────────────────────────────
+        result.append("ℹ RCS 참고:\n");
+        result.append("• 삼성 메시지·통신사 채팅+: content://sms에 기록 → 위 결과에 포함\n");
+        result.append("• Google Messages RCS: 자체 DB 사용 → 이 앱으로 읽기 불가\n");
+        result.append("• ContentObserver(백그라운드)는 삼성/채팅+ RCS 실시간 감지 가능\n");
+
+        tvLog.setText(totalCount > 0 ? result.toString() : result.append("\n수신 메시지를 찾지 못했습니다.").toString());
+        setStatus(totalCount > 0
+            ? "📩 조회 완료 — SMS/RCS " + totalCount + "건"
+            : "📩 조회 완료 — 메시지 없음", "#E8F5E9");
+
+        // prefs에도 저장 (BroadcastReceiver와 공유)
+        if (totalCount > 0) {
+            prefs.edit().putString("recent_log", result.toString()).apply();
         }
     }
 
+    private String safeCol(Cursor c, String col) {
+        try { int i = c.getColumnIndex(col); return i >= 0 && !c.isNull(i) ? c.getString(i) : ""; }
+        catch (Exception e) { return ""; }
+    }
+
+    private long safeLong(Cursor c, String col) {
+        try { int i = c.getColumnIndex(col); return i >= 0 ? c.getLong(i) : 0; }
+        catch (Exception e) { return 0; }
+    }
+
+    // -----------------------------------------------------------------------
+
     private void sendTestWebhook() {
-        String url = etWebhookUrl.getText().toString().trim();
+        String url    = etWebhookUrl.getText().toString().trim();
         String secret = etSecret.getText().toString().trim();
-        if (url.isEmpty()) {
-            Toast.makeText(this, "Webhook URL을 입력하세요", Toast.LENGTH_SHORT).show();
-            return;
-        }
+        if (url.isEmpty()) { Toast.makeText(this, "Webhook URL을 입력하세요", Toast.LENGTH_SHORT).show(); return; }
         setStatus("테스트 전송 중...", "#FFF9C4");
         executor.execute(() -> {
             try {
                 long now = System.currentTimeMillis();
-                String payload = "{\"from\":\"010-0000-0000\",\"body\":\"[VerifyMe 테스트] SMS 수신기 정상 작동 중\",\"receivedAt\":" + now + "}";
+                String payload = "{\"from\":\"010-0000-0000\","
+                               + "\"body\":\"[VerifyMe 테스트] SMS/RCS 수신기 정상 작동 중\","
+                               + "\"receivedAt\":" + now + "}";
                 String sig = hmacSha256(secret, payload);
 
                 URL urlObj = new URL(url);
@@ -240,7 +272,7 @@ public class MainActivity extends Activity {
                 conn.setRequestMethod("POST");
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                 conn.setRequestProperty("X-Signature", "sha256=" + sig);
-                conn.setRequestProperty("User-Agent", "VerifyMe-SmsReceiver/1.0");
+                conn.setRequestProperty("User-Agent", "VerifyMe-SmsReceiver/1.5");
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(10000);
                 conn.setDoOutput(true);
@@ -256,24 +288,19 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void setPermStatus(String msg, String bgColor) {
+    private void setPermStatus(String msg, String bg) {
         tvPermStatus.setText(msg);
-        try { tvPermStatus.setBackgroundColor(android.graphics.Color.parseColor(bgColor)); }
-        catch (Exception ignored) {}
+        try { tvPermStatus.setBackgroundColor(android.graphics.Color.parseColor(bg)); } catch (Exception ignored) {}
     }
 
-    private void setStatus(String msg, String bgColor) {
+    private void setStatus(String msg, String bg) {
         tvStatus.setText(msg);
-        try { tvStatus.setBackgroundColor(android.graphics.Color.parseColor(bgColor)); }
-        catch (Exception ignored) {}
+        try { tvStatus.setBackgroundColor(android.graphics.Color.parseColor(bg)); } catch (Exception ignored) {}
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
-        if (requestCode == SMS_PERM_CODE) {
-            // 결과와 무관하게 최신 상태를 다시 확인해 표시
-            updatePermissionStatus();
-        }
+        if (requestCode == SMS_PERM_CODE) updatePermissionStatus();
     }
 
     private String hmacSha256(String secret, String data) {

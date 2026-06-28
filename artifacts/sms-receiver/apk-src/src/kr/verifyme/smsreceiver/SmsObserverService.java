@@ -1,0 +1,233 @@
+package kr.verifyme.smsreceiver;
+
+import android.app.Service;
+import android.content.ContentResolver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.database.ContentObserver;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.util.Log;
+
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+
+/**
+ * ContentObserver 기반 RCS/SMS 감지 서비스.
+ *
+ * android.provider.Telephony.SMS_RECEIVED 브로드캐스트는 RCS(채팅+)를
+ * 포함하지 않는다. 그러나 삼성 메시지·LG 메시지·통신사 채팅+ 앱은
+ * RCS 수신 시 표준 Telephony MmsSms DB(content://sms)에도 기록하므로,
+ * ContentObserver로 DB 변경을 감시하면 RCS를 감지할 수 있다.
+ *
+ * ※ Google Messages의 순수 RCS는 자체 DB를 사용하므로 이 방식으로
+ *    감지되지 않을 수 있다. 국내 채팅+(KT/SKT/LGU+) 환경에서는 동작한다.
+ *
+ * 동작:
+ *  1. 서비스 시작 시 content://sms URI에 ContentObserver 등록
+ *  2. DB 변경 감지 시 → 마지막 확인 시각 이후 추가된 수신 메시지 조회
+ *  3. 새 메시지가 있으면 로그 저장 + webhook 전송
+ *  4. BOOT_COMPLETED 시 SmsBroadcastReceiver가 이 서비스를 재시작한다
+ */
+public class SmsObserverService extends Service {
+    private static final String TAG      = "SmsObserverService";
+    private static final String PREFS    = "sms_receiver_prefs";
+    private static final String KEY_LAST = "observer_last_check";
+
+    private static final Uri URI_SMS     = Uri.parse("content://sms");
+
+    private ContentObserver observer;
+    private final Handler   handler  = new Handler(Looper.getMainLooper());
+    private final ExecutorService exec = Executors.newSingleThreadExecutor();
+
+    // -----------------------------------------------------------------------
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        registerObserver();
+        return START_STICKY;          // 시스템이 강제 종료 후 자동 재시작
+    }
+
+    private synchronized void registerObserver() {
+        if (observer != null) return;
+
+        // 서비스 최초 시작 기준점 설정 — 이전에 수신된 메시지 재전송 방지
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (!prefs.contains(KEY_LAST)) {
+            prefs.edit().putLong(KEY_LAST, System.currentTimeMillis()).apply();
+        }
+
+        observer = new ContentObserver(handler) {
+            @Override
+            public void onChange(boolean selfChange) {
+                exec.execute(() -> checkNewMessages());
+            }
+        };
+        getContentResolver().registerContentObserver(URI_SMS, true, observer);
+        Log.i(TAG, "ContentObserver registered — watching content://sms for RCS/SMS");
+    }
+
+    // -----------------------------------------------------------------------
+    // DB에서 새 수신 메시지를 조회해 webhook으로 전송한다
+    // -----------------------------------------------------------------------
+    private void checkNewMessages() {
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        long lastCheck = prefs.getLong(KEY_LAST, System.currentTimeMillis());
+
+        String webhookUrl = prefs.getString("webhook_url", "");
+        if (webhookUrl.isEmpty()) {
+            webhookUrl = "https://api.verify.me.kr/api/v1/sms/webhook";
+            prefs.edit().putString("webhook_url", webhookUrl).apply();
+        }
+        String secret = prefs.getString("webhook_secret", "");
+
+        // type=1 → INBOX (수신함) / date > lastCheck → 신규
+        Cursor cursor = null;
+        try {
+            cursor = getContentResolver().query(
+                URI_SMS,
+                new String[]{ "address", "body", "date", "type" },
+                "date > ? AND type = 1",
+                new String[]{ String.valueOf(lastCheck) },
+                "date ASC"
+            );
+            if (cursor == null) return;
+
+            long newestDate = lastCheck;
+            int processed   = 0;
+
+            while (cursor.moveToNext()) {
+                String address = safeString(cursor, "address");
+                String body    = safeString(cursor, "body");
+                long   date    = cursor.getLong(cursor.getColumnIndexOrThrow("date"));
+
+                if (date > newestDate) newestDate = date;
+
+                // 로그 기록 (RCS 태그 포함)
+                saveLog(prefs, "[RCS/SMS]", address, body, date);
+
+                // webhook 전송
+                sendWebhook(prefs, webhookUrl, secret, address, body, date);
+                processed++;
+            }
+
+            if (newestDate > lastCheck) {
+                prefs.edit().putLong(KEY_LAST, newestDate + 1).apply();
+            }
+
+            if (processed > 0) Log.i(TAG, "Processed " + processed + " new RCS/SMS message(s)");
+
+        } catch (Exception e) {
+            Log.e(TAG, "checkNewMessages error: " + e.getMessage(), e);
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+    }
+
+    private String safeString(Cursor cursor, String col) {
+        try {
+            int idx = cursor.getColumnIndex(col);
+            return idx >= 0 ? (cursor.getString(idx) != null ? cursor.getString(idx) : "") : "";
+        } catch (Exception e) { return ""; }
+    }
+
+    // -----------------------------------------------------------------------
+    // 수신 로그 prefs 저장 (최근 10건 유지)
+    // -----------------------------------------------------------------------
+    static void saveLog(SharedPreferences prefs, String tag, String address, String body, long date) {
+        String ts  = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.KOREA).format(new Date(date));
+        String snippet = body.length() > 80 ? body.substring(0, 80) + "…" : body;
+        String entry   = tag + "[" + ts + "] " + address + ": " + snippet;
+
+        String existing = prefs.getString("recent_log", "");
+        String[] lines  = existing.isEmpty() ? new String[0] : existing.split("\n");
+        StringBuilder sb = new StringBuilder(entry);
+        for (int i = 0; i < Math.min(lines.length, 9); i++) sb.append("\n").append(lines[i]);
+        prefs.edit().putString("recent_log", sb.toString()).apply();
+    }
+
+    // -----------------------------------------------------------------------
+    // Webhook 전송
+    // -----------------------------------------------------------------------
+    private void sendWebhook(SharedPreferences prefs, String webhookUrl, String secret,
+                              String from, String body, long receivedAt) {
+        try {
+            String payload = "{\"from\":\"" + escJson(from) + "\","
+                           + "\"body\":\"" + escJson(body) + "\","
+                           + "\"receivedAt\":" + receivedAt + "}";
+            String sig = hmac(secret, payload);
+
+            URL url = new URL(webhookUrl);
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setRequestProperty("X-Signature", "sha256=" + sig);
+            conn.setRequestProperty("User-Agent", "VerifyMe-SmsReceiver/1.5");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
+            conn.setDoOutput(true);
+            byte[] bytes = payload.getBytes(StandardCharsets.UTF_8);
+            conn.setFixedLengthStreamingMode(bytes.length);
+            try (OutputStream os = conn.getOutputStream()) { os.write(bytes); }
+            int code = conn.getResponseCode();
+            conn.disconnect();
+
+            String ts = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.KOREA).format(new Date());
+            String status = (code < 400 ? "✓" : "✗") + " [Observer] HTTP " + code + " ← " + from;
+            prefs.edit().putString("last_delivery", "[" + ts + "] " + status).apply();
+            Log.i(TAG, "Webhook → HTTP " + code + " from=" + from);
+
+        } catch (Exception e) {
+            Log.e(TAG, "sendWebhook failed: " + e.getMessage());
+            String ts = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.KOREA).format(new Date());
+            prefs.edit().putString("last_delivery", "[" + ts + "] ✗ [Observer] 연결 실패: " + e.getMessage()).apply();
+        }
+    }
+
+    private static String escJson(String s) {
+        if (s == null) return "";
+        return s.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
+    }
+
+    private static String hmac(String secret, String data) {
+        try {
+            if (secret == null || secret.isEmpty()) return "no-secret";
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            byte[] b = mac.doFinal(data.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            for (byte byt : b) sb.append(String.format("%02x", byt));
+            return sb.toString();
+        } catch (Exception e) { return "error"; }
+    }
+
+    // -----------------------------------------------------------------------
+
+    @Override
+    public IBinder onBind(Intent intent) { return null; }
+
+    @Override
+    public void onDestroy() {
+        if (observer != null) {
+            getContentResolver().unregisterContentObserver(observer);
+            observer = null;
+            Log.i(TAG, "ContentObserver unregistered");
+        }
+        exec.shutdownNow();
+        super.onDestroy();
+    }
+}
