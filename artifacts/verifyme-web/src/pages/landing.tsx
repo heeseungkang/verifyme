@@ -85,7 +85,7 @@ export default function Landing() {
               </CardHeader>
               <CardContent>
                 <p className="text-muted-foreground mb-4">
-                  빠르고 익숙한 방식. 6자리 OTP를 사용자 휴대폰으로 발송하여 본인 소유 여부를 확인합니다.
+                  빠르고 익숙한 방식. 4자리 OTP를 사용자 휴대폰으로 발송하여 본인 소유 여부를 확인합니다.
                 </p>
                 <ul className="space-y-2 text-sm">
                   <li className="flex items-center gap-2"><CheckIcon /> 국내외 전 번호 지원</li>

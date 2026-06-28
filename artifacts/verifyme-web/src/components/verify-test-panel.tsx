@@ -494,7 +494,7 @@ function CarrierResultViews({
             <Input
               type="text"
               inputMode="numeric"
-              placeholder="인증번호 6자리"
+              placeholder="인증번호 4자리"
               value={otp}
               onChange={(e) => setOtp(e.target.value.replace(/[^0-9]/g, "").slice(0, 8))}
               onKeyDown={(e) => { if (e.key === "Enter" && otp.length >= 4) confirmOtp(phase.sessionId); }}
@@ -1498,15 +1498,31 @@ function SmsTestPanel({
               <CopyButton text={phase.smsInfo.otp} />
             </div>
           </div>
-          <div className="rounded-md bg-background border border-border p-3 space-y-1.5">
+          <div className="rounded-md bg-background border border-border p-3 space-y-2.5">
             <p className="text-xs text-muted-foreground font-medium">발송 방법</p>
-            <p className="text-sm">
-              <span className="font-mono font-semibold text-foreground">{phase.smsInfo.otp}</span>
-              {" "}을 문자로{" "}
-              <span className="font-mono font-semibold text-primary">{phase.smsInfo.targetPhone}</span>
-              <CopyButton text={phase.smsInfo.targetPhone} />
-              {" "}으로 발송하세요.
-            </p>
+            <div className="space-y-2 text-sm">
+              <div className="flex items-start gap-2">
+                <span className="flex-shrink-0 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground text-[10px] font-bold mt-0.5">1</span>
+                <p className="text-foreground">문자 앱을 실행합니다.</p>
+              </div>
+              <div className="flex items-start gap-2">
+                <span className="flex-shrink-0 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground text-[10px] font-bold mt-0.5">2</span>
+                <p className="text-foreground">
+                  받는 번호{" "}
+                  <span className="font-mono font-semibold text-primary">{phase.smsInfo.targetPhone}</span>
+                  <CopyButton text={phase.smsInfo.targetPhone} />
+                  {" "}를 입력합니다.
+                </p>
+              </div>
+              <div className="flex items-start gap-2">
+                <span className="flex-shrink-0 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground text-[10px] font-bold mt-0.5">3</span>
+                <p className="text-foreground">
+                  인증번호{" "}
+                  <span className="font-mono font-semibold text-foreground bg-muted px-1.5 py-0.5 rounded">{phase.smsInfo.otp}</span>
+                  {" "}로 발송하세요.
+                </p>
+              </div>
+            </div>
           </div>
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <Loader2 className="h-3 w-3 animate-spin flex-shrink-0" />

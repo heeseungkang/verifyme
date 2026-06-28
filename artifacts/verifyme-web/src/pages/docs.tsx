@@ -353,7 +353,7 @@ session_id = r.json()['sessionId']`}
                 </thead>
                 <tbody>
                   <ParamRow field="sessionId" type="string" required desc="요청 단계에서 받은 세션 ID" />
-                  <ParamRow field="code" type="string" required desc="사용자가 수신한 6자리 OTP" />
+                  <ParamRow field="code" type="string" required desc="사용자가 수신한 4자리 OTP" />
                 </tbody>
               </table>
             </div>
@@ -395,7 +395,7 @@ session_id = r.json()['sessionId']`}
               <h2 className="text-xl font-semibold font-mono">/v1/verify/sms/request</h2>
             </div>
             <p className="mb-4 text-muted-foreground">
-              6자리 인증 코드를 생성하고 사용자가{" "}
+              4자리 인증 코드를 생성하고 사용자가{" "}
               <code className="bg-muted px-1 rounded font-mono text-sm">01038239113</code> 으로
               SMS를 보내도록 안내합니다. 모든 플랜에서 무료입니다.
             </p>

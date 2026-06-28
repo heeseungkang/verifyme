@@ -29,7 +29,7 @@ const TARGET_PHONE = "01038239113";
 const SESSION_TTL_MS = 10 * 60 * 1000; // 10분
 
 function generateOtp(): string {
-  return String(crypto.randomInt(100000, 999999));
+  return String(crypto.randomInt(1000, 9999));
 }
 
 /**
@@ -86,10 +86,10 @@ async function verifyWebhookSignature(
 }
 
 /**
- * SMS 본문에서 첫 번째 6자리 연속 숫자를 OTP로 추출한다.
+ * SMS 본문에서 첫 번째 4자리 연속 숫자를 OTP로 추출한다.
  */
 function extractOtpFromBody(body: string): string | null {
-  const match = body.match(/\b(\d{6})\b/);
+  const match = body.match(/\b(\d{4})\b/);
   return match ? match[1]! : null;
 }
 

@@ -9,7 +9,7 @@ import { buildPlaywrightProxy } from "../lib/proxy";
 const router = Router();
 
 function generateOtp(): string {
-  return String(crypto.randomInt(100000, 999999));
+  return String(crypto.randomInt(1000, 9999));
 }
 
 const CarrierRequestBody = z.object({
