@@ -6,7 +6,7 @@
  *  2. 서버 → { sessionId, targetEmail: "01012345678@verime.kr", code: "A7K2", expiresAt }
  *  3. 사용자가 폰 문자앱에서 수신자를 01012345678@verime.kr, 내용에 A7K2 입력해 문자(SMS) 발송
  *     → 통신사가 자동으로 MMS-to-Email 변환
- *  4. Resend 이메일 수신 → email.received 웹훅 → POST /v1/email/inbound/resend
+ *  4. Resend 이메일 수신 → email.received 웹훅 → POST /api/v1/email/inbound/resend
  *  5. 서버: email_id → resend.emails.receiving.get() → from/to/text 파싱
  *  6. toPhone + bodyCode → 세션 조회 → 통신사 검증 → verified 업데이트
  *  7. 고객 앱 → GET /v1/verify/email/status/:sessionId → { status: "verified" }
@@ -312,7 +312,8 @@ router.get(
 );
 
 // ---------------------------------------------------------------------------
-// POST /v1/email/inbound/resend  ← Resend email.received 웹훅
+// POST /api/v1/email/inbound/resend  ← Resend email.received 웹훅
+// (프로덕션 경로: /api 접두사 필수 — /v1/... 로 보내면 프론트엔드 SPA가 200으로 가로챔)
 // ---------------------------------------------------------------------------
 router.post("/v1/email/inbound/resend", async (req, res) => {
   const rawBody = req.rawBody?.toString("utf8") ?? JSON.stringify(req.body);
