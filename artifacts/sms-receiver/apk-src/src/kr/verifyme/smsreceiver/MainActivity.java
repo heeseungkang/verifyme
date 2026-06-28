@@ -2,6 +2,7 @@ package kr.verifyme.smsreceiver;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -10,7 +11,9 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.provider.Telephony;
+import android.text.TextUtils;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
@@ -92,27 +95,56 @@ public class MainActivity extends Activity {
         mainHandler.removeCallbacks(logRefresher);
     }
 
-    /** 권한 상태 확인 및 SmsObserverService 시작 */
+    /** 권한 상태 확인, SmsObserverService 시작, 알림 접근 권한 안내 */
     private void updatePermissionStatus() {
         boolean hasReceive = checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED;
         boolean hasRead    = checkSelfPermission(Manifest.permission.READ_SMS)     == PackageManager.PERMISSION_GRANTED;
+        boolean hasNotif   = isNotificationListenerEnabled();
+
+        StringBuilder sb = new StringBuilder();
 
         if (hasReceive && hasRead) {
-            setPermStatus("✅ SMS 권한 허용됨 — 수신 대기 중 (RCS 포함)", "#E8F5E9");
-            // ContentObserver 서비스 시작 (이미 실행 중이면 무시)
-            try {
-                startService(new Intent(this, SmsObserverService.class));
-            } catch (Exception ignored) {}
+            sb.append("✅ SMS 권한 허용됨 — 수신 대기 중 (SMS+RCS)\n");
+            try { startService(new Intent(this, SmsObserverService.class)); } catch (Exception ignored) {}
         } else {
             List<String> missing = new ArrayList<>();
             if (!hasReceive) missing.add("RECEIVE_SMS");
             if (!hasRead)    missing.add("READ_SMS");
-            String msg = "⚠ SMS 권한 없음 — 수신 불가\n"
-                       + "누락된 권한: " + String.join(", ", missing) + "\n"
-                       + "→ 아래 버튼을 눌러 권한을 허용하세요";
-            setPermStatus(msg, "#FFEBEE");
+            sb.append("⚠ SMS 권한 없음: ").append(String.join(", ", missing)).append("\n");
             requestPermissions(missing.toArray(new String[0]), SMS_PERM_CODE);
         }
+
+        // 알림 접근 권한: 삼성 채팅+ RCS를 알림으로도 잡기 위해 필요
+        if (hasNotif) {
+            sb.append("✅ 알림 접근 허용됨 — 채팅+ RCS 알림 감지 활성");
+            setPermStatus(sb.toString(), hasReceive && hasRead ? "#E8F5E9" : "#FFEBEE");
+        } else {
+            sb.append("⚠ 알림 접근 미허용 — 채팅+ RCS 알림 감지 비활성\n")
+              .append("  → 설정에서 허용하면 RCS 수신 정확도가 높아집니다");
+            setPermStatus(sb.toString(), hasReceive && hasRead ? "#FFF9C4" : "#FFEBEE");
+
+            // 알림 접근 설정 화면으로 이동하는 버튼을 tvPermStatus 클릭에 바인딩
+            tvPermStatus.setOnClickListener(v -> {
+                try {
+                    startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+                } catch (Exception e) {
+                    Toast.makeText(this, "설정 → 알림 → 알림 접근 허용에서 SMS수신기를 켜세요", Toast.LENGTH_LONG).show();
+                }
+            });
+        }
+    }
+
+    /** NotificationListenerService 활성화 여부 확인 */
+    private boolean isNotificationListenerEnabled() {
+        try {
+            String flat = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
+            if (flat == null || flat.isEmpty()) return false;
+            String pkg = getPackageName();
+            for (String comp : flat.split(":")) {
+                if (comp.startsWith(pkg + "/")) return true;
+            }
+        } catch (Exception ignored) {}
+        return false;
     }
 
     private void refreshLog() {
@@ -250,9 +282,45 @@ public class MainActivity extends Activity {
 
         result.append("\n");
 
+        // ── 삼성 전용 URI 진단 (비공개 API 접근 가능 여부 확인) ───────────────
+        result.append("🔬 [삼성 전용 URI 진단]\n");
+        String[] samsungUris = {
+            "content://com.samsung.rcs.im/chat_message",
+            "content://com.samsung.android.messaging/messages",
+            "content://com.sec.sms/sms"
+        };
+        for (String uriStr : samsungUris) {
+            try {
+                Cursor sc = getContentResolver().query(Uri.parse(uriStr), null, null, null, null);
+                if (sc != null) {
+                    int cnt = sc.getCount();
+                    String cols = TextUtils.join(", ", sc.getColumnNames());
+                    sc.close();
+                    result.append("  ✅ ").append(uriStr).append("\n")
+                          .append("     → ").append(cnt).append("건 / 컬럼: ").append(cols, 0, Math.min(cols.length(), 100)).append("\n");
+                    totalCount += cnt;
+                } else {
+                    result.append("  ⬜ ").append(uriStr).append(" (응답 없음)\n");
+                }
+            } catch (SecurityException se) {
+                result.append("  🔒 ").append(uriStr).append(" (권한 없음)\n");
+            } catch (Exception e) {
+                result.append("  ✗ ").append(uriStr).append(": ").append(e.getMessage()).append("\n");
+            }
+        }
+
+        result.append("\n");
+
+        // ── 알림 접근 권한 상태 ───────────────────────────────────────────────
+        boolean notifEnabled = isNotificationListenerEnabled();
+        result.append("🔔 알림 접근: " + (notifEnabled ? "✅ 허용 — 채팅+ 알림 감지 활성" : "⚠ 미허용 — 아래 권한 상태 칸을 눌러 설정하세요") + "\n");
+
+        result.append("\n");
+
         // ── 안내 ──────────────────────────────────────────────────────────────
         result.append("ℹ 참고:\n");
-        result.append("• [type=N] 표시 있는 항목 = 삼성 채팅+ RCS (비표준 type)\n");
+        result.append("• [type=N] 표시 = 삼성 채팅+ RCS 비표준 type 값\n");
+        result.append("• 삼성 전용 URI 접근 성공 시 추가 채널로 RCS 읽기 가능\n");
         result.append("• Google Messages RCS는 자체 DB → 이 앱으로 읽기 불가\n");
 
         tvLog.setText(totalCount > 0 ? result.toString() : result.append("\n수신 메시지를 찾지 못했습니다.").toString());

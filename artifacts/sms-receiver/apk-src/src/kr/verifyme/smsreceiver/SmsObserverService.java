@@ -19,6 +19,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -73,7 +74,13 @@ public class SmsObserverService extends Service {
         observer = new ContentObserver(handler) {
             @Override
             public void onChange(boolean selfChange) {
-                exec.execute(() -> checkNewMessages());
+                onChange(selfChange, null);
+            }
+            @Override
+            public void onChange(boolean selfChange, Uri changedUri) {
+                // changedUri가 특정 행 URI(content://sms/inbox/123)이면
+                // 해당 행을 직접 조회하고, 아니면 전체 타임스탬프 기반 스캔
+                exec.execute(() -> checkNewMessages(changedUri));
             }
         };
         getContentResolver().registerContentObserver(URI_SMS, true, observer);
@@ -83,6 +90,51 @@ public class SmsObserverService extends Service {
     // -----------------------------------------------------------------------
     // DB에서 새 수신 메시지를 조회해 webhook으로 전송한다
     // -----------------------------------------------------------------------
+    private void checkNewMessages(Uri changedUri) {
+        // changedUri가 개별 행 URI면 직접 조회 시도 (content://sms/inbox/123)
+        if (changedUri != null) {
+            List<String> segs = changedUri.getPathSegments();
+            if (segs != null && segs.size() >= 2) {
+                tryDirectUri(changedUri);
+            }
+        }
+        checkNewMessages();
+    }
+
+    /** 변경된 특정 행 URI를 직접 조회 (타임스탬프 우회, RCS 즉시 감지) */
+    private void tryDirectUri(Uri uri) {
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        String webhookUrl = prefs.getString("webhook_url", "https://api.verify.me.kr/api/v1/sms/webhook");
+        String secret = prefs.getString("webhook_secret", "");
+        try {
+            Cursor c = getContentResolver().query(
+                uri,
+                new String[]{ "address", "body", "subject", "date", "type" },
+                null, null, null
+            );
+            if (c == null) return;
+            if (c.moveToFirst()) {
+                int type = 0;
+                try { type = (int) c.getLong(c.getColumnIndexOrThrow("type")); } catch (Exception ignored) {}
+                if (type == 2 || type == 3) { c.close(); return; } // 발신/임시저장 제외
+                String address = safeString(c, "address");
+                String body    = safeString(c, "body");
+                if (body.isEmpty()) body = safeString(c, "subject");
+                long   date    = c.getLong(c.getColumnIndexOrThrow("date"));
+                // 이미 타임스탬프 스캔에서 처리될 수 있으므로 last_check보다 새 것만
+                long lastCheck = prefs.getLong(KEY_LAST, 0);
+                if (date > lastCheck) {
+                    saveLog(prefs, "[RCS/직접]", address, body, date);
+                    sendWebhook(prefs, webhookUrl, secret, address, body, date);
+                    prefs.edit().putLong(KEY_LAST, date + 1).apply();
+                }
+            }
+            c.close();
+        } catch (Exception e) {
+            Log.d(TAG, "tryDirectUri failed for " + uri + ": " + e.getMessage());
+        }
+    }
+
     private void checkNewMessages() {
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         long lastCheck = prefs.getLong(KEY_LAST, System.currentTimeMillis());
