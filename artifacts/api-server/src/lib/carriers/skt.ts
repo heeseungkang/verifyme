@@ -58,6 +58,7 @@ async function clickButton(page: Page, selectorList: string[]): Promise<void> {
 
 export const sktAutomation: CarrierAutomation = {
   carrier: "skt",
+  portalId: "skt_fallback",
 
   async requestOtp(params: CarrierRequestParams, hooks?: RequestOtpHooks) {
     const { page, context } = await browserPool.newPage();

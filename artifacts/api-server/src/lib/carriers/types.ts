@@ -46,6 +46,12 @@ export interface RequestOtpHooks {
 export interface CarrierAutomation {
   carrier: CarrierCode;
   /**
+   * Short stable identifier for the portal this automation targets.
+   * Used to attribute error messages so operators know which portal actually ran.
+   * Examples: "kt_accounts", "kt_fallback", "skt_mpost", "skt_fallback", "lgu_mpost", "lgu_fallback".
+   */
+  portalId: string;
+  /**
    * Navigate to the carrier's verification page, fill in user details,
    * and trigger OTP SMS dispatch. Returns the Playwright page object that
    * must be kept alive until confirmOtp is called.

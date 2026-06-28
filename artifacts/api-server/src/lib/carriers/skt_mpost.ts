@@ -362,6 +362,7 @@ async function refillFormIfCleared(
 
 export const sktMpostAutomation: CarrierAutomation = {
   carrier: "skt" as const,
+  portalId: "skt_mpost",
 
   async requestOtp(
     params: CarrierRequestParams,

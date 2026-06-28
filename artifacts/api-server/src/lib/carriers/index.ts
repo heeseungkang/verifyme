@@ -166,10 +166,16 @@ export async function startCarrierVerification(
           err: primaryMsg,
           code: primaryCode,
           reason: isAntiBot ? "anti-bot rejection — fallback cannot help" : "fallback disabled",
+          attemptedPortal: primaryAutomation.portalId,
         },
         "Primary automation failed — not attempting fallback",
       );
       stopCapture(sessionId, isAntiBot ? "인증 차단됨 (anti-bot)" : "인증 요청 실패");
+      // Attach which portal was tried so the caller can surface it to the operator.
+      if (primaryErr instanceof Error) {
+        (primaryErr as Error & { attemptedPortal?: string }).attemptedPortal =
+          primaryAutomation.portalId;
+      }
       throw primaryErr;
     }
 
@@ -211,7 +217,25 @@ export async function startCarrierVerification(
       if (!fallback) throw primaryErr;
 
       setStep(sessionId, "대체 인증 경로로 재시도 중");
-      ({ page, context } = await fallback.requestOtp(params, hooks));
+      try {
+        ({ page, context } = await fallback.requestOtp(params, hooks));
+      } catch (fallbackErr) {
+        // Attach which portal was last attempted so callers can surface it.
+        if (fallbackErr instanceof Error) {
+          (fallbackErr as Error & { attemptedPortal?: string }).attemptedPortal =
+            fallback.portalId;
+        }
+        logger.warn(
+          {
+            sessionId,
+            carrier: params.carrier,
+            err: fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr),
+            attemptedPortal: fallback.portalId,
+          },
+          "Fallback automation also failed",
+        );
+        throw fallbackErr;
+      }
       usedAutomation = fallback;
       logger.info({ sessionId, carrier: params.carrier }, "OTP dispatched via fallback automation");
     }

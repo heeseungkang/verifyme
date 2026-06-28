@@ -456,6 +456,7 @@ async function checkAllAgreements(page: Page): Promise<void> {
 
 export const ktAccountsAutomation: CarrierAutomation = {
   carrier: "kt" as CarrierCode,
+  portalId: "kt_accounts",
 
   async requestOtp(
     params: CarrierRequestParams,

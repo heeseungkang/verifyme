@@ -71,6 +71,7 @@ function classifyMsg(msg: string): LguMpostError {
 
 export const lguMpostAutomation: CarrierAutomation = {
   carrier: "lgu" as const,
+  portalId: "lgu_mpost",
 
   async requestOtp(
     params: CarrierRequestParams,

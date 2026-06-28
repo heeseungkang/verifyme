@@ -13,20 +13,21 @@ import type { CarrierCode, CarrierRequestParams } from "./types";
 const mocks = vi.hoisted(() => {
   const fakePage = {} as unknown;
   const fakeContext = { close: () => Promise.resolve() } as unknown;
-  const makeAuto = (carrier: string) => ({
+  const makeAuto = (carrier: string, portalId: string) => ({
     carrier,
+    portalId,
     requestOtp: vi.fn(async () => ({ page: fakePage, context: fakeContext })),
     confirmOtp: vi.fn(async () => true),
   });
   return {
     fakePage,
     fakeContext,
-    ktAccounts: makeAuto("kt"),
-    kt: makeAuto("kt"),
-    skt: makeAuto("skt"),
-    lgu: makeAuto("lgu"),
-    lguMpost: makeAuto("lgu"),
-    sktMpost: makeAuto("skt"),
+    ktAccounts: makeAuto("kt",  "kt_accounts"),
+    kt:         makeAuto("kt",  "kt_fallback"),
+    skt:        makeAuto("skt", "skt_fallback"),
+    lgu:        makeAuto("lgu", "lgu_fallback"),
+    lguMpost:   makeAuto("lgu", "lgu_mpost"),
+    sktMpost:   makeAuto("skt", "skt_mpost"),
   };
 });
 
@@ -174,5 +175,212 @@ describe("startCarrierVerification — portal 명시 지정 시 해당 포털 �
   it("portal=lgu 는 carrier와 무관하게 lguMpostAutomation 사용", async () => {
     await run("kt", "lgu");
     expectOnlyCalled(mocks.lguMpost);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Fallback path: primary 실패 → carrier fallback 사용
+// ---------------------------------------------------------------------------
+
+describe("startCarrierVerification — primary 실패 시 fallback 경로 검증", () => {
+  it("kt primary(ktAccounts) 실패 → kt fallback(ktAutomation) 사용, session.automation = fallback", async () => {
+    mocks.ktAccounts.requestOtp.mockRejectedValueOnce(new Error("primary failed"));
+    const { session } = await run("kt");
+    expect(mocks.ktAccounts.requestOtp).toHaveBeenCalledTimes(1);
+    expect(mocks.kt.requestOtp).toHaveBeenCalledTimes(1);
+    expect(session.automation).toBe(mocks.kt);
+  });
+
+  it("skt primary(sktMpost) 실패 → skt fallback(sktAutomation) 사용, session.automation = fallback", async () => {
+    mocks.sktMpost.requestOtp.mockRejectedValueOnce(new Error("primary failed"));
+    const { session } = await run("skt");
+    expect(mocks.sktMpost.requestOtp).toHaveBeenCalledTimes(1);
+    expect(mocks.skt.requestOtp).toHaveBeenCalledTimes(1);
+    expect(session.automation).toBe(mocks.skt);
+  });
+
+  it("lgu primary(lguMpost) 실패(비-CAPTCHA) → lgu fallback(lguAutomation) 사용, session.automation = fallback", async () => {
+    mocks.lguMpost.requestOtp.mockRejectedValueOnce(new Error("primary failed"));
+    const { session } = await run("lgu");
+    expect(mocks.lguMpost.requestOtp).toHaveBeenCalledTimes(1);
+    expect(mocks.lgu.requestOtp).toHaveBeenCalledTimes(1);
+    expect(session.automation).toBe(mocks.lgu);
+  });
+
+  it("kt_mvno primary 실패 → kt fallback 사용, session.automation = fallback", async () => {
+    mocks.ktAccounts.requestOtp.mockRejectedValueOnce(new Error("primary failed"));
+    const { session } = await run("kt_mvno");
+    expect(mocks.kt.requestOtp).toHaveBeenCalledTimes(1);
+    expect(session.automation).toBe(mocks.kt);
+  });
+
+  it("skt_mvno primary 실패 → skt fallback 사용, session.automation = fallback", async () => {
+    mocks.sktMpost.requestOtp.mockRejectedValueOnce(new Error("primary failed"));
+    const { session } = await run("skt_mvno");
+    expect(mocks.skt.requestOtp).toHaveBeenCalledTimes(1);
+    expect(session.automation).toBe(mocks.skt);
+  });
+
+  it("lgu_mvno primary 실패(비-CAPTCHA) → lgu fallback 사용, session.automation = fallback", async () => {
+    mocks.lguMpost.requestOtp.mockRejectedValueOnce(new Error("primary failed"));
+    const { session } = await run("lgu_mvno");
+    expect(mocks.lgu.requestOtp).toHaveBeenCalledTimes(1);
+    expect(session.automation).toBe(mocks.lgu);
+  });
+
+  it("primary + fallback 모두 실패하면 reject", async () => {
+    mocks.ktAccounts.requestOtp.mockRejectedValueOnce(new Error("primary failed"));
+    mocks.kt.requestOtp.mockRejectedValueOnce(new Error("fallback failed"));
+    await expect(run("kt")).rejects.toThrow("fallback failed");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Portal attribution: thrown errors carry attemptedPortal identifying the
+// last portal that ran, so operators know which portal actually failed.
+// ---------------------------------------------------------------------------
+
+describe("startCarrierVerification — 실패한 오류에 attemptedPortal 포털 식별자 포함", () => {
+  function makeCaptchaError(msg = "reCAPTCHA blocked") {
+    return Object.assign(new Error(msg), { code: "CAPTCHA" });
+  }
+
+  it("lgu anti-bot 실패: 오류에 attemptedPortal=lgu_mpost 포함 (primary 포털 식별)", async () => {
+    mocks.lguMpost.requestOtp.mockRejectedValueOnce(makeCaptchaError());
+    const err = await run("lgu").catch((e: unknown) => e);
+    expect((err as { attemptedPortal?: string }).attemptedPortal).toBe("lgu_mpost");
+  });
+
+  it("lgu_mvno anti-bot 실패: 오류에 attemptedPortal=lgu_mpost 포함", async () => {
+    mocks.lguMpost.requestOtp.mockRejectedValueOnce(makeCaptchaError());
+    const err = await run("lgu_mvno").catch((e: unknown) => e);
+    expect((err as { attemptedPortal?: string }).attemptedPortal).toBe("lgu_mpost");
+  });
+
+  it("kt primary + fallback 모두 실패: 오류에 attemptedPortal=kt_fallback 포함 (마지막 시도 포털)", async () => {
+    mocks.ktAccounts.requestOtp.mockRejectedValueOnce(new Error("primary failed"));
+    mocks.kt.requestOtp.mockRejectedValueOnce(new Error("fallback failed"));
+    const err = await run("kt").catch((e: unknown) => e);
+    expect((err as { attemptedPortal?: string }).attemptedPortal).toBe("kt_fallback");
+  });
+
+  it("skt primary + fallback 모두 실패: 오류에 attemptedPortal=skt_fallback 포함", async () => {
+    mocks.sktMpost.requestOtp.mockRejectedValueOnce(new Error("primary failed"));
+    mocks.skt.requestOtp.mockRejectedValueOnce(new Error("fallback failed"));
+    const err = await run("skt").catch((e: unknown) => e);
+    expect((err as { attemptedPortal?: string }).attemptedPortal).toBe("skt_fallback");
+  });
+
+  it("lgu primary(비-CAPTCHA) + fallback 모두 실패: 오류에 attemptedPortal=lgu_fallback 포함", async () => {
+    mocks.lguMpost.requestOtp.mockRejectedValueOnce(new Error("primary failed"));
+    mocks.lgu.requestOtp.mockRejectedValueOnce(new Error("fallback failed"));
+    const err = await run("lgu").catch((e: unknown) => e);
+    expect((err as { attemptedPortal?: string }).attemptedPortal).toBe("lgu_fallback");
+  });
+
+  it("CAPTCHA code는 fallback 실패 오류에서도 보존된다", async () => {
+    mocks.ktAccounts.requestOtp.mockRejectedValueOnce(new Error("primary failed"));
+    const fallbackErr = Object.assign(new Error("captcha in fallback"), { code: "CAPTCHA" });
+    mocks.kt.requestOtp.mockRejectedValueOnce(fallbackErr);
+    const err = await run("kt").catch((e: unknown) => e);
+    expect((err as { code?: string }).code).toBe("CAPTCHA");
+    expect((err as { attemptedPortal?: string }).attemptedPortal).toBe("kt_fallback");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Portal-override failure chains: portal=skt or portal=lgu specified.
+// Primary (portal automation) fails → intermediate carrier primary → carrier fallback.
+// ---------------------------------------------------------------------------
+
+describe("startCarrierVerification — portal 지정 시 실패 체인 검증", () => {
+  it("portal=skt, carrier=kt: portal automation(sktMpost) 실패 → carrier primary(ktAccounts) 성공, session.automation = ktAccounts", async () => {
+    mocks.sktMpost.requestOtp.mockRejectedValueOnce(new Error("skt portal failed"));
+    const { session } = await run("kt", "skt");
+    expect(mocks.sktMpost.requestOtp).toHaveBeenCalledTimes(1);
+    expect(mocks.ktAccounts.requestOtp).toHaveBeenCalledTimes(1);
+    expect(session.automation).toBe(mocks.ktAccounts);
+  });
+
+  it("portal=lgu, carrier=kt: portal automation(lguMpost) 실패 → carrier primary(ktAccounts) 성공, session.automation = ktAccounts", async () => {
+    mocks.lguMpost.requestOtp.mockRejectedValueOnce(new Error("lgu portal failed"));
+    const { session } = await run("kt", "lgu");
+    expect(mocks.lguMpost.requestOtp).toHaveBeenCalledTimes(1);
+    expect(mocks.ktAccounts.requestOtp).toHaveBeenCalledTimes(1);
+    expect(session.automation).toBe(mocks.ktAccounts);
+  });
+
+  it("portal=skt, carrier=kt: portal(sktMpost) 실패 → carrier primary(ktAccounts) 실패 → fallback(ktAutomation) 성공, session.automation = kt fallback", async () => {
+    mocks.sktMpost.requestOtp.mockRejectedValueOnce(new Error("skt portal failed"));
+    mocks.ktAccounts.requestOtp.mockRejectedValueOnce(new Error("carrier primary failed"));
+    const { session } = await run("kt", "skt");
+    expect(mocks.sktMpost.requestOtp).toHaveBeenCalledTimes(1);
+    expect(mocks.ktAccounts.requestOtp).toHaveBeenCalledTimes(1);
+    expect(mocks.kt.requestOtp).toHaveBeenCalledTimes(1);
+    expect(session.automation).toBe(mocks.kt);
+  });
+
+  it("portal=skt, carrier=kt: 3단계 전체 실패 → 오류에 attemptedPortal=kt_fallback 포함", async () => {
+    mocks.sktMpost.requestOtp.mockRejectedValueOnce(new Error("skt portal failed"));
+    mocks.ktAccounts.requestOtp.mockRejectedValueOnce(new Error("carrier primary failed"));
+    mocks.kt.requestOtp.mockRejectedValueOnce(new Error("fallback failed"));
+    const err = await run("kt", "skt").catch((e: unknown) => e);
+    expect((err as { attemptedPortal?: string }).attemptedPortal).toBe("kt_fallback");
+  });
+
+  it("portal=kt, carrier=skt: portal(ktAccounts) 실패 → 중간 단계 없이 바로 carrier fallback(sktAutomation) 시도", async () => {
+    // portal=kt → intermediate step is skipped (portal !== "kt" is false)
+    mocks.ktAccounts.requestOtp.mockRejectedValueOnce(new Error("kt portal failed"));
+    const { session } = await run("skt", "kt");
+    expect(mocks.ktAccounts.requestOtp).toHaveBeenCalledTimes(1);
+    expect(mocks.skt.requestOtp).toHaveBeenCalledTimes(1);
+    expect(session.automation).toBe(mocks.skt);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Anti-bot short-circuit: LGU+ CAPTCHA → fallback 시도 없이 즉시 throw
+// ---------------------------------------------------------------------------
+
+describe("startCarrierVerification — LGU+ anti-bot(CAPTCHA) short-circuit", () => {
+  function makeCaptchaError(msg = "reCAPTCHA blocked") {
+    const e = Object.assign(new Error(msg), { code: "CAPTCHA" });
+    return e;
+  }
+
+  it("lgu primary CAPTCHA 오류 → fallback(lguAutomation) 시도 없이 즉시 throw", async () => {
+    mocks.lguMpost.requestOtp.mockRejectedValueOnce(makeCaptchaError());
+    await expect(run("lgu")).rejects.toThrow("reCAPTCHA blocked");
+    expect(mocks.lgu.requestOtp).not.toHaveBeenCalled();
+  });
+
+  it("lgu_mvno primary CAPTCHA 오류 → fallback 시도 없이 즉시 throw", async () => {
+    mocks.lguMpost.requestOtp.mockRejectedValueOnce(makeCaptchaError());
+    await expect(run("lgu_mvno")).rejects.toThrow("reCAPTCHA blocked");
+    expect(mocks.lgu.requestOtp).not.toHaveBeenCalled();
+  });
+
+  it("throw된 오류는 원래 CAPTCHA code를 보존한다", async () => {
+    mocks.lguMpost.requestOtp.mockRejectedValueOnce(makeCaptchaError("anti-bot"));
+    const err = await run("lgu").catch((e: unknown) => e);
+    expect((err as { code?: string })?.code).toBe("CAPTCHA");
+  });
+
+  it("kt CAPTCHA 오류는 short-circuit 안 함 — fallback 시도", async () => {
+    mocks.ktAccounts.requestOtp.mockRejectedValueOnce(
+      Object.assign(new Error("captcha"), { code: "CAPTCHA" }),
+    );
+    const { session } = await run("kt");
+    expect(mocks.kt.requestOtp).toHaveBeenCalledTimes(1);
+    expect(session.automation).toBe(mocks.kt);
+  });
+
+  it("skt CAPTCHA 오류는 short-circuit 안 함 — fallback 시도", async () => {
+    mocks.sktMpost.requestOtp.mockRejectedValueOnce(
+      Object.assign(new Error("captcha"), { code: "CAPTCHA" }),
+    );
+    const { session } = await run("skt");
+    expect(mocks.skt.requestOtp).toHaveBeenCalledTimes(1);
+    expect(session.automation).toBe(mocks.skt);
   });
 });

@@ -128,6 +128,7 @@ async function waitForConfirmResult(page: Page): Promise<boolean> {
 
 export const ktAutomation: CarrierAutomation = {
   carrier: "kt",
+  portalId: "kt_fallback",
 
   async requestOtp(params: CarrierRequestParams, hooks?: RequestOtpHooks) {
     const { page, context } = await browserPool.newPage();
