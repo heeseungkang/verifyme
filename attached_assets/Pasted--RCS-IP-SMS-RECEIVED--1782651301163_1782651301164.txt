@@ -1,0 +1,81 @@
+삼성의 채팅+(RCS) 기능은 삼성 순정 메시지 앱에서 기본 문자와 결합되어 작동하지만, 내부적으로는 IP 데이터 통신망을 사용하기 때문에 기존의 SMS_RECEIVED 브로드캐스트 리시버로는 절대로 실시간 수신 감지가 불가능합니다.
+
+개발 중이신 인증 문자 체크 앱에서 삼성 채팅+ 문자를 읽어오려면 다음과 같은 방식으로 접근해야 합니다.
+
+방법 1. ContentObserver 사용하기 (가장 확실한 코드 구현)
+삼성 메시지 앱은 채팅+(RCS) 메시지를 수신하면, 기기 내부의 통합 문자 데이터베이스(Telephony 공급자)에 저장합니다. 이때 데이터베이스가 변경되었다는 신호를 감지하여 실시간으로 메시지를 긁어오는 방식입니다.
+
+1. ContentObserver 클래스 구현
+content://sms URI를 감시하고, 변화가 생겼을 때 가장 최근에 삽입된 메시지를 가져옵니다.
+
+Java
+public class SmsObserver extends ContentObserver {
+    private Context context;
+
+    public SmsObserver(Handler handler, Context context) {
+        super(handler);
+        this.context = context;
+    }
+
+    @Override
+    public void onChange(boolean selfChange, Uri uri) {
+        super.onChange(selfChange, uri);
+        
+        // 채팅+ 문자가 들어오면 보통 content://sms/raw 또는 content://sms/inbox 등이 변경됩니다.
+        if (uri == null) {
+            uri = Uri.parse("content://sms/inbox");
+        }
+
+        Cursor cursor = context.getContentResolver().query(
+                uri, 
+                new String[]{"_id", "address", "body", "date"}, 
+                null, null, "date DESC"
+        );
+
+        if (cursor != null && cursor.moveToFirst()) {
+            String address = cursor.getString(cursor.getColumnIndexOrThrow("address")); // 발신번호
+            String body = cursor.getString(cursor.getColumnIndexOrThrow("body"));       // 내용
+            
+            // 여기서 인증번호 패턴(정규식 등) 분석 및 체크 로직 수행
+            Log.d("SmsObserver", "발신자: " + address + ", 내용: " + body);
+            
+            cursor.close();
+        }
+    }
+}
+2. 서비스 또는 액티비티에서 옵저버 등록
+
+Java
+SmsObserver smsObserver = new SmsObserver(new Handler(Looper.getMainLooper()), context);
+context.getContentResolver().registerContentObserver(
+        Uri.parse("content://sms"), // 모든 SMS 영역 감시
+        true, 
+        smsObserver
+);
+장점: 일반 SMS, MMS뿐만 아니라 삼성 채팅+를 통해 들어온 메시지도 시스템 DB에 기록되는 순간 가로챌 수 있습니다.
+
+단점: 사용자가 앱에 READ_SMS 권한을 허용해 주어야 합니다.
+
+방법 2. 구글 플레이 공식 권장: SMS Retriever API 사용
+만약 사용자가 인증 요청 버튼을 누른 뒤 발송되는 문자를 읽는 '본인인증' 시나리오라면, 구글의 SMS Retriever API를 쓰는 것이 최선입니다. 삼성 채팅+ 환경에서도 100% 정상 작동합니다.
+
+원리: Google Play 서비스가 백그라운드에서 문자를 대신 기다리다가, 지정된 형식의 문자가 오면 내 앱에만 쏙 던져줍니다.
+
+특징: 앱에 아무런 문자 권한(READ_SMS 등)을 요구하지 않아도 됩니다. 따라서 구글 스토어 심사 거절 우려가 전혀 없습니다.
+
+제약 조건 (문자 포맷 고정): 문자가 아래 형식을 반드시 지켜서 발송되어야 합니다.
+
+<#> [서비스명] 인증번호는 [123456] 입니다.
+FA+9qCs7sw_ (<- 내 앱의 고유 해시값 11자리)
+
+방법 3. NotificationListenerService 사용 (알림창 가로채기)
+금융 앱들이나 가계부 앱들이 주로 사용하는 방식입니다. 삼성 메시지 앱이 채팅+ 문자를 수신하면 상단 바에 알림(Notification)을 띄우는데, 이 알림 내용을 읽어오는 방식입니다.
+
+원리: NotificationListenerService를 상속받아 onNotificationPosted 메서드 내에서 패키지명이 com.samsung.android.messaging(삼성 메시지)인 알림을 필터링합니다.
+
+장점: 시스템 DB 구조나 브로드캐스트 제한과 무관하게 상단바에 뜨는 모든 문자를 실시간으로 읽을 수 있습니다.
+
+단점: 사용자가 OS 설정 내 '알림 접근 허용'이라는 다소 무거운 특수 권한을 수동으로 켜주어야 합니다.
+
+요약하자면
+현재 개발 중인 앱이 일반적인 본인인증(인증번호 자동입력) 앱이라면 서버단 문자 포맷을 바꿀 수 있는지 확인 후 SMS Retriever API를 쓰시는 것을 강력히 권장합니다.
