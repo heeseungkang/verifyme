@@ -33,7 +33,7 @@ public class SmsBroadcastReceiver extends BroadcastReceiver {
         if (Intent.ACTION_BOOT_COMPLETED.equals(action)) {
             Log.i(TAG, "BOOT_COMPLETED — starting SmsObserverService");
             Intent svc = new Intent(context, SmsObserverService.class);
-            try { context.startService(svc); } catch (Exception e) { Log.e(TAG, "startService failed: " + e.getMessage()); }
+            try { context.startForegroundService(svc); } catch (Exception e) { Log.e(TAG, "startForegroundService failed: " + e.getMessage()); }
             return;
         }
 

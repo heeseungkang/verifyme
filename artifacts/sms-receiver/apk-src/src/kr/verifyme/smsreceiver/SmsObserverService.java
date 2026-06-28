@@ -1,13 +1,19 @@
 package kr.verifyme.smsreceiver;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ServiceInfo;
 import android.database.ContentObserver;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -44,9 +50,11 @@ import javax.crypto.spec.SecretKeySpec;
  *  4. BOOT_COMPLETED 시 SmsBroadcastReceiver가 이 서비스를 재시작한다
  */
 public class SmsObserverService extends Service {
-    private static final String TAG      = "SmsObserverService";
-    private static final String PREFS    = "sms_receiver_prefs";
-    private static final String KEY_LAST = "observer_last_check";
+    private static final String TAG           = "SmsObserverService";
+    private static final String PREFS         = "sms_receiver_prefs";
+    private static final String KEY_LAST      = "observer_last_check";
+    private static final String NOTIF_CHANNEL = "sms_observer_fg";
+    private static final int    NOTIF_ID      = 1001;
 
     private static final Uri URI_SMS     = Uri.parse("content://sms");
 
@@ -57,9 +65,46 @@ public class SmsObserverService extends Service {
     // -----------------------------------------------------------------------
 
     @Override
+    public void onCreate() {
+        super.onCreate();
+        createNotificationChannel();
+    }
+
+    @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        // 포그라운드 서비스로 즉시 승격 — OS가 백그라운드에서 종료하지 못하게 함.
+        // targetSdk 34(Android 14)+ 는 startForeground() 에 타입을 명시해야 한다.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(NOTIF_ID, buildNotification(),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING);
+        } else {
+            startForeground(NOTIF_ID, buildNotification());
+        }
         registerObserver();
-        return START_STICKY;          // 시스템이 강제 종료 후 자동 재시작
+        return START_STICKY;          // 시스템이 강제 종료해도 자동 재시작
+    }
+
+    private void createNotificationChannel() {
+        NotificationChannel ch = new NotificationChannel(
+            NOTIF_CHANNEL, "SMS 수신 대기", NotificationManager.IMPORTANCE_LOW);
+        ch.setDescription("수신 SMS/RCS를 서버로 자동 전달하는 상시 서비스");
+        ch.setShowBadge(false);
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm != null) nm.createNotificationChannel(ch);
+    }
+
+    private Notification buildNotification() {
+        Intent openApp = new Intent(this, MainActivity.class);
+        openApp.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent pi = PendingIntent.getActivity(this, 0, openApp,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Builder(this, NOTIF_CHANNEL)
+            .setContentTitle("SMS 수신 대기 중")
+            .setContentText("문자 수신 시 서버로 자동 전달합니다")
+            .setSmallIcon(android.R.drawable.ic_dialog_email)
+            .setContentIntent(pi)
+            .setOngoing(true)
+            .build();
     }
 
     private synchronized void registerObserver() {

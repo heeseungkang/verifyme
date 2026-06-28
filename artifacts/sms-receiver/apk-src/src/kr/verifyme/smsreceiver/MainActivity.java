@@ -151,7 +151,7 @@ public class MainActivity extends Activity {
 
         if (smsOk) {
             sb.append("✅ SMS 권한 허용됨 — 수신 대기 중 (SMS+RCS)\n");
-            try { startService(new Intent(this, SmsObserverService.class)); } catch (Exception ignored) {}
+            try { startForegroundService(new Intent(this, SmsObserverService.class)); } catch (Exception ignored) {}
         } else {
             List<String> missing = new ArrayList<>();
             if (!hasReceive) missing.add("RECEIVE_SMS");

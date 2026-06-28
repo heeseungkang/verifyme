@@ -1,14 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="kr.verifyme.smsreceiver"
-    android:versionCode="11"
-    android:versionName="2.0">
+    android:versionCode="12"
+    android:versionName="2.1">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
     <uses-permission android:name="android.permission.RECEIVE_SMS"/>
     <uses-permission android:name="android.permission.READ_SMS"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 
     <application android:label="SMS 수신기">
         <activity android:name="kr.verifyme.smsreceiver.MainActivity"
@@ -31,10 +34,13 @@
             </intent-filter>
         </receiver>
 
-        <!-- ContentObserver 서비스: RCS/SMS DB 변경 감시 (채팅+ 포함) -->
+        <!-- ContentObserver 서비스: RCS/SMS DB 변경 감시 (채팅+ 포함).
+             remoteMessaging 타입 foreground service로 실행 — 백그라운드 종료 방지.
+             API 34+ 에서 startForeground() 시 타입 명시 필수. -->
         <service android:name="kr.verifyme.smsreceiver.SmsObserverService"
             android:enabled="true"
-            android:exported="false"/>
+            android:exported="false"
+            android:foregroundServiceType="remoteMessaging"/>
 
         <!-- NotificationListenerService: 삼성 메시지 앱 알림으로 채팅+ RCS 감지 -->
         <!-- 활성화: 설정 → 알림 → 알림 접근 허용 → SMS수신기 ON -->
