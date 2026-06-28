@@ -15,6 +15,8 @@ import { logger } from "../logger";
 const SKT_AUTH_URL = "https://auth.skt-id.co.kr/auth2/realName.do";
 const NAV_TIMEOUT = 30_000;
 const ACT_TIMEOUT = 15_000;
+/** 셀렉터 폴백 탐색 시 각 후보의 존재 여부를 빠르게 확인하는 짧은 타임아웃 */
+const PROBE_TIMEOUT = 1_500;
 
 export class SktCarrierError extends Error {
   constructor(
@@ -30,7 +32,7 @@ async function fillField(page: Page, selectorList: string[], value: string): Pro
   for (const sel of selectorList) {
     try {
       const el = page.locator(sel).first();
-      await el.waitFor({ state: "visible", timeout: ACT_TIMEOUT });
+      await el.waitFor({ state: "visible", timeout: PROBE_TIMEOUT });
       await el.fill(value);
       return;
     } catch {
@@ -44,7 +46,7 @@ async function clickButton(page: Page, selectorList: string[]): Promise<void> {
   for (const sel of selectorList) {
     try {
       const el = page.locator(sel).first();
-      await el.waitFor({ state: "visible", timeout: ACT_TIMEOUT });
+      await el.waitFor({ state: "visible", timeout: PROBE_TIMEOUT });
       await el.click();
       return;
     } catch {
