@@ -1,5 +1,8 @@
 packages:
-  - artifacts/*
+  - artifacts/admin-web
+  - artifacts/api-server
+  - artifacts/mockup-sandbox
+  - artifacts/verifyme-web
   - lib/*
   - lib/integrations/*
   - scripts
