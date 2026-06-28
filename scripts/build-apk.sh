@@ -66,9 +66,16 @@ echo "=== 4. DEX 변환 ==="
   --lib "$PLATFORM_JAR" \
   $(find "$OUT_DIR/classes" -name "*.class")
 
-echo "=== 5. DEX → APK 삽입 ==="
+echo "=== 5. DEX → APK 삽입 (비압축 Stored) ==="
+# Android는 classes.dex를 비압축(Stored)으로 요구: mmap으로 직접 읽기 때문.
+# jar uf는 DEFLATE로 압축하므로 사용 금지. zip -j -0으로 비압축 삽입.
 cp "$OUT_DIR/app-unsigned.apk" "$OUT_DIR/app-with-dex.apk"
-cd "$OUT_DIR" && jar uf app-with-dex.apk classes.dex && cd "$WORKSPACE_DIR"
+cd "$OUT_DIR" && jar u0f app-with-dex.apk classes.dex && cd "$WORKSPACE_DIR"
+
+echo "=== 5.5. zipalign (4바이트 정렬) ==="
+"$BUILD_TOOLS/zipalign" -f 4 \
+  "$OUT_DIR/app-with-dex.apk" \
+  "$OUT_DIR/app-aligned.apk"
 
 echo "=== 6. 키스토어 생성 (최초 1회) ==="
 KEYSTORE="$WORKSPACE_DIR/artifacts/sms-receiver/debug.keystore"
@@ -87,7 +94,7 @@ echo "=== 7. APK 서명 ==="
   --ks-pass pass:android \
   --key-pass pass:android \
   --out "$DEST_APK" \
-  "$OUT_DIR/app-with-dex.apk"
+  "$OUT_DIR/app-aligned.apk"
 
 echo "=== 8. 산출물 검증 (플레이스홀더 미치환 / URL 주입 확인) ==="
 # 설정 누락으로 SMS가 조용히 버려지는 회귀를 막기 위해, 서명된 APK의
