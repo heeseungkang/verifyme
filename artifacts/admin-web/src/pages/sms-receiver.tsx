@@ -145,6 +145,54 @@ function ProbeStatusCard() {
   );
 }
 
+function formatRelative(minutes: number | null): string {
+  if (minutes == null) return "없음";
+  if (minutes < 1) return "방금 전";
+  if (minutes < 60) return `${minutes}분 전`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}시간 ${minutes % 60}분 전`;
+  const days = Math.floor(hours / 24);
+  return `${days}일 ${hours % 24}시간 전`;
+}
+
+type DeviceHealth = "revoked" | "never" | "stale" | "healthy";
+
+function deviceHealth(d: SmsDevice): DeviceHealth {
+  if (d.revoked) return "revoked";
+  if (d.lastUsedAt == null) return "never";
+  if (d.stale) return "stale";
+  return "healthy";
+}
+
+function HealthBadge({ health }: { health: DeviceHealth }) {
+  switch (health) {
+    case "revoked":
+      return (
+        <span className="text-[11px] rounded bg-red-500/10 text-red-500 px-1.5 py-0.5">폐기됨</span>
+      );
+    case "stale":
+      return (
+        <span className="inline-flex items-center gap-1 text-[11px] rounded bg-amber-500/10 text-amber-600 px-1.5 py-0.5">
+          <AlertTriangle className="h-3 w-3" />
+          전달 끊김 의심
+        </span>
+      );
+    case "never":
+      return (
+        <span className="text-[11px] rounded bg-muted text-muted-foreground px-1.5 py-0.5">
+          전달 이력 없음
+        </span>
+      );
+    case "healthy":
+      return (
+        <span className="inline-flex items-center gap-1 text-[11px] rounded bg-green-500/10 text-green-600 px-1.5 py-0.5">
+          <CheckCircle2 className="h-3 w-3" />
+          정상
+        </span>
+      );
+  }
+}
+
 function SmsDeviceManager() {
   const [devices, setDevices] = useState<SmsDevice[] | null>(null);
   const [label, setLabel] = useState("");
@@ -159,7 +207,15 @@ function SmsDeviceManager() {
       .catch((e) => setError(e instanceof Error ? e.message : "기기 목록을 불러오지 못했습니다"));
   }, []);
 
-  useEffect(() => load(), [load]);
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 60_000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  const activeDevices = devices?.filter((d) => !d.revoked) ?? [];
+  const staleCount = activeDevices.filter((d) => d.stale).length;
+  const thresholdMin = devices?.[0]?.staleThresholdMinutes ?? 60;
 
   const create = () => {
     const trimmed = label.trim();
@@ -190,14 +246,43 @@ function SmsDeviceManager() {
 
   return (
     <div className="rounded-lg border p-5 space-y-4">
-      <div className="flex items-center gap-2 font-medium">
-        <KeyRound className="h-4 w-4 text-primary" />
-        기기 자격증명 (per-device secret)
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2 font-medium">
+          <KeyRound className="h-4 w-4 text-primary" />
+          기기 자격증명 (per-device secret)
+        </div>
+        <button
+          onClick={load}
+          className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          새로고침
+        </button>
       </div>
       <p className="text-sm text-muted-foreground">
         기기를 등록하면 고유 secret이 발급됩니다. 이 값을 해당 기기 앱의 시크릿 키 칸에 입력하세요.
         secret은 <strong className="text-foreground">발급 시 1회만</strong> 표시됩니다.
       </p>
+
+      {devices !== null && activeDevices.length > 0 && (
+        staleCount > 0 ? (
+          <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 flex items-start gap-2">
+            <AlertTriangle className="h-4 w-4 text-amber-500 mt-0.5 shrink-0" />
+            <p className="text-xs text-muted-foreground">
+              활성 기기 {activeDevices.length}대 중{" "}
+              <strong className="text-amber-600">{staleCount}대</strong>가 최근{" "}
+              {thresholdMin}분간 SMS를 전달하지 않았습니다. 해당 기기의 전원·신호·앱 상태를 확인하세요.
+            </p>
+          </div>
+        ) : (
+          <div className="rounded-md border border-green-500/30 bg-green-500/5 px-3 py-2 flex items-start gap-2">
+            <CheckCircle2 className="h-4 w-4 text-green-500 mt-0.5 shrink-0" />
+            <p className="text-xs text-muted-foreground">
+              활성 기기 {activeDevices.length}대가 모두 정상 전달 중입니다.
+            </p>
+          </div>
+        )
+      )}
 
       {error && (
         <div className="rounded-md border border-red-500/30 bg-red-500/5 px-3 py-2 text-xs text-red-500">
@@ -245,35 +330,47 @@ function SmsDeviceManager() {
         ) : devices.length === 0 ? (
           <p className="text-xs text-muted-foreground">등록된 기기가 없습니다.</p>
         ) : (
-          devices.map((d) => (
-            <div
-              key={d.id}
-              className={`flex items-center justify-between rounded-md border px-3 py-2 text-sm ${
-                d.revoked ? "opacity-50" : ""
-              }`}
-            >
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="font-medium truncate">{d.label}</span>
-                  {d.revoked && (
-                    <span className="text-[11px] rounded bg-red-500/10 text-red-500 px-1.5 py-0.5">폐기됨</span>
-                  )}
+          devices.map((d) => {
+            const health = deviceHealth(d);
+            return (
+              <div
+                key={d.id}
+                className={`flex items-center justify-between rounded-md border px-3 py-2 text-sm ${
+                  d.revoked
+                    ? "opacity-50"
+                    : health === "stale"
+                      ? "border-amber-500/40"
+                      : ""
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium truncate">{d.label}</span>
+                    <HealthBadge health={health} />
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    마지막 전달:{" "}
+                    {d.lastUsedAt ? (
+                      <span title={new Date(d.lastUsedAt).toLocaleString()}>
+                        {formatRelative(d.minutesSinceLastUse)}
+                      </span>
+                    ) : (
+                      "없음"
+                    )}
+                  </div>
                 </div>
-                <div className="text-[11px] text-muted-foreground">
-                  마지막 사용: {d.lastUsedAt ? new Date(d.lastUsedAt).toLocaleString() : "없음"}
-                </div>
+                {!d.revoked && (
+                  <button
+                    onClick={() => revoke(d.id)}
+                    className="inline-flex items-center gap-1 text-xs text-red-500 hover:text-red-600 shrink-0 ml-3"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    폐기
+                  </button>
+                )}
               </div>
-              {!d.revoked && (
-                <button
-                  onClick={() => revoke(d.id)}
-                  className="inline-flex items-center gap-1 text-xs text-red-500 hover:text-red-600 shrink-0 ml-3"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  폐기
-                </button>
-              )}
-            </div>
-          ))
+            );
+          })
         )}
       </div>
     </div>

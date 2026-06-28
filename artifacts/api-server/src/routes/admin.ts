@@ -230,6 +230,13 @@ router.post("/admin/impersonate/:userId", async (req: AuthRequest, res) => {
 // 생성 시점에만 노출되고 목록 조회에서는 절대 반환하지 않는다.
 // ---------------------------------------------------------------------------
 
+// 기기가 마지막으로 전달에 성공한 뒤 이 시간(분)을 넘기면 "응답 없음(stale)"으로 본다.
+// 실제 SMS는 산발적으로 오므로 임계값은 넉넉하게 두고, 환경변수로 조정할 수 있게 한다.
+const SMS_DEVICE_STALE_MINUTES = Math.max(
+  1,
+  Number(process.env["SMS_DEVICE_STALE_MINUTES"] ?? 60),
+);
+
 // GET /admin/sms-devices — 기기 목록 (secret 미포함)
 router.get("/admin/sms-devices", async (_req, res) => {
   const devices = await db
@@ -243,11 +250,29 @@ router.get("/admin/sms-devices", async (_req, res) => {
     .from(smsDevicesTable)
     .orderBy(desc(smsDevicesTable.createdAt));
 
+  const now = Date.now();
+  const thresholdMs = SMS_DEVICE_STALE_MINUTES * 60_000;
+
   res.json(
-    devices.map((d) => ({
-      ...d,
-      revoked: d.revokedAt !== null,
-    })),
+    devices.map((d) => {
+      const revoked = d.revokedAt !== null;
+      const minutesSinceLastUse =
+        d.lastUsedAt != null
+          ? Math.floor((now - d.lastUsedAt.getTime()) / 60_000)
+          : null;
+      // stale은 "전달에 성공한 적이 있으나 임계값 넘게 잠잠한" 활성 기기에만 의미가 있다.
+      const stale =
+        !revoked &&
+        d.lastUsedAt != null &&
+        now - d.lastUsedAt.getTime() > thresholdMs;
+      return {
+        ...d,
+        revoked,
+        stale,
+        minutesSinceLastUse,
+        staleThresholdMinutes: SMS_DEVICE_STALE_MINUTES,
+      };
+    }),
   );
 });
 
