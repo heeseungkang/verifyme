@@ -277,12 +277,20 @@ export const lguAccountAutomation: CarrierAutomation = {
       }
     });
     // 정확한 실패 URL 파악 (ERR_TUNNEL_CONNECTION_FAILED 원인 추적)
+    // SOCKS5/터널 차단 감지 시 운영자에게 알림 메일 발송 (30분 쿨다운)
     page.on("requestfailed", (req) => {
       const failure = req.failure();
-      logger.warn(
-        { url: req.url().slice(0, 150), reason: failure?.errorText },
-        "PAGE REQUEST FAILED",
-      );
+      const reason  = failure?.errorText ?? "unknown";
+      const url     = req.url().slice(0, 150);
+      logger.warn({ url, reason }, "PAGE REQUEST FAILED");
+
+      if (reason.includes("ERR_TUNNEL_CONNECTION_FAILED") ||
+          reason.includes("ERR_PROXY_CONNECTION_FAILED") ||
+          reason.includes("ERR_SOCKS_CONNECTION_FAILED")) {
+        import("../proxy-alert").then(({ notifyProxyFailure }) => {
+          notifyProxyFailure({ carrier: params.carrier ?? "lgu", url, reason }).catch(() => {});
+        }).catch(() => {});
+      }
     });
 
     const genderId   = resolveGender(params.genderDigit);

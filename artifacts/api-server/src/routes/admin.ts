@@ -519,4 +519,17 @@ router.post("/admin/email/force-verify", async (req, res) => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// GET /admin/server-info  — 운영 서버 공인 IP 조회
+// ---------------------------------------------------------------------------
+router.get("/admin/server-info", async (_req, res) => {
+  try {
+    const { getServerIp } = await import("../lib/proxy-alert");
+    const ip = await getServerIp();
+    res.json({ ip: ip ?? null });
+  } catch {
+    res.json({ ip: null });
+  }
+});
+
 export default router;

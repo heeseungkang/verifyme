@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { AdminLayout } from "@/components/layout";
-import { api, AdminStats, ApiError } from "@/lib/api";
+import { api, AdminStats, ServerInfo, ApiError } from "@/lib/api";
 import {
   Users,
   Activity,
@@ -11,6 +11,8 @@ import {
   Mail,
   Loader2,
   TrendingUp,
+  Server,
+  RefreshCw,
 } from "lucide-react";
 
 function StatCard({
@@ -44,6 +46,8 @@ export default function DashboardPage() {
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
+  const [serverIpLoading, setServerIpLoading] = useState(true);
 
   useEffect(() => {
     api.stats()
@@ -51,6 +55,16 @@ export default function DashboardPage() {
       .catch((err) => setError(err instanceof ApiError ? err.message : "로딩 실패"))
       .finally(() => setLoading(false));
   }, []);
+
+  const fetchServerIp = () => {
+    setServerIpLoading(true);
+    api.serverInfo()
+      .then(setServerInfo)
+      .catch(() => setServerInfo({ ip: null }))
+      .finally(() => setServerIpLoading(false));
+  };
+
+  useEffect(() => { fetchServerIp(); }, []);
 
   const verifiedCount = stats?.byStatus?.["verified"] ?? 0;
   const failedCount = stats?.byStatus?.["failed"] ?? 0;
@@ -62,9 +76,36 @@ export default function DashboardPage() {
   return (
     <AdminLayout>
       <div className="p-8 max-w-5xl mx-auto">
-        <div className="mb-8">
-          <h1 className="text-2xl font-bold text-foreground">대시보드</h1>
-          <p className="text-sm text-muted-foreground mt-1">시스템 전체 통계</p>
+        <div className="mb-8 flex items-start justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-bold text-foreground">대시보드</h1>
+            <p className="text-sm text-muted-foreground mt-1">시스템 전체 통계</p>
+          </div>
+
+          {/* 운영 서버 공인 IP */}
+          <div className="bg-card border border-border rounded-xl px-4 py-3 flex items-center gap-3 min-w-[220px]">
+            <div className="p-2 rounded-lg bg-slate-400/10 text-slate-400 flex-shrink-0">
+              <Server className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider mb-0.5">운영 서버 IP</p>
+              {serverIpLoading ? (
+                <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+              ) : (
+                <p className="font-mono text-sm font-semibold text-foreground truncate">
+                  {serverInfo?.ip ?? "조회 실패"}
+                </p>
+              )}
+            </div>
+            <button
+              onClick={fetchServerIp}
+              disabled={serverIpLoading}
+              className="ml-auto flex-shrink-0 p-1.5 rounded-md hover:bg-muted text-muted-foreground disabled:opacity-40 transition-colors"
+              title="새로고침"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${serverIpLoading ? "animate-spin" : ""}`} />
+            </button>
+          </div>
         </div>
 
         {loading ? (

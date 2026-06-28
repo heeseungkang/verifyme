@@ -68,6 +68,10 @@ export interface AdminStats {
   byStatus: Record<string, number>;
 }
 
+export interface ServerInfo {
+  ip: string | null;
+}
+
 export interface AdminSession {
   id: string;
   userId: string;
@@ -183,4 +187,6 @@ export const api = {
       "/api/admin/email/force-verify",
       { method: "POST", body: JSON.stringify(params) },
     ),
+
+  serverInfo: () => apiFetch<ServerInfo>("/api/admin/server-info"),
 };

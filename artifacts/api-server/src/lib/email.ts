@@ -100,6 +100,123 @@ export async function sendPasswordResetEmail(opts: {
  * 메일을 보낼 수 없으므로 경고만 남기고 false를 반환한다. ok=false → 장애 경보,
  * ok=true → 복구 알림.
  */
+/**
+ * SOCKS5 프록시 / 터널 접속 실패 시 운영자에게 보내는 알림 메일.
+ *
+ * 통신사 인증 자동화 중 ERR_TUNNEL_CONNECTION_FAILED 등이 발생하면
+ * 운영 서버 IP가 해당 통신사 포털에서 차단됐을 가능성이 높다.
+ * SOCKS5_PROXY_URL* 환경변수에 새 프록시(해당 IP 대역 허용된 서버)를 추가하거나
+ * 운영 서버 IP를 통신사에 화이트리스트 신청해야 한다.
+ */
+export async function sendProxyFailureAlert(opts: {
+  carrier: string;
+  failedUrl: string;
+  reason: string;
+  serverIp?: string | null;
+}): Promise<boolean> {
+  const recipients = (process.env.ALERT_EMAIL ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (recipients.length === 0) {
+    logger.warn({ carrier: opts.carrier }, "ALERT_EMAIL 미설정 — SOCKS5 장애 알림 메일을 보낼 수 없습니다");
+    return false;
+  }
+
+  const resend = getResendClient();
+  if (!resend) return false;
+
+  const when = new Date().toLocaleString("ko-KR", { timeZone: "Asia/Seoul" });
+  const ipNote = opts.serverIp
+    ? `<tr>
+         <td style="padding:8px 0;color:#9ca3af;width:120px;">운영 서버 IP</td>
+         <td style="padding:8px 0;color:#111827;font-family:monospace;font-weight:700;">${opts.serverIp}</td>
+       </tr>`
+    : "";
+
+  try {
+    const { error } = await resend.emails.send({
+      from: `Verifyme.kr 모니터링 <${FROM_ADDRESS}>`,
+      to: recipients,
+      subject: `[Verifyme.kr] 🚨 통신사 인증 프록시 접속 실패 — ${opts.carrier.toUpperCase()}`,
+      html: `
+<!DOCTYPE html>
+<html lang="ko">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:0;background:#f9fafb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f9fafb;padding:40px 0;">
+    <tr><td align="center">
+      <table width="540" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:12px;border:1px solid #e5e7eb;overflow:hidden;">
+        <tr>
+          <td style="background:#dc2626;padding:24px 40px;text-align:center;">
+            <span style="color:#ffffff;font-size:18px;font-weight:700;">🚨 통신사 인증 프록시 접속 실패</span>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:36px 40px 28px;">
+            <h1 style="margin:0 0 8px;font-size:20px;font-weight:700;color:#111827;">SOCKS5 터널 접속 차단 감지</h1>
+            <p style="margin:0 0 20px;color:#6b7280;font-size:14px;line-height:1.6;">
+              운영 서버 IP가 통신사 포털에서 차단됐거나, SOCKS5 프록시 서버 자체에 문제가 발생했습니다.<br>
+              <strong>SOCKS5_PROXY_URL*</strong> 환경변수에 새 프록시를 추가하거나,
+              아래 운영 서버 IP를 통신사 화이트리스트에 추가하세요.
+            </p>
+            <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:14px;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;">
+              <tr style="background:#f9fafb;">
+                <td style="padding:8px 16px;color:#9ca3af;width:120px;border-bottom:1px solid #f3f4f6;">통신사</td>
+                <td style="padding:8px 16px;color:#111827;font-weight:700;border-bottom:1px solid #f3f4f6;">${opts.carrier.toUpperCase()}</td>
+              </tr>
+              <tr>
+                <td style="padding:8px 16px;color:#9ca3af;border-bottom:1px solid #f3f4f6;">오류 유형</td>
+                <td style="padding:8px 16px;color:#dc2626;font-family:monospace;font-size:13px;border-bottom:1px solid #f3f4f6;">${opts.reason}</td>
+              </tr>
+              <tr style="background:#f9fafb;">
+                <td style="padding:8px 16px;color:#9ca3af;border-bottom:1px solid #f3f4f6;">실패 URL</td>
+                <td style="padding:8px 16px;color:#374151;font-family:monospace;font-size:12px;word-break:break-all;border-bottom:1px solid #f3f4f6;">${opts.failedUrl}</td>
+              </tr>
+              ${ipNote ? `<tr>
+                <td style="padding:8px 16px;color:#9ca3af;border-bottom:1px solid #f3f4f6;">운영 서버 IP</td>
+                <td style="padding:8px 16px;color:#111827;font-family:monospace;font-weight:700;border-bottom:1px solid #f3f4f6;">${opts.serverIp}</td>
+              </tr>` : ""}
+              <tr>
+                <td style="padding:8px 16px;color:#9ca3af;">발생 시각</td>
+                <td style="padding:8px 16px;color:#111827;">${when}</td>
+              </tr>
+            </table>
+            <div style="margin:20px 0 0;padding:16px;background:#fef3c7;border:1px solid #fcd34d;border-radius:8px;">
+              <p style="margin:0;color:#92400e;font-size:13px;line-height:1.6;">
+                <strong>조치 방법:</strong><br>
+                1. admin 콘솔 대시보드에서 현재 운영 서버 IP 확인<br>
+                2. SOCKS5 프록시가 해당 통신사 트래픽을 허용하는지 확인<br>
+                3. 차단된 경우 <code>SOCKS5_PROXY_URL</code> 환경변수에 새 프록시 서버 추가
+              </p>
+            </div>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:18px 40px;border-top:1px solid #f3f4f6;text-align:center;">
+            <p style="margin:0;color:#d1d5db;font-size:12px;">Verifyme.kr 자동 모니터링 · 동일 오류는 30분간 중복 알림 억제</p>
+          </td>
+        </tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`,
+    });
+
+    if (error) {
+      logger.error({ error }, "SOCKS5 장애 알림 메일 발송 실패");
+      return false;
+    }
+    logger.info({ carrier: opts.carrier, recipients: recipients.length }, "SOCKS5 장애 알림 메일 발송");
+    return true;
+  } catch (err) {
+    logger.error({ err }, "SOCKS5 장애 알림 메일 예외");
+    return false;
+  }
+}
+
 export async function sendSmsProbeAlert(opts: {
   ok: boolean;
   detail: string;
