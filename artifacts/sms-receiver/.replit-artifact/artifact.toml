@@ -19,8 +19,7 @@ localPort = 18409
 run = "pnpm --filter @workspace/sms-receiver run dev"
 
 [services.production]
-build = [ "pnpm", "--filter", "@workspace/sms-receiver", "run", "build" ]
-run = [ "pnpm", "--filter", "@workspace/sms-receiver", "run", "serve" ]
+run = [ "node", "artifacts/sms-receiver/server/serve.js" ]
 
 [services.env]
 PORT = "18409"
