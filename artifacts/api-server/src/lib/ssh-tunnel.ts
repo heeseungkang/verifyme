@@ -146,6 +146,19 @@ function spawnTunnel(): void {
     if (line) logger.warn({ ssh: line }, "SSH tunnel stderr");
   });
 
+  // MUST attach 'error' listener before 'exit' — if the binary is not found
+  // (ENOENT / errno -2) Node.js emits 'error' on the ChildProcess. Without a
+  // listener this becomes an uncaught exception and crashes the server.
+  child.on("error", (err: NodeJS.ErrnoException) => {
+    logger.warn(
+      { errCode: err.code, errMsg: err.message },
+      "SSH tunnel spawn error — ssh binary not found or unreadable; tunnel disabled",
+    );
+    ready = false;
+    child = null;
+    // Do NOT respawn: if ssh is missing it will just keep failing.
+  });
+
   child.on("exit", (code, signal) => {
     ready = false;
     child = null;

@@ -174,30 +174,18 @@ function Countdown({ expiresAt }: { expiresAt: Date }) {
 }
 
 // ---------------------------------------------------------------------------
-// LiveShot — real-time automation screenshot
+// LiveShot — automation progress (text-only, no screenshot)
 // ---------------------------------------------------------------------------
-function LiveShot({ image, step }: { image: string | null; step: string | null }) {
+function LiveShot({ step }: { image?: string | null; step: string | null }) {
   return (
-    <div className="rounded-lg border border-border overflow-hidden">
-      <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-muted/50 border-b border-border">
-        <span className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
-          <span className="relative flex h-2 w-2">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-red-500" />
-          </span>
-          실시간 자동화 화면
-        </span>
-        {step && <span className="text-xs text-muted-foreground truncate">{step}</span>}
-      </div>
-      <div className="flex items-center justify-center bg-black">
-        {image ? (
-          <img src={image} alt="자동화 진행 화면" className="w-full h-auto object-contain block" />
-        ) : (
-          <div className="flex flex-col items-center gap-2 py-8 text-muted-foreground">
-            <Loader2 className="h-5 w-5 animate-spin" />
-            <span className="text-xs">화면 캡처를 기다리는 중…</span>
-          </div>
-        )}
+    <div className="rounded-lg border border-border bg-muted/20 px-4 py-3 flex items-center gap-3">
+      <span className="relative flex h-2 w-2 flex-shrink-0">
+        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75" />
+        <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500" />
+      </span>
+      <div className="min-w-0">
+        <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">자동화 진행 중</p>
+        <p className="text-sm text-foreground truncate">{step ?? "준비 중…"}</p>
       </div>
     </div>
   );
@@ -485,7 +473,7 @@ function CarrierResultViews({
             <span className="text-sm font-medium text-primary">인증번호가 발송되었습니다</span>
             <Countdown expiresAt={phase.expiresAt} />
           </div>
-          {shot.image && <LiveShot image={shot.image} step={shot.step} />}
+          {shot.step && <LiveShot step={shot.step} />}
           <p className="text-sm text-muted-foreground">
             <span className="font-mono font-semibold text-foreground">{formPhone}</span>으로
             받은 인증번호를 아래에 입력하세요.
@@ -553,7 +541,7 @@ function CarrierResultViews({
               {phase.guidance}
             </p>
           )}
-          {shot.image && <LiveShot image={shot.image} step={shot.step} />}
+          {shot.step && <LiveShot step={shot.step} />}
           <Button variant="outline" size="sm" onClick={reset} className="gap-1.5">
             <RefreshCw className="h-3.5 w-3.5" />다시 시도
           </Button>
