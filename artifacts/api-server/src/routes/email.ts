@@ -59,11 +59,6 @@ export const CARRIER_EMAIL_DOMAINS: Record<string, string> = {
   "lge.co.kr":         "kt",
 };
 
-const CARRIER_CANONICAL: Record<string, string> = {
-  skt: "skt",
-  kt:  "kt",
-  lgu: "lgu",
-};
 
 /** 통신사별 대표 발신 도메인 (안내용) */
 const CARRIER_EXAMPLE_DOMAINS: Record<string, string> = {
@@ -152,9 +147,11 @@ async function matchAndVerify(params: {
   const matchedSession = sessions.find((session) => {
     try {
       const meta = session.metadata ? JSON.parse(session.metadata) : {};
-      const codeMatch    = meta.code === bodyCode.toUpperCase().trim();
-      const carrierMatch = !meta.carrier || CARRIER_CANONICAL[meta.carrier] === fromCarrier;
-      return codeMatch && carrierMatch;
+      // Code must match. Carrier is NOT checked here — the phone number in the
+      // To address already ties the email to the correct subscriber, and users
+      // often select the wrong carrier in the UI (e.g. KT MVNO user picks "KT").
+      // The actual carrier is detected from the email domain and recorded on success.
+      return meta.code === bodyCode.toUpperCase().trim();
     } catch {
       return false;
     }
