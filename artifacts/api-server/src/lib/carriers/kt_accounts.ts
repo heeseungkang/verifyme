@@ -166,6 +166,30 @@ async function fillField(
       // try next
     }
   }
+
+  // Diagnostic: log page state so we can identify correct selectors on the next run
+  const diagUrl = page.url();
+  const diagInputs = await page
+    .evaluate(() =>
+      Array.from(document.querySelectorAll("input, textarea, select")).map((el) => {
+        const e = el as HTMLInputElement;
+        return {
+          tag: el.tagName.toLowerCase(),
+          name: e.name ?? null,
+          id: e.id ?? null,
+          type: (e as HTMLInputElement).type ?? null,
+          placeholder: e.placeholder?.slice(0, 60) ?? null,
+          cls: e.className?.slice(0, 80) ?? null,
+          visible: (e as HTMLElement).offsetParent !== null || e.getClientRects().length > 0,
+        };
+      }),
+    )
+    .catch(() => []);
+  logger.error(
+    { pageUrl: diagUrl, inputs: diagInputs, selectors },
+    "fillField: all selectors exhausted — page inputs diagnostic",
+  );
+
   throw new KtAccountsError(
     `fillField: no matching input for selectors: ${selectors.join(", ")}`,
     "PAGE_CHANGED",
@@ -526,6 +550,18 @@ export const ktAccountsAutomation: CarrierAutomation = {
       // ------------------------------------------------------------------
       hooks?.setStep?.("통신사 선택 중");
       await selectCarrier(page, params.carrier);
+      logger.debug(
+        { carrier: params.carrier, pageUrl: page.url() },
+        "Carrier selected — waiting for React re-render",
+      );
+
+      // Wait for React to re-render after carrier selection.
+      // Selecting a carrier (especially MVNO variants) triggers a state update
+      // that can briefly unmount/remount form fields. networkidle catches any
+      // async validation fetch; the explicit timeout covers pure re-renders.
+      await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {});
+      await page.waitForTimeout(800);
+      logger.debug({ carrier: params.carrier, pageUrl: page.url() }, "Post-carrier wait done");
 
       // ------------------------------------------------------------------
       // 4. 휴대폰 번호 입력  (실제 DOM: input[name='phoneNumber'])
