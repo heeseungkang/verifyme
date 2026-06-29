@@ -1,7 +1,7 @@
 import { Link, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
-import { ShieldCheck } from "lucide-react";
+import { ShieldCheck, FileText } from "lucide-react";
 
 export function Navbar() {
   const { isAuthenticated, logout } = useAuth();
@@ -15,6 +15,10 @@ export function Navbar() {
             <ShieldCheck className="h-6 w-6" />
             <span>Verifyme</span>
           </Link>
+          <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[11px] font-medium text-amber-700 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-400">
+            <FileText className="h-3 w-3" />
+            특허출원
+          </span>
           <div className="hidden md:flex gap-4 text-sm font-medium text-muted-foreground">
             <Link href="/docs" className={`transition-colors hover:text-foreground ${location === '/docs' ? 'text-foreground' : ''}`}>
               API 문서

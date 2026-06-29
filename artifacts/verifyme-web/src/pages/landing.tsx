@@ -2,7 +2,7 @@ import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Layout } from "@/components/layout/layout";
-import { ShieldCheck, Smartphone, Mail, Code2, Zap, Lock, Server } from "lucide-react";
+import { ShieldCheck, Smartphone, Mail, Code2, Zap, Lock, Server, FileText } from "lucide-react";
 import { SiReact, SiPython, SiNodedotjs, SiGo } from "react-icons/si";
 
 export default function Landing() {
@@ -13,6 +13,10 @@ export default function Landing() {
         <div className="absolute inset-0 bg-[linear-gradient(to_right,#80808012_1px,transparent_1px),linear-gradient(to_bottom,#80808012_1px,transparent_1px)] bg-[size:24px_24px]"></div>
         <div className="container relative mx-auto max-w-screen-xl px-4 text-center">
           <div className="mx-auto max-w-3xl">
+            <div className="inline-flex items-center gap-2 rounded-full border border-primary/30 bg-primary/5 px-4 py-1.5 text-sm font-medium text-primary mb-6">
+              <FileText className="h-4 w-4 flex-shrink-0" />
+              특허출원 기술로 서비스가 제공됩니다
+            </div>
             <h1 className="mb-6 text-4xl font-extrabold tracking-tight text-foreground sm:text-5xl md:text-6xl">
               <span className="block text-primary mb-2">본인인증의 새로운 표준</span>
               개발자 친화적 본인인증 API
@@ -57,6 +61,10 @@ export default function Landing() {
             <h2 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl mb-4">3가지 인증 방식</h2>
             <p className="text-lg text-muted-foreground max-w-2xl mx-auto">
               서비스 성격과 보안 수준에 맞는 인증 방식을 선택하세요.
+            </p>
+            <p className="mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-primary">
+              <FileText className="h-3.5 w-3.5" />
+              특허출원 기술로 서비스가 제공됩니다
             </p>
           </div>
           <div className="grid gap-8 md:grid-cols-3">
@@ -289,10 +297,15 @@ export default function Landing() {
       <section className="py-24 bg-primary text-primary-foreground">
         <div className="container mx-auto max-w-screen-xl px-4 text-center">
           <h2 className="text-3xl font-bold tracking-tight sm:text-4xl mb-6">지금 바로 본인인증을 도입하세요</h2>
-          <p className="text-lg text-primary-foreground/80 max-w-2xl mx-auto mb-10">
+          <p className="text-lg text-primary-foreground/80 max-w-2xl mx-auto mb-6">
             수백 명의 한국 개발자들이 Verifyme.kr로 안전한 서비스를 구축하고 있습니다.
             계정을 만들면 즉시 API 키를 발급받을 수 있습니다.
           </p>
+          <p className="inline-flex items-center gap-2 rounded-full bg-white/10 border border-white/20 px-4 py-1.5 text-sm font-medium text-primary-foreground mb-8">
+            <FileText className="h-4 w-4" />
+            특허출원 기술로 서비스가 제공됩니다
+          </p>
+          <br />
           <Link href="/signup">
             <Button size="lg" variant="secondary" className="text-base h-12 px-8 font-semibold text-primary" data-testid="button-cta-signup">
               무료 계정 만들기
