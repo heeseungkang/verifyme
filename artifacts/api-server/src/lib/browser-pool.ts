@@ -9,14 +9,38 @@ import { stealthInitScript } from "./stealth";
 // reCAPTCHA v3 Enterprise는 headless 브라우저를 봇으로 감지 (document.hasFocus=false,
 // screen 크기=0, outerWidth=0 등). xvfb-run (pkgs.xvfb-run)이 설치되어 있으면
 // 가상 디스플레이를 띄우고 headless:false 로 Chromium을 실행해 점수를 높인다.
+//
+// Cloud Run / 컨테이너 환경에서는 Nix가 DISPLAY=:0 을 미리 설정해 두지만
+// 실제 X 서버는 없다. /tmp/.X{N}-lock 파일이 없으면 DISPLAY를 지우고
+// Xvfb 기동을 시도한다. Xvfb도 없으면 headless 모드로 폴백한다.
 let xvfbStarted = false;
+
+function isDisplayFunctional(display: string): boolean {
+  const match = display.match(/:(\d+)/);
+  const num = match ? match[1] : "0";
+  try {
+    execSync(`test -f /tmp/.X${num}-lock`, { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function ensureXvfb(): Promise<void> {
   if (xvfbStarted) return;
   if (process.env.DISPLAY) {
-    // DISPLAY가 이미 설정되어 있으면 Xvfb 필요 없음
-    xvfbStarted = true;
-    logger.info({ display: process.env.DISPLAY }, "Xvfb: DISPLAY already set — skip launch");
-    return;
+    if (isDisplayFunctional(process.env.DISPLAY)) {
+      // DISPLAY가 설정돼 있고 X 서버 lock 파일도 존재 → 사용 가능
+      xvfbStarted = true;
+      logger.info({ display: process.env.DISPLAY }, "Xvfb: DISPLAY already set and verified — skip launch");
+      return;
+    }
+    // DISPLAY는 있지만 실제 X 서버 없음 (Cloud Run 등) → 지우고 Xvfb 시도
+    logger.info(
+      { display: process.env.DISPLAY },
+      "Xvfb: DISPLAY set but X server not running — clearing and attempting Xvfb",
+    );
+    delete process.env.DISPLAY;
   }
   return new Promise<void>((resolve) => {
     try {
