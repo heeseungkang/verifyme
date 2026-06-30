@@ -25,7 +25,7 @@ import { logger } from "../lib/logger";
 const router = Router();
 
 /** 수신 전용 전화번호 (Android 앱이 이 번호로 문자를 받음) */
-const TARGET_PHONE = "01038239113";
+const TARGET_PHONE = "05059501472";
 const SESSION_TTL_MS = 10 * 60 * 1000; // 10분
 
 function generateOtp(): string {
@@ -264,7 +264,15 @@ router.post("/v1/sms/webhook", async (req, res) => {
   });
 
   if (!matchedSession) {
-    logger.info({ from: normalizedFrom, otp }, "No matching session for SMS webhook");
+    if (sessions.length === 0) {
+      logger.info({ from: normalizedFrom, otp }, "No matching session for SMS webhook — no pending session for this phone");
+    } else {
+      // 세션은 있지만 OTP가 다른 경우 — 어떤 OTP가 기대됐는지 로그
+      const expectedOtps = sessions.map((s) => {
+        try { return JSON.parse(s.metadata ?? "{}").otp ?? "?"; } catch { return "?"; }
+      });
+      logger.info({ from: normalizedFrom, otp, expectedOtps, sessionCount: sessions.length }, "No matching session for SMS webhook — OTP mismatch");
+    }
     res.json({ matched: false, reason: "no_session_match" });
     return;
   }

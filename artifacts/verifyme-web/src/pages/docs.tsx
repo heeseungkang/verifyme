@@ -396,7 +396,7 @@ session_id = r.json()['sessionId']`}
             </div>
             <p className="mb-4 text-muted-foreground">
               4자리 인증 코드를 생성하고 사용자가{" "}
-              <code className="bg-muted px-1 rounded font-mono text-sm">01038239113</code> 으로
+              <code className="bg-muted px-1 rounded font-mono text-sm">0505-950-1472</code> 으로
               SMS를 보내도록 안내합니다. 모든 플랜에서 무료입니다.
             </p>
             <div className="bg-card border rounded-md overflow-hidden mb-4">
@@ -438,8 +438,8 @@ data = r.json()  # data['instruction'] → 사용자에게 안내`}
                 code={`{
   "sessionId": "ses_sms_x9y8z7",
   "code": "482910",
-  "sendTo": "01038239113",
-  "instruction": "01012345678으로 482910을 SMS로 01038239113에 보내주세요",
+  "sendTo": "0505-950-1472",
+  "instruction": "01012345678으로 482910을 SMS로 0505-950-1472에 보내주세요",
   "expiresAt": "2024-06-22T12:45:00Z"
 }`}
               />
