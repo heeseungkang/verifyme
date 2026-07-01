@@ -11,6 +11,26 @@ env = { "CI" = "true" }
 [workflows]
 runButton = "Project"
 
+[[workflows.workflow]]
+name = "Project"
+mode = "parallel"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "Browser VNC (port 5900)"
+
+[[workflows.workflow]]
+name = "Browser VNC (port 5900)"
+author = "agent"
+
+[workflows.workflow.metadata]
+outputType = "vnc"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "sleep infinity"
+
 [agent]
 stack = "PNPM_WORKSPACE"
 expertMode = true

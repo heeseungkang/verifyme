@@ -1,44 +1,24 @@
 /**
- * VNC 서버 관리 — x11vnc + WebSocket 프록시
+ * VNC WebSocket 프록시
  *
- * Xvfb (:99) 가 이미 실행 중임을 전제로:
- *   1. x11vnc를 :99 디스플레이에 연결해 VNC 서버(5900 포트) 시작
- *   2. WebSocket(경로 /api/vnc-ws)에서 VNC TCP를 투명하게 프록시
+ * x11vnc는 "Browser VNC (port 5900)" 워크플로에서 독립적으로 관리한다.
+ * (두 프로세스가 동시에 x11vnc를 시작하면 포트 충돌 발생)
  *
- * 클라이언트: noVNC (HTML5) — GET /api/v1/vnc 로 서빙되는 HTML 참고
+ * 이 모듈은 /api/vnc-ws WebSocket ↔ localhost:5900(VNC TCP) 프록시만 담당한다.
+ * 연결 재시도: x11vnc가 아직 준비되지 않았으면 ws.close()로 클라이언트에 알린다.
  */
 
-import { spawn } from "child_process";
 import * as net from "net";
 import * as http from "http";
 import { WebSocketServer, type WebSocket } from "ws";
 import { logger } from "./logger";
 
-let vncStarted = false;
+let wsAttached = false;
 
-/** x11vnc를 백그라운드로 실행 */
-function launchX11vnc(): void {
-  try {
-    const proc = spawn("x11vnc", [
-      "-display", ":99",
-      "-forever",
-      "-nopw",
-      "-rfbport", "5900",
-      "-shared",
-      "-quiet",
-      "-noxrecord",
-      "-noxfixes",
-      "-noxdamage",
-    ], { detached: true, stdio: "ignore" });
-    proc.unref();
-    logger.info({ pid: proc.pid }, "x11vnc 시작 (display :99, port 5900)");
-  } catch (e) {
-    logger.warn({ err: String(e) }, "x11vnc 시작 실패 — VNC 비활성");
-  }
-}
-
-/** HTTP server에 WebSocket(/api/vnc-ws) VNC 프록시를 부착 */
 function attachVncProxy(server: http.Server): void {
+  if (wsAttached) return;
+  wsAttached = true;
+
   const wss = new WebSocketServer({ server, path: "/api/vnc-ws" });
 
   wss.on("connection", (ws: WebSocket) => {
@@ -62,7 +42,7 @@ function attachVncProxy(server: http.Server): void {
     });
 
     vncSocket.on("data", (data: Buffer) => {
-      if (ws.readyState === ws.OPEN) {
+      if ((ws as unknown as { readyState: number }).readyState === 1 /* OPEN */) {
         ws.send(data, { binary: true });
       }
     });
@@ -71,30 +51,14 @@ function attachVncProxy(server: http.Server): void {
     ws.on("error", () => vncSocket.destroy());
     vncSocket.on("close", () => { try { ws.close(); } catch { /**/ } });
     vncSocket.on("error", (e) => {
-      logger.warn({ err: e.message }, "VNC socket error");
+      logger.debug({ err: e.message }, "VNC socket error (x11vnc가 아직 준비 안 됨)");
       try { ws.close(); } catch { /**/ }
     });
   });
 
-  logger.info("VNC WebSocket 프록시 준비 (/api/vnc-ws)");
+  logger.info("VNC WebSocket 프록시 준비 (/api/vnc-ws → localhost:5900)");
 }
 
-/**
- * VNC 서버 시작 (한 번만 실행).
- * Express listen 콜백 안에서 반환된 http.Server를 전달합니다.
- */
 export async function startVncServer(server: http.Server): Promise<void> {
-  if (vncStarted) return;
-  vncStarted = true;
-
-  // Xvfb가 없으면 VNC도 의미 없으므로 DISPLAY 체크
-  if (!process.env.DISPLAY) {
-    logger.warn("DISPLAY 미설정 — VNC 서버 스킵 (headless 모드)");
-    return;
-  }
-
-  launchX11vnc();
-  // x11vnc 소켓이 열릴 때까지 잠시 대기
-  await new Promise<void>((res) => setTimeout(res, 1500));
   attachVncProxy(server);
 }

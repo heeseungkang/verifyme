@@ -19,7 +19,8 @@ function isDisplayFunctional(display: string): boolean {
   const match = display.match(/:(\d+)/);
   const num = match ? match[1] : "0";
   try {
-    execSync(`test -f /tmp/.X${num}-lock`, { stdio: "ignore" });
+    // Unix 도메인 소켓 존재 여부만 확인 (lock 파일은 없는 경우도 있음 — Replit :0 등)
+    execSync(`test -S /tmp/.X11-unix/X${num}`, { stdio: "ignore" });
     return true;
   } catch {
     return false;
@@ -78,6 +79,11 @@ async function ensureXvfb(): Promise<void> {
       resolve();
     }
   });
+}
+
+/** VNC 서버 등 외부 모듈에서 Xvfb 기동을 보장할 때 사용 */
+export async function ensureVirtualDisplay(): Promise<void> {
+  await ensureXvfb();
 }
 
 function findChromiumPath(): string {
