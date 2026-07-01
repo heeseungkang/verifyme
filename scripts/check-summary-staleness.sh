@@ -1,14 +1,27 @@
 #!/usr/bin/env bash
 # scripts/check-summary-staleness.sh
 #
-# PROJECT_SUMMARY.md 최신성 검사 — post-merge 후 자동 실행.
+# PROJECT_SUMMARY.md 최신성 검사.
 # 아래 두 가지를 비교한다:
-#   1. DB 테이블 수: 실제 pgTable 정의 수 vs 요약 섹션 5 테이블 행 수
-#   2. git 타임스탬프: 핵심 파일이 요약보다 최근에 커밋됐는지 여부
+#   1. DB 테이블 수: 실제 pgTable 정의 수 vs 요약 섹션 5 <!-- table-count: N --> 마커
+#   2. 라우터 모듈 수: routes/index.ts router.use() 수 vs <!-- router-count: N --> 마커
+#   3. git 타임스탬프: 핵심 파일이 요약보다 최근에 커밋됐는지 여부
 #
-# 경고를 출력하지만 exit 0을 유지 — post-merge 전체를 실패시키지 않는다.
+# 기본값: 경고만 출력하고 exit 0 (post-merge 등 비차단 용도).
+# --strict 플래그: 불일치 발견 시 exit 1 (pre-commit / CI 차단 용도).
+#
+# 사용법:
+#   bash scripts/check-summary-staleness.sh           # 경고만 (post-merge)
+#   bash scripts/check-summary-staleness.sh --strict  # 불일치 시 exit 1 (pre-commit/CI)
 
 set -uo pipefail
+
+STRICT=0
+for arg in "$@"; do
+  if [ "$arg" = "--strict" ]; then
+    STRICT=1
+  fi
+done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="${SCRIPT_DIR}/.."
@@ -100,7 +113,13 @@ fi
 if [ "$WARN" -eq 0 ]; then
   echo "[check-summary] ✓ PROJECT_SUMMARY.md — DB ${ACTUAL_TABLES}개 / 라우터 ${ACTUAL_ROUTERS}개 일치, git 타임스탬프 정상"
 else
-  echo "[check-summary] PROJECT_SUMMARY.md 갱신 권장 (위의 경고 참조)"
+  if [ "$STRICT" -eq 1 ]; then
+    echo "[check-summary] ✗ PROJECT_SUMMARY.md 불일치로 커밋/병합 차단 (위의 경고 참조)" >&2
+    echo "  → PROJECT_SUMMARY.md를 갱신한 뒤 다시 커밋하세요." >&2
+    exit 1
+  else
+    echo "[check-summary] PROJECT_SUMMARY.md 갱신 권장 (위의 경고 참조)"
+  fi
 fi
 
-exit 0  # 경고만 출력 — post-merge를 막지 않는다
+exit 0

@@ -20,6 +20,10 @@ author = "agent"
 task = "workflow.run"
 args = "Browser VNC (port 5900)"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "check-summary"
+
 [[workflows.workflow]]
 name = "Browser VNC (port 5900)"
 author = "agent"
@@ -30,6 +34,17 @@ outputType = "vnc"
 [[workflows.workflow.tasks]]
 task = "shell.exec"
 args = "sleep infinity"
+
+[[workflows.workflow]]
+name = "check-summary"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "bash scripts/check-summary-staleness.sh --strict"
+
+[workflows.workflow.metadata]
+isValidation = true
 
 [agent]
 stack = "PNPM_WORKSPACE"
