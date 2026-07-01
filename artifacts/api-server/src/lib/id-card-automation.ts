@@ -116,7 +116,7 @@ async function getCertFrame(page: Page): Promise<FrameLocator> {
 }
 
 // ---------------------------------------------------------------------------
-// 숫자 키패드 입력 (버튼 클릭 방식 — 금융인증서 PIN/OTP)
+// 숫자 키패드 입력 (버튼 클릭 방식 — SMS OTP 등 텍스트 버튼용)
 // ---------------------------------------------------------------------------
 async function enterDigitsViaKeypad(
   frame: FrameLocator,
@@ -128,6 +128,182 @@ async function enterDigitsViaKeypad(
     await btn.waitFor({ state: "visible", timeout: DOM_TIMEOUT });
     await btn.click();
     await page.waitForTimeout(120);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 보안 키패드 OCR — AI 비전으로 숫자 위치 파악 후 좌표 클릭
+// 금융인증서 PIN 키패드는 매번 숫자 배치가 랜덤으로 섞임
+// ---------------------------------------------------------------------------
+
+const KEYPAD_OCR_PROMPT =
+  "이 이미지는 숫자 보안 키패드입니다. " +
+  "각 버튼에 표시된 숫자(0~9)의 중심 좌표를 이미지 크기 대비 백분율(0~100)로 반환하세요. " +
+  "반드시 JSON 배열만 출력하고 다른 텍스트 없이: " +
+  '[{"digit":"1","cx":15.5,"cy":25.0},...] ' +
+  "숫자가 아닌 버튼(지우기, 확인, 특수문자 등)은 제외하세요.";
+
+interface DigitPosition { digit: string; cx: number; cy: number; }
+
+function parseDigitPositions(raw: string): DigitPosition[] {
+  const m = raw.match(/\[[\s\S]*?\]/);
+  if (!m) throw new Error("JSON 배열 파싱 실패");
+  return JSON.parse(m[0]) as DigitPosition[];
+}
+
+async function getKeypadPositionsFromGemini(imgBuf: Buffer): Promise<DigitPosition[]> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error("GEMINI_API_KEY 미설정");
+  const b64 = imgBuf.toString("base64");
+  const resp = await fetch(`${GEMINI_URL}?key=${apiKey}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [{ parts: [
+        { inline_data: { mime_type: "image/png", data: b64 } },
+        { text: KEYPAD_OCR_PROMPT },
+      ]}],
+      generationConfig: { maxOutputTokens: 500, temperature: 0.05 },
+    }),
+  });
+  if (!resp.ok) throw new Error(`Gemini ${resp.status}`);
+  const data = await resp.json() as { candidates: Array<{ content: { parts: Array<{ text?: string }> } }> };
+  return parseDigitPositions(data.candidates?.[0]?.content?.parts?.[0]?.text ?? "");
+}
+
+async function getKeypadPositionsFromOpenAI(imgBuf: Buffer): Promise<DigitPosition[]> {
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) throw new Error("OPENAI_API_KEY 미설정");
+  const b64 = imgBuf.toString("base64");
+  const resp = await fetch(OPENAI_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: [
+        { type: "image_url", image_url: { url: `data:image/png;base64,${b64}` } },
+        { type: "text", text: KEYPAD_OCR_PROMPT },
+      ]}],
+      max_tokens: 500, temperature: 0.05,
+    }),
+  });
+  if (!resp.ok) throw new Error(`OpenAI ${resp.status}`);
+  const data = await resp.json() as { choices: Array<{ message: { content: string } }> };
+  return parseDigitPositions(data.choices[0]?.message?.content ?? "");
+}
+
+async function getKeypadPositionsFromGroq(imgBuf: Buffer): Promise<DigitPosition[]> {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) throw new Error("GROQ_API_KEY 미설정");
+  const b64 = imgBuf.toString("base64");
+  const resp = await fetch(GROQ_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: "meta-llama/llama-4-scout-17b-16e-instruct",
+      messages: [{ role: "user", content: [
+        { type: "image_url", image_url: { url: `data:image/png;base64,${b64}` } },
+        { type: "text", text: KEYPAD_OCR_PROMPT },
+      ]}],
+      max_tokens: 500, temperature: 0.05,
+    }),
+  });
+  if (!resp.ok) throw new Error(`Groq ${resp.status}`);
+  const data = await resp.json() as { choices: Array<{ message: { content: string } }> };
+  return parseDigitPositions(data.choices[0]?.message?.content ?? "");
+}
+
+/** 키패드 스크린샷 → AI OCR → {digit→position} 맵 반환 */
+async function getKeypadPositionMap(imgBuf: Buffer): Promise<Map<string, DigitPosition>> {
+  // Gemini → OpenAI → Groq 순으로 시도
+  const fns = [getKeypadPositionsFromGemini, getKeypadPositionsFromOpenAI, getKeypadPositionsFromGroq];
+  let lastErr: unknown;
+  for (const fn of fns) {
+    try {
+      const positions = await fn(imgBuf);
+      if (positions.length >= 9) {
+        logger.info({ count: positions.length }, "키패드 OCR 성공");
+        const map = new Map<string, DigitPosition>();
+        for (const p of positions) map.set(p.digit, p);
+        return map;
+      }
+      logger.warn({ count: positions.length }, "키패드 OCR: 숫자 9개 미만 — 다음 AI 시도");
+    } catch (e) {
+      lastErr = e;
+      logger.warn({ err: String(e) }, "키패드 OCR AI 실패 — 다음 시도");
+    }
+  }
+  throw new IdCardError(`키패드 OCR 전 AI 실패: ${String(lastErr)}`, "PIN_ENTRY_FAILED");
+}
+
+// 키패드 컨테이너 후보 셀렉터 (우선순위 순)
+const KEYPAD_CONTAINER_SELECTORS = [
+  '[class*="keypad"]', '[class*="pinpad"]', '[class*="numpad"]',
+  '[class*="pin_pad"]', '[class*="key_pad"]',
+  '[id*="keypad"]', '[id*="pinpad"]', '[id*="numpad"]',
+  "table",
+];
+
+/**
+ * 보안 키패드를 AI OCR로 읽어 PIN 입력
+ * - 매 digit마다 스크린샷을 새로 찍음 (클릭 후 키패드가 재셔플될 수 있음)
+ * - keypad 컨테이너 기준 상대좌표로 클릭
+ */
+async function enterPinViaOcrKeypad(
+  frame: FrameLocator,
+  digits: string,
+  page: Page,
+): Promise<void> {
+  for (const digit of digits) {
+    // 1) 키패드 컨테이너 찾기
+    let keypadEl: import("playwright").Locator | null = null;
+    for (const sel of KEYPAD_CONTAINER_SELECTORS) {
+      try {
+        const el = frame.locator(sel).first();
+        await el.waitFor({ state: "visible", timeout: 2_000 });
+        keypadEl = el;
+        break;
+      } catch { /* 다음 selector */ }
+    }
+
+    // 2) 스크린샷
+    let imgBuf: Buffer;
+    if (keypadEl) {
+      imgBuf = await keypadEl.screenshot();
+    } else {
+      logger.warn("키패드 컨테이너 미발견 — 전체 페이지 스크린샷으로 OCR");
+      imgBuf = await page.screenshot();
+    }
+
+    // 3) AI OCR로 숫자별 위치 파악
+    const posMap = await getKeypadPositionMap(imgBuf);
+    const target = posMap.get(digit);
+    if (!target) {
+      throw new IdCardError(`키패드에서 '${digit}' 위치를 AI가 찾지 못했습니다`, "PIN_ENTRY_FAILED");
+    }
+    logger.info({ digit, cx: target.cx, cy: target.cy }, "키패드 OCR 클릭");
+
+    // 4) 해당 좌표 클릭
+    if (keypadEl) {
+      const box = await keypadEl.boundingBox();
+      if (box) {
+        const relX = (target.cx / 100) * box.width;
+        const relY = (target.cy / 100) * box.height;
+        await keypadEl.click({ position: { x: relX, y: relY } });
+      } else {
+        // bounding box 없는 경우 — role 기반 폴백
+        await frame.getByRole("button", { name: digit, exact: true }).first().click();
+      }
+    } else {
+      // keypad 컨테이너 미발견 — 페이지 절대좌표
+      const viewport = page.viewportSize() ?? { width: 1280, height: 720 };
+      await page.mouse.click(
+        (target.cx / 100) * viewport.width,
+        (target.cy / 100) * viewport.height,
+      );
+    }
+
+    await page.waitForTimeout(250);
   }
 }
 
@@ -369,9 +545,52 @@ export async function setupRequest(): Promise<void> {
     await frame.getByText("다음부터 본인인증 생략하기").click();
     await page.waitForTimeout(300);
 
-    // 문자인증 클릭 → SMS 발송
-    await frame.getByRole("button", { name: "문자인증" }).click();
-    await page.waitForTimeout(1_000);
+    // 문자인증 클릭 — button role이 아닐 수 있으므로 여러 방법 시도
+    // Playwright 녹화: getByText('다음부터 본인인증 생략하기문자인증ARS').click()
+    const SMS_METHOD_SELECTORS = [
+      () => frame.getByText("문자인증").first().click({ timeout: 5_000 }),
+      () => frame.getByRole("button", { name: "문자인증" }).first().click({ timeout: 5_000 }),
+      () => frame.locator("[class*='sms'], [id*='sms'], [class*='SMS'], [id*='SMS']").first().click({ timeout: 3_000 }),
+      () => frame.locator("text=문자인증").first().click({ timeout: 3_000 }),
+    ];
+    let smsClicked = false;
+    for (const tryClick of SMS_METHOD_SELECTORS) {
+      try {
+        await tryClick();
+        smsClicked = true;
+        logger.info("문자인증 클릭 성공");
+        break;
+      } catch { /* 다음 방법 시도 */ }
+    }
+    if (!smsClicked) {
+      throw new IdCardError("문자인증 버튼/링크를 찾을 수 없습니다", "PAGE_ERROR");
+    }
+    await page.waitForTimeout(700);
+
+    // 문자인증 클릭 후 PIN 키패드가 나타나는 경우 OCR로 PIN 입력
+    // (Playwright 녹화: 문자인증 선택 직후 보안 키패드로 6자리 입력)
+    const pin = process.env.FINAUTH_PIN;
+    if (pin && /^\d{6}$/.test(pin)) {
+      // 키패드 컨테이너 존재 여부로 감지 (이미지 키패드는 button role이 없을 수 있음)
+      let keypadDetected = false;
+      for (const sel of KEYPAD_CONTAINER_SELECTORS) {
+        try {
+          await frame.locator(sel).first().waitFor({ state: "visible", timeout: 2_500 });
+          keypadDetected = true;
+          break;
+        } catch { /* 다음 */ }
+      }
+      if (keypadDetected) {
+        logger.info("문자인증 후 PIN 키패드 감지 — OCR PIN 입력");
+        await enterPinViaOcrKeypad(frame, pin, page);
+        try {
+          await frame.getByRole("button", { name: "확인" }).first().click({ timeout: 2_000 });
+        } catch { /* 없으면 skip */ }
+        await page.waitForTimeout(1_000);
+      } else {
+        logger.info("문자인증 후 PIN 키패드 없음 — 스킵");
+      }
+    }
 
     // 세션 보관 (5분 TTL)
     _setupSession = { page, context: ctx, expiresAt: new Date(Date.now() + 5 * 60 * 1000) };
@@ -400,21 +619,21 @@ export async function setupConfirm(smsOtp: string): Promise<void> {
   try {
     const frame = await getCertFrame(page);
 
-    // SMS OTP 입력 (키패드 버튼 클릭)
+    // SMS OTP 입력 (텍스트 버튼 방식 — OTP는 일반 버튼)
     logger.info({ otp: smsOtp }, "금융인증서 setup: SMS OTP 입력");
     await enterDigitsViaKeypad(frame, smsOtp, page);
     await frame.getByRole("button", { name: "확인" }).click();
     await page.waitForTimeout(1_500);
 
-    // PIN 첫 번째 입력
-    logger.info("금융인증서 setup: PIN 첫 번째 입력");
-    await enterDigitsViaKeypad(frame, pin, page);
+    // PIN 첫 번째 입력 (보안 키패드 OCR)
+    logger.info("금융인증서 setup: PIN 첫 번째 입력 (OCR)");
+    await enterPinViaOcrKeypad(frame, pin, page);
     await frame.getByRole("button", { name: "확인" }).click();
     await page.waitForTimeout(1_000);
 
-    // PIN 두 번째 입력 (확인)
-    logger.info("금융인증서 setup: PIN 확인 입력");
-    await enterDigitsViaKeypad(frame, pin, page);
+    // PIN 두 번째 입력 (확인, 보안 키패드 OCR)
+    logger.info("금융인증서 setup: PIN 확인 입력 (OCR)");
+    await enterPinViaOcrKeypad(frame, pin, page);
     // 마지막 확인 버튼 (있을 경우)
     try {
       await frame.getByRole("button", { name: "확인" }).click({ timeout: 3_000 });
@@ -494,19 +713,24 @@ export async function verifyIdCard(
 
     // ── 3. PIN 입력 (저장된 인증서가 있으면 PIN만 요청) ──────────────
     step(`PIN 입력 중`);
-    // PIN 입력창(키패드)이 보일 때까지 대기
-    try {
-      await frame.getByRole("button", { name: pin[0], exact: true })
-        .first()
-        .waitFor({ state: "visible", timeout: 8_000 });
-    } catch {
-      // PIN 키패드가 없음 → 인증서가 저장되지 않은 상태
-      throw new IdCardError(
-        "저장된 금융인증서가 없습니다. POST /v1/verify/id-card/setup/request 로 먼저 설정하세요.",
-        "SETUP_REQUIRED",
-      );
+    // PIN 키패드 컨테이너가 나타날 때까지 대기 (이미지 기반 보안 키패드)
+    {
+      let pinKeypadFound = false;
+      for (const sel of KEYPAD_CONTAINER_SELECTORS) {
+        try {
+          await frame.locator(sel).first().waitFor({ state: "visible", timeout: 8_000 });
+          pinKeypadFound = true;
+          break;
+        } catch { /* 다음 */ }
+      }
+      if (!pinKeypadFound) {
+        throw new IdCardError(
+          "저장된 금융인증서가 없습니다. POST /v1/verify/id-card/setup/request 로 먼저 설정하세요.",
+          "SETUP_REQUIRED",
+        );
+      }
     }
-    await enterDigitsViaKeypad(frame, pin, page);
+    await enterPinViaOcrKeypad(frame, pin, page);
     await frame.getByRole("button", { name: "확인" }).click();
     await page.waitForTimeout(2_000);
 
