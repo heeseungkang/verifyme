@@ -372,6 +372,9 @@ importers:
 
   artifacts/api-server:
     dependencies:
+      '@google-cloud/storage':
+        specifier: ^7.21.0
+        version: 7.21.0
       '@replit/object-storage':
         specifier: ^1.0.0
         version: 1.0.0

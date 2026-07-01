@@ -5,6 +5,8 @@ import { startSessionCleanupScheduler } from "./lib/session-cleanup";
 import { startSmsProbeScheduler } from "./lib/sms-probe-scheduler";
 import { startIpWatcherScheduler } from "./lib/proxy-alert";
 import { initLocalProxies } from "./lib/local-proxy";
+import { restoreProfileFromStorage } from "./lib/profile-storage";
+import { getProfileDir } from "./lib/id-card-automation";
 
 const rawPort = process.env["PORT"];
 
@@ -30,6 +32,11 @@ app.listen(port, (err) => {
   startSessionCleanupScheduler();
   startSmsProbeScheduler();
   startIpWatcherScheduler();
+
+  // 금융인증서 브라우저 프로필 복원 (컨테이너 재시작 후 Object Storage에서 복구)
+  restoreProfileFromStorage(getProfileDir()).catch((e) => {
+    logger.warn({ err: String(e) }, "금융인증서 프로필 복원 실패 (setup 필요할 수 있음)");
+  });
 
   // Start local SOCKS5 forwarders so Chromium (which cannot do SOCKS5 auth)
   // can reach Korean carrier sites through the authenticated upstream proxies.

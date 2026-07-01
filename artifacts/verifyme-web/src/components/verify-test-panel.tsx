@@ -24,6 +24,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { getBaseUrl } from "@/lib/api";
 import {
   Loader2,
   CheckCircle2,
@@ -38,13 +39,23 @@ import {
   Eye,
   EyeOff,
   Shield,
+  CreditCard,
 } from "lucide-react";
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
-type VerifyMethod = "carrier" | "sms" | "email";
+type VerifyMethod = "carrier" | "sms" | "email" | "id-card";
 // CarrierSubTab imported from @/lib/carrier-failure
+
+type IdCardPhase =
+  | { kind: "idle" }
+  | { kind: "requesting" }
+  | { kind: "polling"; sessionId: string; expiresAt: Date; step: string }
+  | { kind: "verified"; name: string; message: string; verifiedAt: string | null }
+  | { kind: "failed"; error: string }
+  | { kind: "expired" }
+  | { kind: "error"; message: string };
 
 type PanelPhase =
   | { kind: "idle" }
@@ -1756,6 +1767,235 @@ function EmailTestPanel({
 }
 
 // ---------------------------------------------------------------------------
+// IdCardTestPanel — 주민등록증 진위확인 (금융인증서)
+// ---------------------------------------------------------------------------
+function IdCardTestPanel({
+  getAuthHeaders,
+}: {
+  getAuthHeaders: () => Record<string, string> | null;
+}) {
+  const [name, setName]           = useState("");
+  const [rrnFront, setRrnFront]   = useState("");
+  const [rrnBack, setRrnBack]     = useState("");
+  const [issueDate, setIssueDate] = useState("");
+  const [phase, setPhase]         = useState<IdCardPhase>({ kind: "idle" });
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const stopPolling = useCallback(() => {
+    if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
+  }, []);
+
+  useEffect(() => () => stopPolling(), [stopPolling]);
+
+  const handleReset = useCallback(() => {
+    stopPolling();
+    setPhase({ kind: "idle" });
+  }, [stopPolling]);
+
+  const startVerify = useCallback(async () => {
+    const authHeaders = getAuthHeaders();
+    if (!authHeaders) return;
+    stopPolling();
+    setPhase({ kind: "requesting" });
+
+    try {
+      const res = await fetch(`${getBaseUrl()}/v1/verify/id-card/request`, {
+        method: "POST",
+        headers: { ...authHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ name, rrnFront, rrnBack, issueDate }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: res.statusText })) as Record<string, string>;
+        throw new Error(err.error ?? res.statusText);
+      }
+      const data = await res.json() as { sessionId: string; expiresAt: string };
+      const expiresAt = new Date(data.expiresAt);
+
+      setPhase({ kind: "polling", sessionId: data.sessionId, expiresAt, step: "처리 중..." });
+
+      pollRef.current = setInterval(async () => {
+        try {
+          const authH = getAuthHeaders();
+          if (!authH) return;
+          const statusRes = await fetch(`${getBaseUrl()}/v1/verify/id-card/status/${data.sessionId}`, {
+            headers: authH,
+          });
+          if (!statusRes.ok) return;
+          const status = await statusRes.json() as {
+            status: string; step?: string; name?: string;
+            message?: string; error?: string; verifiedAt?: string;
+          };
+          const effectiveStatus =
+            status.status === "pending" && new Date() > expiresAt ? "expired" : status.status;
+
+          if (effectiveStatus === "verified") {
+            stopPolling();
+            setPhase({
+              kind: "verified",
+              name: status.name ?? name,
+              message: status.message ?? "진위확인 완료",
+              verifiedAt: status.verifiedAt ?? null,
+            });
+          } else if (effectiveStatus === "failed") {
+            stopPolling();
+            setPhase({ kind: "failed", error: status.error ?? status.message ?? "인증 실패" });
+          } else if (effectiveStatus === "expired") {
+            stopPolling();
+            setPhase({ kind: "expired" });
+          } else {
+            setPhase((prev) =>
+              prev.kind === "polling" ? { ...prev, step: status.step ?? "처리 중..." } : prev,
+            );
+          }
+        } catch { /* transient */ }
+      }, 3000);
+    } catch (err: unknown) {
+      setPhase({ kind: "error", message: err instanceof Error ? err.message : "알 수 없는 오류" });
+    }
+  }, [name, rrnFront, rrnBack, issueDate, getAuthHeaders, stopPolling]);
+
+  const canSubmit = name.length >= 2 && rrnFront.length === 6 && rrnBack.length === 7 && issueDate.length === 8;
+  const isBusy    = phase.kind === "requesting" || phase.kind === "polling";
+
+  return (
+    <div className="space-y-5">
+      {(phase.kind === "idle" || phase.kind === "error") && (
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-muted-foreground">성명</p>
+              <Input
+                placeholder="홍길동"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                maxLength={20}
+                disabled={isBusy}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-muted-foreground">발급일자 (YYYYMMDD)</p>
+              <Input
+                placeholder="20090409"
+                value={issueDate}
+                onChange={(e) => setIssueDate(e.target.value.replace(/\D/g, "").slice(0, 8))}
+                maxLength={8}
+                className="font-mono"
+                disabled={isBusy}
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <p className="text-xs font-medium text-muted-foreground">주민등록번호</p>
+            <div className="flex items-center gap-2">
+              <Input
+                placeholder="760201"
+                value={rrnFront}
+                onChange={(e) => setRrnFront(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                maxLength={6}
+                className="font-mono text-center"
+                disabled={isBusy}
+              />
+              <span className="text-muted-foreground font-bold shrink-0">―</span>
+              <Input
+                placeholder="1●●●●●●"
+                value={rrnBack}
+                onChange={(e) => setRrnBack(e.target.value.replace(/\D/g, "").slice(0, 7))}
+                maxLength={7}
+                type="password"
+                className="font-mono text-center"
+                disabled={isBusy}
+              />
+            </div>
+          </div>
+
+          {phase.kind === "error" && (
+            <p className="text-sm text-destructive">{phase.message}</p>
+          )}
+
+          <Button
+            onClick={() => void startVerify()}
+            disabled={!canSubmit || !getAuthHeaders() || isBusy}
+            className="w-full gap-2"
+          >
+            <CreditCard className="h-4 w-4" />진위확인 시작
+          </Button>
+        </div>
+      )}
+
+      {phase.kind === "requesting" && (
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin" />요청 중...
+        </div>
+      )}
+
+      {phase.kind === "polling" && (
+        <div className="rounded-lg border border-border bg-muted/30 p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <Clock className="h-4 w-4 text-muted-foreground" />
+            <span className="text-sm font-medium">확인 중</span>
+            <span className="ml-auto text-xs text-muted-foreground">
+              {Math.max(0, Math.round((phase.expiresAt.getTime() - Date.now()) / 1000))}초 남음
+            </span>
+          </div>
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Loader2 className="h-3 w-3 animate-spin shrink-0" />
+            {phase.step}
+          </div>
+        </div>
+      )}
+
+      {phase.kind === "verified" && (
+        <div className="rounded-lg border border-green-500/30 bg-green-500/5 p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 text-green-500" />
+            <span className="text-sm font-medium text-green-700 dark:text-green-400">진위확인 완료</span>
+          </div>
+          <div className="space-y-1 text-sm">
+            <p><span className="text-muted-foreground">성명:</span> <span className="font-medium">{phase.name}</span></p>
+            <p><span className="text-muted-foreground">결과:</span> <span className="text-green-600 dark:text-green-400 font-medium">{phase.message}</span></p>
+            {phase.verifiedAt && (
+              <p><span className="text-muted-foreground">확인 시각:</span>{" "}
+                <span className="font-mono">{new Date(phase.verifiedAt).toLocaleTimeString("ko-KR")}</span>
+              </p>
+            )}
+          </div>
+          <Button variant="outline" size="sm" onClick={handleReset} className="gap-1.5">
+            <RefreshCw className="h-3.5 w-3.5" />다시 테스트
+          </Button>
+        </div>
+      )}
+
+      {phase.kind === "failed" && (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <XCircle className="h-4 w-4 text-destructive" />
+            <span className="text-sm font-medium text-destructive">진위확인 실패</span>
+          </div>
+          <p className="text-sm text-muted-foreground">{phase.error}</p>
+          <Button variant="outline" size="sm" onClick={handleReset} className="gap-1.5">
+            <RefreshCw className="h-3.5 w-3.5" />다시 시도
+          </Button>
+        </div>
+      )}
+
+      {phase.kind === "expired" && (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <Clock className="h-4 w-4 text-destructive" />
+            <span className="text-sm font-medium text-destructive">세션 만료</span>
+          </div>
+          <p className="text-sm text-muted-foreground">세션이 만료되었습니다. 다시 시도해 주세요.</p>
+          <Button variant="outline" size="sm" onClick={handleReset} className="gap-1.5">
+            <RefreshCw className="h-3.5 w-3.5" />다시 시도
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // VerifyTestSection — 통신사 + SMS + 이메일 탭
 // ---------------------------------------------------------------------------
 export function VerifyTestSection({ apiKeys }: { apiKeys: ApiKey[] }) {
@@ -1779,9 +2019,10 @@ export function VerifyTestSection({ apiKeys }: { apiKeys: ApiKey[] }) {
   }, [isAdmin, manualKey]);
 
   const TABS: { id: VerifyMethod; label: string; icon: React.ReactNode }[] = [
-    { id: "carrier", label: "통신사 인증", icon: <Smartphone className="h-4 w-4" /> },
-    { id: "sms",     label: "SMS 인증",   icon: <MessageSquare className="h-4 w-4" /> },
-    { id: "email",   label: "핸드폰번호인증(메일)", icon: <Mail className="h-4 w-4" /> },
+    { id: "carrier",  label: "통신사 인증",         icon: <Smartphone className="h-4 w-4" /> },
+    { id: "sms",      label: "SMS 인증",            icon: <MessageSquare className="h-4 w-4" /> },
+    { id: "email",    label: "핸드폰번호인증(메일)", icon: <Mail className="h-4 w-4" /> },
+    { id: "id-card",  label: "주민등록증 확인",      icon: <CreditCard className="h-4 w-4" /> },
   ];
 
   return (
@@ -1860,19 +2101,21 @@ export function VerifyTestSection({ apiKeys }: { apiKeys: ApiKey[] }) {
             onKeyChange={setSelectedKeyId}
             getAuthHeaders={getAuthHeaders}
           />
-        ) : (
+        ) : method === "email" ? (
           <EmailTestPanel
             apiKeys={apiKeys}
             selectedKeyId={selectedKeyId}
             onKeyChange={setSelectedKeyId}
             getAuthHeaders={getAuthHeaders}
           />
+        ) : (
+          <IdCardTestPanel getAuthHeaders={getAuthHeaders} />
         )}
       </div>
 
       <div className="border-t border-border pt-4">
         <p className="text-xs text-muted-foreground">
-          통신사 인증은 쿼터에서 차감됩니다. SMS·이메일 인증은 차감되지 않습니다.
+          통신사 인증은 쿼터에서 차감됩니다. SMS·이메일·주민등록증 인증은 차감되지 않습니다.
         </p>
       </div>
     </div>

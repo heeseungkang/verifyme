@@ -26,6 +26,7 @@ import { homedir } from "os";
 import { type BrowserContext, type Page, type FrameLocator } from "playwright";
 import { logger } from "./logger";
 import { browserPool } from "./browser-pool";
+import { backupProfileToStorage } from "./profile-storage";
 
 const GOVKR_URL = "https://www.gov.kr/main?a=AA090UserJuminIsCertApp&img=031#noaction";
 const NAV_TIMEOUT  = 45_000;
@@ -38,7 +39,7 @@ const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
 
 const CAPTCHA_PROMPT = "이 보안문자 이미지에서 숫자만 읽어 주세요. 숫자만 그대로 답하고 다른 설명은 하지 마세요.";
 
-function getProfileDir(): string {
+export function getProfileDir(): string {
   return process.env.FINAUTH_PROFILE_DIR ?? join(homedir(), "govkr-finauth");
 }
 
@@ -364,6 +365,11 @@ export async function setupConfirm(smsOtp: string): Promise<void> {
     await page.waitForTimeout(2_000);
 
     logger.info({ profileDir: getProfileDir() }, "금융인증서 setup 완료 — 프로필 저장됨");
+
+    // Object Storage에 백업 (컨테이너 재시작 대비)
+    backupProfileToStorage(getProfileDir()).catch((e) => {
+      logger.error({ err: String(e) }, "금융인증서 프로필 Object Storage 백업 실패");
+    });
   } finally {
     await context.close().catch(() => {});
     _setupSession = null;
