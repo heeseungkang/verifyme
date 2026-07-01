@@ -101,14 +101,15 @@ async function getCertFrame(page: Page): Promise<FrameLocator> {
     ];
     for (const inner of innerCandidates) {
       try {
-        // 내부 frame에 버튼이 존재하면 올바른 frame으로 판단
-        await inner.getByRole("button").first().waitFor({ timeout: 3_000 });
+        // 내부 frame에 input 또는 button이 존재하면 올바른 frame으로 판단
+        // (전화번호 입력 화면은 input만, PIN 키패드 화면은 button만 있을 수 있음)
+        await inner.locator("input, button").first().waitFor({ timeout: 3_000 });
         return inner;
       } catch { /* try next */ }
     }
-    // outer frame 자체에 버튼이 있는 경우 (중첩 없음)
+    // outer frame 자체에 input/button이 있는 경우 (중첩 없음)
     try {
-      await outer.getByRole("button").first().waitFor({ timeout: 3_000 });
+      await outer.locator("input, button").first().waitFor({ timeout: 3_000 });
       return outer;
     } catch { /* try next */ }
   }
