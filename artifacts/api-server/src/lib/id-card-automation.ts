@@ -37,6 +37,12 @@ const MAX_CAPTCHA_TRIES = 6;
 const GROQ_URL   = "https://api.groq.com/openai/v1/chat/completions";
 const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
 const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
+/** Cloudflare Workers AI — 계정 ID는 런타임에 env에서 읽음 */
+function cfAiUrl(model: string): string {
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+  if (!accountId) throw new Error("CLOUDFLARE_ACCOUNT_ID 미설정");
+  return `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`;
+}
 
 const CAPTCHA_PROMPT = "이 보안문자 이미지에서 숫자만 읽어 주세요. 숫자만 그대로 답하고 다른 설명은 하지 마세요.";
 
@@ -278,15 +284,45 @@ async function getKeypadPositionsFromGroq(imgBuf: Buffer): Promise<DigitPosition
       max_tokens: 500, temperature: 0.05,
     }),
   });
-  if (!resp.ok) throw new Error(`Groq ${resp.status}`);
+  if (!resp.ok) throw new Error(`Groq ${resp.status}: ${await resp.text().catch(() => "")}`);
   const data = await resp.json() as { choices: Array<{ message: { content: string } }> };
   return parseDigitPositions(data.choices[0]?.message?.content ?? "");
 }
 
-/** 키패드 스크린샷 → AI OCR → {digit→position} 맵 반환 */
+async function getKeypadPositionsFromCloudflare(imgBuf: Buffer): Promise<DigitPosition[]> {
+  const apiToken = process.env.CLOUDFLARE_API_TOKEN;
+  if (!apiToken) throw new Error("CLOUDFLARE_API_TOKEN 미설정");
+  const b64 = imgBuf.toString("base64");
+  // Cloudflare Workers AI — llama-3.2-11b-vision (OpenAI-호환 포맷)
+  const url = cfAiUrl("@cf/meta/llama-3.2-11b-vision-instruct");
+  const resp = await fetch(url, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      messages: [{ role: "user", content: [
+        { type: "image_url", image_url: { url: `data:image/png;base64,${b64}` } },
+        { type: "text", text: KEYPAD_OCR_PROMPT },
+      ]}],
+      max_tokens: 500,
+    }),
+  });
+  if (!resp.ok) throw new Error(`Cloudflare AI ${resp.status}: ${await resp.text().catch(() => "")}`);
+  const data = await resp.json() as { result?: { response?: string }; choices?: Array<{ message: { content: string } }> };
+  // Cloudflare는 result.response 또는 OpenAI 호환 choices 중 하나를 반환
+  const text = data.result?.response ?? data.choices?.[0]?.message?.content ?? "";
+  return parseDigitPositions(text);
+}
+
+/** 키패드 스크린샷 → AI OCR → {digit→position} 맵 반환
+ *  우선순위: Groq(속도) → Gemini(정확도) → Cloudflare(상시 가용) → OpenAI(최종)
+ */
 async function getKeypadPositionMap(imgBuf: Buffer): Promise<Map<string, DigitPosition>> {
-  // Gemini → OpenAI → Groq 순으로 시도
-  const fns = [getKeypadPositionsFromGemini, getKeypadPositionsFromOpenAI, getKeypadPositionsFromGroq];
+  const fns = [
+    getKeypadPositionsFromGroq,     // 가장 빠름
+    getKeypadPositionsFromGemini,   // 가장 정확
+    getKeypadPositionsFromCloudflare, // API 토큰 상시 가용
+    getKeypadPositionsFromOpenAI,   // 최종 폴백
+  ];
   let lastErr: unknown;
   for (const fn of fns) {
     try {
@@ -380,7 +416,7 @@ async function enterPinViaOcrKeypad(
 // ---------------------------------------------------------------------------
 // 캡차 해결 (Groq → Gemini → OpenAI)
 // ---------------------------------------------------------------------------
-type CaptchaSolver = "groq" | "gemini" | "openai";
+type CaptchaSolver = "groq" | "gemini" | "cloudflare" | "openai";
 
 async function solveCaptchaWithGroq(imgBuf: Buffer): Promise<string> {
   const apiKey = process.env.GROQ_API_KEY;
@@ -425,6 +461,28 @@ async function solveCaptchaWithGemini(imgBuf: Buffer): Promise<string> {
   return (data.candidates?.[0]?.content?.parts?.[0]?.text ?? "").trim().replace(/\D/g, "");
 }
 
+async function solveCaptchaWithCloudflare(imgBuf: Buffer): Promise<string> {
+  const apiToken = process.env.CLOUDFLARE_API_TOKEN;
+  if (!apiToken) throw new IdCardError("CLOUDFLARE_API_TOKEN 미설정", "CAPTCHA_FAILED");
+  const b64 = imgBuf.toString("base64");
+  const url = cfAiUrl("@cf/meta/llama-3.2-11b-vision-instruct");
+  const resp = await fetch(url, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      messages: [{ role: "user", content: [
+        { type: "image_url", image_url: { url: `data:image/png;base64,${b64}` } },
+        { type: "text", text: CAPTCHA_PROMPT },
+      ]}],
+      max_tokens: 20,
+    }),
+  });
+  if (!resp.ok) throw new IdCardError(`Cloudflare AI ${resp.status}`, "CAPTCHA_FAILED");
+  const data = (await resp.json()) as { result?: { response?: string }; choices?: Array<{ message: { content: string } }> };
+  const text = data.result?.response ?? data.choices?.[0]?.message?.content ?? "";
+  return text.trim().replace(/\D/g, "");
+}
+
 async function solveCaptchaWithOpenAI(imgBuf: Buffer): Promise<string> {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) throw new IdCardError("OPENAI_API_KEY 미설정", "CAPTCHA_FAILED");
@@ -446,14 +504,19 @@ async function solveCaptchaWithOpenAI(imgBuf: Buffer): Promise<string> {
   return (data.choices[0]?.message?.content ?? "").trim().replace(/\D/g, "");
 }
 
+/** 캡차 해결 — 우선순위: Groq(빠름) → Cloudflare(상시 가용) → Gemini → OpenAI */
 async function solveCaptcha(imgBuf: Buffer, solver: CaptchaSolver): Promise<string> {
-  if (solver === "gemini") return solveCaptchaWithGemini(imgBuf);
-  if (solver === "openai") return solveCaptchaWithOpenAI(imgBuf);
+  if (solver === "gemini")     return solveCaptchaWithGemini(imgBuf);
+  if (solver === "cloudflare") return solveCaptchaWithCloudflare(imgBuf);
+  if (solver === "openai")     return solveCaptchaWithOpenAI(imgBuf);
   return solveCaptchaWithGroq(imgBuf);
 }
 
 function nextSolver(s: CaptchaSolver): CaptchaSolver {
-  return s === "groq" ? "gemini" : s === "gemini" ? "openai" : "groq";
+  if (s === "groq")       return "cloudflare";
+  if (s === "cloudflare") return "gemini";
+  if (s === "gemini")     return "openai";
+  return "groq";
 }
 
 async function screenshotCaptcha(page: Page): Promise<Buffer> {
