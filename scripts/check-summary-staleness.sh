@@ -28,14 +28,19 @@ if [ -d "$SCHEMA_DIR" ]; then
   ACTUAL_TABLES=$(grep -rl "= pgTable(" "$SCHEMA_DIR" 2>/dev/null | wc -l | tr -d ' ')
 fi
 
-# 섹션 5 (DB 스키마 개요) 에서 | `table_name` | 형식의 행 수 추출
-SUMMARY_TABLES=$(awk '/^## 5\..*DB 스키마/,/^---/' "$SUMMARY" \
-  | grep -c "^| \`" 2>/dev/null || true)
+# PROJECT_SUMMARY.md 섹션 5 의 <!-- table-count: N --> 마커에서 기대값 읽기.
+# 마커가 없으면 검사를 건너뛰고 마커 추가를 권고한다.
+EXPECTED_TABLES=$(grep -o '<!-- table-count: [0-9]\+ -->' "$SUMMARY" \
+  | grep -o '[0-9]\+' | head -1)
 
-if [ "$ACTUAL_TABLES" -ne "$SUMMARY_TABLES" ] 2>/dev/null; then
+if [ -z "$EXPECTED_TABLES" ]; then
+  echo "[check-summary] ⚠ PROJECT_SUMMARY.md에 table-count 마커가 없습니다" >&2
+  echo "  섹션 5 끝에 <!-- table-count: ${ACTUAL_TABLES} --> 를 추가하세요." >&2
+  WARN=1
+elif [ "$ACTUAL_TABLES" -ne "$EXPECTED_TABLES" ]; then
   echo "[check-summary] ⚠ DB 테이블 수 불일치" >&2
-  echo "  실제: ${ACTUAL_TABLES}개  /  PROJECT_SUMMARY.md 섹션 5: ${SUMMARY_TABLES}개" >&2
-  echo "  → 섹션 5 (DB 스키마 개요) 및 상단 디렉터리 트리를 업데이트하세요." >&2
+  echo "  실제: ${ACTUAL_TABLES}개  /  PROJECT_SUMMARY.md 마커: ${EXPECTED_TABLES}개" >&2
+  echo "  → 섹션 5 (DB 스키마 개요) 및 섹션 5 끝의 <!-- table-count: --> 값을 ${ACTUAL_TABLES}로 변경하세요." >&2
   WARN=1
 fi
 

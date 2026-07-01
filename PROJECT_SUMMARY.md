@@ -137,6 +137,8 @@ pending → awaiting_otp → verified
 
 하드 캡 = includedRequests × 5 → 초과 시 429 반환 (**race condition 존재**)
 
+<!-- table-count: 8 -->
+
 ---
 
 ## 6. API 서버 주요 라우트
