@@ -5,3 +5,9 @@ compatibility_date = "2024-09-23"
 routes = [
   { pattern = "api.verify.me.kr", custom_domain = true }
 ]
+
+# Remix 후 반드시 아래 값을 실제 Replit dev 도메인으로 교체하거나
+# `wrangler secret put UPSTREAM_URL` 명령으로 시크릿으로 주입하세요.
+# 예: https://<repl-id>-00-<suffix>.<region>.replit.dev
+[vars]
+UPSTREAM_URL = ""

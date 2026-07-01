@@ -24,6 +24,11 @@
 | `SOCKS5_PROXY_URL` | 통신사 우회 프록시 (`socks5://user:pass@host:port`) | 상황별 |
 | `SSH_GATEWAY_KEY_B64` | SSH 터널용 개인키 (base64 인코딩) | 상황별 |
 | `LOG_LEVEL` | 로그 레벨 (기본 `info`) | 선택 |
+| `SSH_TUNNEL_HOST` | SSH 터널 게이트웨이 호스트 (필수 — 미설정 시 터널 비활성) | 상황별 |
+| `SSH_TUNNEL_PORT` | SSH 터널 게이트웨이 포트 (기본값: `22`) | 상황별 |
+| `WEBHOOK_BASE_URL` | Android APK 빌드 시 기본 webhook origin (build-apk.sh 전용, 기본값: `https://api.verify.me.kr`) | 선택 |
+| `EXPO_PUBLIC_API_BASE_URL` | SMS Receiver Expo 앱 기본 서버 URL (기본값: `https://api.verify.me.kr`) | 선택 |
+| `UPSTREAM_URL` | api-proxy Cloudflare Worker가 포워딩할 Replit dev 도메인 origin | Workers 사용 시 필수 |
 
 ## Stack
 

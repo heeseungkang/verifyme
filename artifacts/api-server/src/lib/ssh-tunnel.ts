@@ -26,8 +26,10 @@ import path from "path";
 import net from "net";
 import { logger } from "./logger";
 
-const HOST = process.env.SSH_TUNNEL_HOST || "210.87.223.254";
-const PORT = process.env.SSH_TUNNEL_PORT || "65122";
+// SSH_TUNNEL_HOST / SSH_TUNNEL_PORT 는 반드시 환경변수로 주입해야 합니다.
+// 이전 게이트웨이 정보는 replit.md "필수 환경변수" 표 주석 또는 운영 문서를 참고하세요.
+const HOST = process.env.SSH_TUNNEL_HOST || "";
+const PORT = process.env.SSH_TUNNEL_PORT || "22";
 const USER = process.env.SSH_TUNNEL_USER || "gateway";
 // DOTNAME_GATEWAY_SSH_KEY: raw PEM (single-line or multi-line)
 // SSH_GATEWAY_KEY_B64: base64-encoded PEM (Replit secret 저장 방식)

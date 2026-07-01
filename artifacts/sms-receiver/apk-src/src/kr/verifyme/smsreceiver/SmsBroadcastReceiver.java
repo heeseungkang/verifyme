@@ -26,6 +26,10 @@ public class SmsBroadcastReceiver extends BroadcastReceiver {
     private static final String PREFS  = "sms_receiver_prefs";
     private static final ExecutorService executor = Executors.newSingleThreadExecutor();
 
+    // 기본 webhook URL — build-apk.sh 실행 시 WEBHOOK_BASE_URL 환경변수로 교체됩니다.
+    // Remix 후 build-apk.sh를 통해 빌드하면 이 값이 자동으로 치환됩니다.
+    private static final String DEFAULT_WEBHOOK_BASE_URL = "https://api.verify.me.kr";
+
     @Override
     public void onReceive(Context context, Intent intent) {
         final String action = intent.getAction();
@@ -45,7 +49,7 @@ public class SmsBroadcastReceiver extends BroadcastReceiver {
 
         String webhookUrl = prefs.getString("webhook_url", "");
         if (webhookUrl.isEmpty()) {
-            webhookUrl = "https://api.verify.me.kr/api/v1/sms/webhook";
+            webhookUrl = DEFAULT_WEBHOOK_BASE_URL + "/api/v1/sms/webhook";
             prefs.edit()
                 .putString("webhook_url", webhookUrl)
                 .putString("webhook_secret", "")

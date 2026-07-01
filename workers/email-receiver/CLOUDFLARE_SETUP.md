@@ -47,6 +47,24 @@ Cloudflare 대시보드에서 기존 토큰에 권한을 추가하거나 새 토
 
 ---
 
+## ⚠️ Remix 후 필수: INBOUND_SECRET 설정
+
+`wrangler.toml`의 `INBOUND_SECRET`은 보안상 빈 값으로 관리됩니다.
+배포 전 반드시 아래 명령으로 시크릿을 주입하세요:
+
+```bash
+# 프로덕션 환경
+wrangler secret put INBOUND_SECRET --env production
+# 입력 프롬프트에 openssl rand -hex 32 로 생성한 랜덤 값을 붙여넣기
+
+# 로컬 개발 환경
+wrangler secret put INBOUND_SECRET --env development
+```
+
+백엔드 서버의 `EMAIL_INBOUND_SECRET` 환경변수 값과 **반드시 동일**해야 합니다.
+
+---
+
 ## 📌 2단계: Email Routing 활성화 (대시보드 수동 설정)
 
 API 권한 없이 대시보드에서 직접 설정하는 방법입니다.

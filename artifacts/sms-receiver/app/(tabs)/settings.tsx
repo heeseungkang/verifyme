@@ -16,7 +16,8 @@ import { useColors } from "@/hooks/useColors";
 import { useApp } from "@/context/AppContext";
 import { setFullConfig, isAvailable as isSmsNativeAvailable } from "../../modules/SmsReceiver";
 
-const DEFAULT_WEBHOOK_URL = "https://verifyme-kr.replit.app/api/v1/sms/webhook";
+const _API_BASE = (process.env.EXPO_PUBLIC_API_BASE_URL || "https://api.verify.me.kr").replace(/\/$/, "");
+const DEFAULT_WEBHOOK_URL = `${_API_BASE}/api/v1/sms/webhook`;
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   const colors = useColors();

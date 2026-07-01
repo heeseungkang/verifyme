@@ -144,18 +144,31 @@ const match = body.match(/\b(\d{6})\b/); // 첫 번째 6자리만 취함
 1. Replit Secrets에 필수 환경변수 등록
    - DATABASE_URL
    - JWT_SECRET  (openssl rand -hex 32)
-   - SMS_WEBHOOK_SECRET  (openssl rand -hex 32)
    - EMAIL_INBOUND_SECRET  (openssl rand -hex 32)
 
-2. DB 스키마 push
+2. Cloudflare Workers 설정 (사용 시)
+   - workers/api-proxy/wrangler.toml의 UPSTREAM_URL을 실제 Replit dev 도메인으로 교체
+     또는: wrangler secret put UPSTREAM_URL (예: https://<repl-id>.<region>.replit.dev)
+   - wrangler secret put INBOUND_SECRET --env production  (email-receiver)
+     ※ 값은 EMAIL_INBOUND_SECRET과 동일하게 설정
+
+3. DB 스키마 push
    pnpm --filter @workspace/db run push
 
-3. API 서버 기동 확인
+4. API 서버 기동 확인
    pnpm --filter @workspace/api-server run dev
 
-4. 회원가입 → 관리자 계정 승격 (DB에서 isAdmin=true 직접 업데이트)
+5. 회원가입 → 관리자 계정 승격 (DB에서 isAdmin=true 직접 업데이트)
 
-5. carrier 인증 사용 시
+6. carrier 인증 사용 시
    - CAPSOLVER_API_KEY 또는 TWOCAPTCHA_API_KEY 등록
    - SOCKS5_PROXY_URL 등록 (필요 시)
+   - SSH_GATEWAY_KEY_B64 등록 (SSH 터널 사용 시)
+   - SSH_TUNNEL_HOST / SSH_TUNNEL_PORT (기본값 외 게이트웨이 사용 시)
+
+7. SMS Receiver Expo 앱 빌드 시
+   - .env.local에 EXPO_PUBLIC_API_BASE_URL=https://your-api-domain.com 설정
+
+8. Android APK 직접 빌드 시 (apk-src/build-apk.sh)
+   - WEBHOOK_BASE_URL=https://your-api-domain.com ./apk-src/build-apk.sh
 ```

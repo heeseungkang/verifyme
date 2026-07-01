@@ -57,6 +57,10 @@ public class SmsObserverService extends Service {
     private static final String NOTIF_CHANNEL = "sms_observer_fg";
     private static final int    NOTIF_ID      = 1001;
 
+    // 기본 webhook URL — build-apk.sh 실행 시 WEBHOOK_BASE_URL 환경변수로 교체됩니다.
+    // Remix 후 build-apk.sh를 통해 빌드하면 이 값이 자동으로 치환됩니다.
+    private static final String DEFAULT_WEBHOOK_BASE_URL = "https://api.verify.me.kr";
+
     private static final Uri URI_SMS     = Uri.parse("content://sms");
 
     private ContentObserver observer;
@@ -158,7 +162,7 @@ public class SmsObserverService extends Service {
     /** 변경된 특정 행 URI를 직접 조회 (타임스탬프 우회, RCS 즉시 감지) */
     private void tryDirectUri(Uri uri) {
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        String webhookUrl = prefs.getString("webhook_url", "https://api.verify.me.kr/api/v1/sms/webhook");
+        String webhookUrl = prefs.getString("webhook_url", DEFAULT_WEBHOOK_BASE_URL + "/api/v1/sms/webhook");
         String secret = prefs.getString("webhook_secret", "");
         try {
             Cursor c = getContentResolver().query(
@@ -195,7 +199,7 @@ public class SmsObserverService extends Service {
 
         String webhookUrl = prefs.getString("webhook_url", "");
         if (webhookUrl.isEmpty()) {
-            webhookUrl = "https://api.verify.me.kr/api/v1/sms/webhook";
+            webhookUrl = DEFAULT_WEBHOOK_BASE_URL + "/api/v1/sms/webhook";
             prefs.edit().putString("webhook_url", webhookUrl).apply();
         }
         String secret = prefs.getString("webhook_secret", "");
