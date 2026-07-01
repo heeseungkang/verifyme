@@ -148,6 +148,9 @@ const LAUNCH_ARGS = [
   // Hide Chromium automation fingerprint so sites treat us as a normal Chrome browser
   "--disable-blink-features=AutomationControlled",
   "--disable-infobars",
+  // 금융인증서(YESKEY) SDK는 window.open() 팝업 또는 동적 iframe을 통해 UI를 로드한다.
+  // Chromium 기본 팝업 차단이 활성화되면 SDK가 sdk-ver-check 이후 silently 멈춘다.
+  "--disable-popup-blocking",
   // WebRTC IP 누출 차단 — SOCKS5/SSH 프록시 사용 시 WebRTC peer connection이
   // 프록시를 우회해 실제 서버 IP를 노출할 수 있음. reCAPTCHA Enterprise가 이를
   // 탐지해 datacenter IP로 판정 → 낮은 점수. non-proxied UDP를 비활성화한다.
@@ -248,7 +251,7 @@ class BrowserPool {
 
     const context = await browser.newContext({
       userAgent:
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.6367.207 Safari/537.36",
       locale: "ko-KR",
       timezoneId: "Asia/Seoul",
       viewport: { width: 1280, height: 800 },
@@ -306,13 +309,23 @@ class BrowserPool {
    * 금융인증서 전용: 영구 프로필 디렉터리로 launchPersistentContext를 연다.
    * 브라우저 세션 데이터(localStorage/IndexedDB/쿠키)가 userDataDir에 저장되어
    * 재시작해도 금융인증서 로그인 상태가 유지된다.
-   * 프록시는 사용하지 않는다 (gov.kr 직접 연결).
+   * gov.kr은 한국 IP가 필요하므로 SOCKS5 프록시를 통해 접속한다.
    */
   async newPersistentPage(
     userDataDir: string,
   ): Promise<{ page: Page; context: BrowserContext }> {
     await ensureXvfb();
     const headless = !process.env.DISPLAY;
+
+    // 프록시 풀 초기화 후 랜덤 SOCKS5 선택
+    await initLocalProxies();
+    const proxyConfig = getRandomLocalProxy();
+    if (proxyConfig) {
+      logger.info({ server: proxyConfig.server, bypass: PROXY_BYPASS }, "Persistent context: using SOCKS5 proxy for gov.kr");
+    } else {
+      logger.warn("Persistent context: no SOCKS5 proxy available — direct connection to gov.kr");
+    }
+
     logger.info({ userDataDir, headless }, "Launching persistent Chromium context");
 
     const context = await chromium.launchPersistentContext(userDataDir, {
@@ -320,11 +333,12 @@ class BrowserPool {
       headless,
       args: LAUNCH_ARGS,
       userAgent:
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.6367.207 Safari/537.36",
       locale:          "ko-KR",
       timezoneId:      "Asia/Seoul",
       viewport:        { width: 1280, height: 800 },
       ignoreHTTPSErrors: true,
+      ...(proxyConfig ? { proxy: { ...proxyConfig, bypass: PROXY_BYPASS } } : {}),
     });
 
     await context.addInitScript(() => {

@@ -23,7 +23,7 @@
 import { mkdirSync, existsSync } from "fs";
 import { join } from "path";
 import { homedir } from "os";
-import { type BrowserContext, type Page, type FrameLocator } from "playwright";
+import { type BrowserContext, type Page, type Frame, type FrameLocator } from "playwright";
 import { logger } from "./logger";
 import { browserPool } from "./browser-pool";
 import { backupProfileToStorage } from "./profile-storage";
@@ -75,17 +75,89 @@ async function openPersistentPage(): Promise<{ page: Page; context: BrowserConte
 }
 
 // ---------------------------------------------------------------------------
-// Iframe helpers — 금융인증서 UI는 iFrame ↳ iFrame 구조
+// Iframe helpers — 금융인증서 UI는 YESKEY 동적 iframe (4user.yeskey.or.kr)
 // ---------------------------------------------------------------------------
+
+/** getCertFrame 반환 타입 — Frame(URL 직접 탐색) 또는 FrameLocator(CSS 폴백) */
+type CertFrame = Frame | FrameLocator;
+
 /**
  * 금융인증서 내부 frame을 찾는다.
- * gov.kr 페이지에서 "금융인증서" 클릭 후 나타나는 iframe 두 개를 순서대로 통과한다.
- * 실제 iframe title은 한글이나 Playwright 레코더가 깨지는 경우가 있으므로
- * 위치(nth) 기반으로 탐색한 뒤 내부 버튼 존재 여부로 검증한다.
+ *
+ * --disable-popup-blocking 플래그 필수: YESKEY SDK는 개인용 클릭 후
+ * 4user.yeskey.or.kr/fincert/web/v1/fincert.html 을 동적 iframe으로 로드한다.
+ *
+ * YESKEY SDK 동작 방식:
+ *   - 신규 세션: 개인용 클릭 후 새 URL(타임스탬프 포함)로 frame 생성
+ *   - 기존 세션 재사용: 이전 타임스탬프 URL의 frame 콘텐츠가 재로드되어 phone 입력 화면으로 전환
+ *     (auto-connect 실패 [200005] 이후 frame 자체는 그대로, 콘텐츠만 갱신)
+ *
+ * 탐색 전략:
+ *   1단계 (0~10s): preClickFrameUrls에 없는 신규 YESKEY 개인 frame 탐색
+ *   2단계 (10~30s): 기존 YESKEY 개인 frame(/corp/ 제외) 중 visible input/button 보유 frame 탐색
+ *   3단계: CSS selector FrameLocator 폴백
  */
-async function getCertFrame(page: Page): Promise<FrameLocator> {
-  // 외부 iframe (금융인증서 팝업)
+async function getCertFrame(page: Page, preClickFrameUrls?: Set<string>): Promise<CertFrame> {
+  const POLL_INTERVAL = 600;
+
+  /** 개인용 YESKEY frame인지 판별 — corp 제외 */
+  const isPersonalYeskey = (url: string) =>
+    url.includes("yeskey.or.kr") &&
+    url.includes("fincert") &&
+    !url.includes("/corp/");
+
+  // ── 1단계: 신규 frame 탐색 (최대 10초) ────────────────────────────
+  {
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      const newFrame = page.frames().find((f) => {
+        const url = f.url();
+        return isPersonalYeskey(url) && !(preClickFrameUrls?.has(url) ?? false);
+      });
+      if (newFrame) {
+        logger.info({ url: newFrame.url() }, "금융인증서 frame 발견 (신규 URL)");
+        return newFrame;
+      }
+      await page.waitForTimeout(POLL_INTERVAL);
+    }
+  }
+
+  logger.info("신규 YESKEY frame 없음 — 기존 personal frame 재활용 탐색 (최대 20초)");
+
+  // ── 2단계: 기존 YESKEY 개인 frame 중 UI가 준비된 것 탐색 (최대 20초) ──
+  // [200005] auto-connect 실패 후 frame 콘텐츠가 phone 입력 화면으로 갱신됨
+  {
+    const deadline = Date.now() + 20_000;
+    while (Date.now() < deadline) {
+      const existingFrames = page.frames().filter((f) => isPersonalYeskey(f.url()));
+      for (const f of existingFrames) {
+        try {
+          // visible input(phone/비밀번호) 또는 visible button이 있으면 준비 완료
+          const hasUi = await f.evaluate(() => {
+            const inputs = Array.from(document.querySelectorAll("input")).filter(
+              (el) => el.type !== "hidden" && (el as HTMLElement).offsetParent !== null,
+            );
+            const buttons = Array.from(document.querySelectorAll("button")).filter(
+              (el) => (el as HTMLElement).offsetParent !== null,
+            );
+            return inputs.length + buttons.length;
+          });
+          if (hasUi > 0) {
+            logger.info({ url: f.url(), uiCount: hasUi }, "금융인증서 frame 발견 (기존 frame 재활용)");
+            return f;
+          }
+        } catch { /* frame not yet accessible */ }
+      }
+      await page.waitForTimeout(POLL_INTERVAL);
+    }
+  }
+
+  logger.warn("YESKEY frame URL 탐색 실패 — CSS selector 폴백 시도");
+
+  // ── 3단계: CSS selector 기반 FrameLocator 폴백 ─────────────────────
   const outerCandidates = [
+    page.frameLocator('iframe[src*="yeskey"]').first(),
+    page.frameLocator('iframe[src*="fincert"]').first(),
     page.frameLocator('iframe[title*="인증"]').first(),
     page.frameLocator('iframe[src*="nfid"]').first(),
     page.frameLocator('iframe[src*="cert"]').first(),
@@ -93,21 +165,18 @@ async function getCertFrame(page: Page): Promise<FrameLocator> {
   ];
 
   for (const outer of outerCandidates) {
-    // 내부 iframe (실제 UI)
     const innerCandidates = [
+      outer.frameLocator('iframe[src*="yeskey"]').first(),
       outer.frameLocator('iframe[title*="인증"]').first(),
       outer.frameLocator('iframe[src*="nfid"]').first(),
       outer.frameLocator('iframe').first(),
     ];
     for (const inner of innerCandidates) {
       try {
-        // 내부 frame에 input 또는 button이 존재하면 올바른 frame으로 판단
-        // (전화번호 입력 화면은 input만, PIN 키패드 화면은 button만 있을 수 있음)
         await inner.locator("input, button").first().waitFor({ timeout: 3_000 });
         return inner;
       } catch { /* try next */ }
     }
-    // outer frame 자체에 input/button이 있는 경우 (중첩 없음)
     try {
       await outer.locator("input, button").first().waitFor({ timeout: 3_000 });
       return outer;
@@ -120,7 +189,7 @@ async function getCertFrame(page: Page): Promise<FrameLocator> {
 // 숫자 키패드 입력 (버튼 클릭 방식 — SMS OTP 등 텍스트 버튼용)
 // ---------------------------------------------------------------------------
 async function enterDigitsViaKeypad(
-  frame: FrameLocator,
+  frame: CertFrame,
   digits: string,
   page: Page,
 ): Promise<void> {
@@ -251,7 +320,7 @@ const KEYPAD_CONTAINER_SELECTORS = [
  * - keypad 컨테이너 기준 상대좌표로 클릭
  */
 async function enterPinViaOcrKeypad(
-  frame: FrameLocator,
+  frame: CertFrame,
   digits: string,
   page: Page,
 ): Promise<void> {
@@ -427,15 +496,23 @@ async function parseResult(page: Page): Promise<{ verified: boolean; message: st
 // ---------------------------------------------------------------------------
 // gov.kr 초기 진입 (공통)
 // ---------------------------------------------------------------------------
-async function navigateToGovKrFinancialCert(page: Page): Promise<void> {
+/**
+ * gov.kr → 금융인증서 → 개인용 클릭까지 수행.
+ * 클릭 직전 존재하는 모든 frame URL Set을 반환하여 이후 getCertFrame()이
+ * 기존 stale 프레임을 제외하고 새로 생성된 YESKEY 프레임만 탐색할 수 있게 한다.
+ */
+async function navigateToGovKrFinancialCert(page: Page): Promise<Set<string>> {
   await page.goto(GOVKR_URL, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
   await page.waitForTimeout(1_500);
   await page.getByRole("button", { name: "인증서 인증하고 진위 확인하기" }).click();
   await page.waitForTimeout(1_000);
   await page.getByRole("link", { name: "금융인증서" }).click();
   await page.waitForTimeout(800);
+  // 개인용 클릭 직전 존재하는 frame URL 스냅샷 (stale 프레임 제외용)
+  const preClickFrameUrls = new Set(page.frames().map((f) => f.url()));
   await page.getByRole("link", { name: "개인용" }).click();
   await page.waitForTimeout(1_500);
+  return preClickFrameUrls;
 }
 
 // ============================================================
@@ -470,8 +547,8 @@ export async function setupRequest(): Promise<void> {
   const { page, context: ctx } = await openPersistentPage();
 
   try {
-    await navigateToGovKrFinancialCert(page);
-    const frame = await getCertFrame(page);
+    const preClickFrameUrls = await navigateToGovKrFinancialCert(page);
+    const frame = await getCertFrame(page, preClickFrameUrls);
 
     // ── 디버깅: 프레임 내 모든 input 목록을 로그로 출력 ──────────────────
     try {
@@ -490,8 +567,10 @@ export async function setupRequest(): Promise<void> {
       logger.warn({ err: String(debugErr) }, "금융인증서 setup: input 목록 로깅 실패");
     }
 
-    // 전화번호 입력 — 여러 selector를 순서대로 시도
-    const PHONE_SELECTORS = [
+    // 전화번호 입력 — 각 selector를 순서대로 개별 시도
+    // ※ input[type="tel"]는 생년월일(CLOUD_ID_3)도 해당되므로 단독으로 사용하지 않는다.
+    //   대신 tel 타입 중 생년월일 placeholder가 없는 것을 명시적으로 필터링.
+    const PHONE_SELECTOR_LIST = [
       'input[placeholder*="010"]',
       'input[placeholder*="핸드폰"]',
       'input[placeholder*="휴대폰"]',
@@ -501,17 +580,24 @@ export async function setupRequest(): Promise<void> {
       'input[name*="mobile"]',
       'input[name*="Mobile"]',
       'input[name*="mphone"]',
-      'input[type="tel"]',
+      // tel 타입이지만 생년월일 placeholder가 아닌 것
+      'input[type="tel"]:not([placeholder*="1900"]):not([placeholder*="년"]):not([placeholder*="생년"])',
       'input[maxlength="11"]',
       'input[maxlength="13"]',
     ];
-    let phoneInput = frame.locator(PHONE_SELECTORS.join(", ")).first();
-    try {
-      await phoneInput.waitFor({ state: "visible", timeout: DOM_TIMEOUT });
-    } catch {
-      // 마지막 수단: 보이는 input 중 첫 번째
-      logger.warn("전화번호 input selector 실패 — 첫 번째 visible input 시도");
-      phoneInput = frame.locator("input:visible").first();
+    let phoneInput = null as ReturnType<typeof frame.locator> | null;
+    for (const sel of PHONE_SELECTOR_LIST) {
+      try {
+        const candidate = frame.locator(sel).first();
+        await candidate.waitFor({ state: "visible", timeout: 3_000 });
+        phoneInput = candidate;
+        logger.info({ selector: sel }, "전화번호 input 선택");
+        break;
+      } catch { /* 다음 selector 시도 */ }
+    }
+    if (!phoneInput) {
+      logger.warn("전화번호 input selector 실패 — 이름 다음 visible tel input 시도");
+      phoneInput = frame.locator('input[type="tel"]').last();
       await phoneInput.waitFor({ state: "visible", timeout: 5_000 });
     }
     // 하이픈 제거 후 입력 (010-1234-5678 → 01012345678)
@@ -618,6 +704,8 @@ export async function setupConfirm(smsOtp: string): Promise<void> {
   const { page, context } = _setupSession;
 
   try {
+    // setupConfirm은 setupRequest에서 이미 YESKEY frame이 로드된 상태이므로
+    // preClickFrameUrls 없이 현재 존재하는 YESKEY frame을 그대로 사용한다.
     const frame = await getCertFrame(page);
 
     // SMS OTP 입력 (텍스트 버튼 방식 — OTP는 일반 버튼)
@@ -706,11 +794,11 @@ export async function verifyIdCard(
   try {
     // ── 1. gov.kr 접속 및 금융인증서 선택 ─────────────────────────────
     step("gov.kr 접속 중");
-    await navigateToGovKrFinancialCert(page);
+    const preClickFrameUrls = await navigateToGovKrFinancialCert(page);
 
     // ── 2. 금융인증서 iframe 진입 ─────────────────────────────────────
     step("금융인증서 iframe 진입");
-    const frame = await getCertFrame(page);
+    const frame = await getCertFrame(page, preClickFrameUrls);
 
     // ── 3. PIN 입력 (저장된 인증서가 있으면 PIN만 요청) ──────────────
     step(`PIN 입력 중`);
