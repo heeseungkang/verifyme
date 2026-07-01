@@ -24,7 +24,7 @@ import { z } from "zod";
 import { db, verificationSessionsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import crypto from "crypto";
-import { requireApiKey, logUsage, type ApiKeyRequest } from "../middlewares/requireApiKey";
+import { requireApiKey, requireAdmin, logUsage, type ApiKeyRequest } from "../middlewares/requireApiKey";
 import {
   verifyIdCard,
   setupRequest,
@@ -73,15 +73,37 @@ async function updateStep(sessionId: string, step: string): Promise<void> {
 }
 
 // ===========================================================================
+// GET /v1/verify/id-card/setup/status — 등록 상태 + 설정된 신원 조회
+// ===========================================================================
+router.get(
+  "/v1/verify/id-card/setup/status",
+  requireApiKey("id-card"),
+  requireAdmin,
+  (_req: ApiKeyRequest, res) => {
+    res.json({
+      isSetup:       isProfileSetup(),
+      sessionActive: getSetupSessionStatus() === "active",
+      phone:         process.env.FINAUTH_PHONE ?? null,
+      name:          process.env.FINAUTH_NAME ?? null,
+      birthdate:     process.env.FINAUTH_BIRTHDATE ?? null,
+    });
+  },
+);
+
+// ===========================================================================
 // POST /v1/verify/id-card/setup/request — 금융인증서 최초 등록 요청
 // ===========================================================================
 router.post(
   "/v1/verify/id-card/setup/request",
   requireApiKey("id-card"),
+  requireAdmin,
   async (_req: ApiKeyRequest, res) => {
+    const phone = process.env.FINAUTH_PHONE ?? null;
+
     if (isProfileSetup()) {
       res.json({
         status:  "already_setup",
+        phone,
         message: "금융인증서가 이미 등록되어 있습니다. 재등록하려면 먼저 프로필 디렉터리를 삭제하세요.",
       });
       return;
@@ -90,6 +112,7 @@ router.post(
     if (getSetupSessionStatus() === "active") {
       res.json({
         status:  "awaiting_sms",
+        phone,
         message: "이미 진행 중인 설정 세션이 있습니다. POST /v1/verify/id-card/setup/confirm 으로 OTP를 입력하세요.",
       });
       return;
@@ -99,7 +122,8 @@ router.post(
       await setupRequest();
       res.json({
         status:  "awaiting_sms",
-        message: `FINAUTH_PHONE(${process.env.FINAUTH_PHONE ?? "미설정"})으로 SMS OTP가 발송됐습니다. POST /v1/verify/id-card/setup/confirm { "code": "XXXXXX" } 으로 입력하세요.`,
+        phone,
+        message: `FINAUTH_PHONE(${phone ?? "미설정"})으로 SMS OTP가 발송됐습니다. POST /v1/verify/id-card/setup/confirm { "code": "XXXXXX" } 으로 입력하세요.`,
       });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -115,6 +139,7 @@ router.post(
 router.post(
   "/v1/verify/id-card/setup/confirm",
   requireApiKey("id-card"),
+  requireAdmin,
   async (req: ApiKeyRequest, res) => {
     const parsed = SetupConfirmBody.safeParse(req.body);
     if (!parsed.success) {

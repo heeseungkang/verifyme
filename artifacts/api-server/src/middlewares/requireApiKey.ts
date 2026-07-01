@@ -18,6 +18,8 @@ export interface ApiKeyRequest extends Request {
   apiUserId?: string;
   apiUserPlan?: string;
   verificationMethod?: string;
+  /** true only when authenticated via admin JWT bypass (not a standard API key). */
+  isAdmin?: boolean;
 }
 
 const BILLING_PLANS: Record<string, { includedRequests: number; overageRateKrw: number }> = {
@@ -74,6 +76,7 @@ export function requireApiKey(
           req.apiUserId = adminUser.id;
           req.apiUserPlan = adminUser.planId;
           req.verificationMethod = method;
+          req.isAdmin = true;
           next();
           return;
         } catch {
@@ -151,9 +154,23 @@ export function requireApiKey(
       req.apiUserId = keyRow.userId;
       req.apiUserPlan = keyRow.planId;
       req.verificationMethod = method;
+      req.isAdmin = false;
       next();
     })();
   };
+}
+
+/**
+ * Admin-only guard. Must run AFTER `requireApiKey` (which sets `req.isAdmin`).
+ * Rejects standard API-key callers so operator-only actions (e.g. 금융인증서
+ * 최초 등록) and their identity PII are not exposed to normal API consumers.
+ */
+export function requireAdmin(req: ApiKeyRequest, res: Response, next: NextFunction): void {
+  if (!req.isAdmin) {
+    res.status(403).json({ error: "이 작업은 관리자만 수행할 수 있습니다." });
+    return;
+  }
+  next();
 }
 
 export async function logUsage(

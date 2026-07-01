@@ -58,6 +58,22 @@ type IdCardPhase =
   | { kind: "expired" }
   | { kind: "error"; message: string };
 
+type IdCardSetupPhase =
+  | { kind: "idle" }
+  | { kind: "requesting" }        // setup/request 진행 중 (브라우저가 번호 입력 + 문자 발송)
+  | { kind: "awaiting_otp" }      // SMS 발송됨, OTP 입력 대기
+  | { kind: "confirming" }        // setup/confirm 진행 중 (OTP + PIN 입력)
+  | { kind: "complete" }          // 인증서 등록 완료
+  | { kind: "error"; message: string };
+
+type IdCardSetupInfo = {
+  isSetup: boolean;
+  sessionActive: boolean;
+  phone: string | null;
+  name: string | null;
+  birthdate: string | null;
+};
+
 type PanelPhase =
   | { kind: "idle" }
   | { kind: "requesting" }
@@ -1772,8 +1788,10 @@ function EmailTestPanel({
 // ---------------------------------------------------------------------------
 function IdCardTestPanel({
   getAuthHeaders,
+  isAdmin,
 }: {
   getAuthHeaders: () => Record<string, string> | null;
+  isAdmin: boolean;
 }) {
   const [name, setName]           = useState("");
   const [rrnFront, setRrnFront]   = useState("");
@@ -1783,6 +1801,11 @@ function IdCardTestPanel({
   const [shot, setShot]           = useState<{ image: string | null; step: string | null; done: boolean }>({ image: null, step: null, done: false });
   const pollRef    = useRef<ReturnType<typeof setInterval> | null>(null);
   const shotRef    = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // 인증서 최초 등록(setup) 상태
+  const [setupInfo, setSetupInfo]   = useState<IdCardSetupInfo | null>(null);
+  const [setupPhase, setSetupPhase] = useState<IdCardSetupPhase>({ kind: "idle" });
+  const [otp, setOtp]               = useState("");
 
   const stopPolling = useCallback(() => {
     if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
@@ -1819,6 +1842,87 @@ function IdCardTestPanel({
     setShot({ image: null, step: null, done: false });
     setPhase({ kind: "idle" });
   }, [stopPolling, stopShotPolling]);
+
+  // ── 인증서 등록(setup) ────────────────────────────────────────────────
+  const refreshSetupStatus = useCallback(async () => {
+    if (!isAdmin) return;
+    const authHeaders = getAuthHeaders();
+    if (!authHeaders) return;
+    try {
+      const info = await apiFetch<IdCardSetupInfo>(
+        `${getBaseUrl()}/v1/verify/id-card/setup/status`,
+        { headers: authHeaders },
+      );
+      setSetupInfo(info);
+      // 이미 진행 중인 세션이 있으면 OTP 입력 단계로
+      setSetupPhase((prev) =>
+        prev.kind === "idle" && info.sessionActive ? { kind: "awaiting_otp" } : prev,
+      );
+    } catch { /* 인증 안됐거나 일시 오류 — 조용히 무시 */ }
+  }, [getAuthHeaders, isAdmin]);
+
+  useEffect(() => { void refreshSetupStatus(); }, [refreshSetupStatus]);
+
+  const startSetup = useCallback(async () => {
+    const authHeaders = getAuthHeaders();
+    if (!authHeaders) return;
+    setOtp("");
+    setSetupPhase({ kind: "requesting" });
+    try {
+      const data = await apiFetch<{ status: string; phone: string | null; message: string }>(
+        `${getBaseUrl()}/v1/verify/id-card/setup/request`,
+        { method: "POST", headers: { ...authHeaders, "Content-Type": "application/json" } },
+      );
+      if (data.phone) setSetupInfo((prev) => (prev ? { ...prev, phone: data.phone } : prev));
+      if (data.status === "already_setup") {
+        setSetupInfo((prev) => (prev ? { ...prev, isSetup: true } : prev));
+        setSetupPhase({ kind: "complete" });
+      } else {
+        // awaiting_sms
+        setSetupPhase({ kind: "awaiting_otp" });
+      }
+    } catch (err: unknown) {
+      setSetupPhase({ kind: "error", message: err instanceof Error ? err.message : "등록 요청 실패" });
+    }
+  }, [getAuthHeaders]);
+
+  const confirmSetup = useCallback(async () => {
+    const authHeaders = getAuthHeaders();
+    if (!authHeaders) return;
+    setSetupPhase({ kind: "confirming" });
+    try {
+      await apiFetch<{ status: string; message: string }>(
+        `${getBaseUrl()}/v1/verify/id-card/setup/confirm`,
+        {
+          method: "POST",
+          headers: { ...authHeaders, "Content-Type": "application/json" },
+          body: JSON.stringify({ code: otp.trim() }),
+        },
+      );
+      setSetupInfo((prev) => (prev ? { ...prev, isSetup: true, sessionActive: false } : prev));
+      setSetupPhase({ kind: "complete" });
+    } catch (err: unknown) {
+      setSetupPhase({ kind: "error", message: err instanceof Error ? err.message : "OTP 확인 실패" });
+    }
+  }, [getAuthHeaders, otp]);
+
+  const retrySetup = useCallback(async () => {
+    setOtp("");
+    const authHeaders = getAuthHeaders();
+    if (!authHeaders) { setSetupPhase({ kind: "idle" }); return; }
+    try {
+      const info = await apiFetch<IdCardSetupInfo>(
+        `${getBaseUrl()}/v1/verify/id-card/setup/status`,
+        { headers: authHeaders },
+      );
+      setSetupInfo(info);
+      if (info.isSetup)            setSetupPhase({ kind: "complete" });
+      else if (info.sessionActive) setSetupPhase({ kind: "awaiting_otp" });
+      else                         setSetupPhase({ kind: "idle" });
+    } catch {
+      setSetupPhase({ kind: "idle" });
+    }
+  }, [getAuthHeaders]);
 
   const startVerify = useCallback(async () => {
     const authHeaders = getAuthHeaders();
@@ -1888,6 +1992,138 @@ function IdCardTestPanel({
 
   return (
     <div className="space-y-5">
+      {/* 1단계 · 금융인증서 등록 (최초 1회) — 관리자 전용 (운영자 신원 PII 노출 방지) */}
+      {isAdmin && (
+      <div className="rounded-lg border border-border bg-muted/30 p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Shield className="h-4 w-4 text-primary shrink-0" />
+            <span className="text-sm font-semibold">
+              1단계 · 금융인증서 등록 <span className="text-muted-foreground font-normal">(최초 1회)</span>
+            </span>
+          </div>
+          {setupInfo?.isSetup ? (
+            <Badge className="bg-green-500/15 text-green-700 dark:text-green-400 border-green-500/30 gap-1">
+              <CheckCircle2 className="h-3 w-3" />등록됨
+            </Badge>
+          ) : (
+            <Badge variant="outline" className="text-amber-700 dark:text-amber-400 border-amber-500/40">
+              미등록
+            </Badge>
+          )}
+        </div>
+
+        {setupInfo && (
+          <div className="grid grid-cols-3 gap-2 text-xs">
+            <div className="space-y-0.5">
+              <p className="text-muted-foreground">성명</p>
+              <p className="font-medium">{setupInfo.name ?? "미설정"}</p>
+            </div>
+            <div className="space-y-0.5">
+              <p className="text-muted-foreground">생년월일</p>
+              <p className="font-medium font-mono">{setupInfo.birthdate ?? "미설정"}</p>
+            </div>
+            <div className="space-y-0.5">
+              <p className="text-muted-foreground">휴대폰 (문자 수신)</p>
+              <p className="font-semibold font-mono text-primary">{setupInfo.phone ?? "미설정"}</p>
+            </div>
+          </div>
+        )}
+
+        {!setupInfo?.isSetup && setupPhase.kind !== "complete" && (
+          <>
+            {setupPhase.kind === "idle" && (
+              <div className="flex gap-2">
+                <Button
+                  onClick={() => void startSetup()}
+                  disabled={!getAuthHeaders()}
+                  className="flex-1 gap-2"
+                  size="sm"
+                >
+                  <CreditCard className="h-4 w-4" />등록 시작 (번호 입력 + 문자 발송)
+                </Button>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  title="VNC 실시간 뷰어 열기 (자동화 브라우저 화면)"
+                  onClick={() => window.open(`${getBaseUrl()}/vnc`, "_blank")}
+                  className="shrink-0"
+                >
+                  <Monitor className="h-4 w-4" />
+                </Button>
+              </div>
+            )}
+
+            {setupPhase.kind === "requesting" && (
+              <div className="space-y-2">
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                  브라우저에서 번호 입력 + 문자 발송 중... (최대 1분 소요)
+                </div>
+                <button
+                  type="button"
+                  onClick={() => window.open(`${getBaseUrl()}/vnc`, "_blank")}
+                  className="inline-flex items-center gap-1.5 text-xs text-primary underline underline-offset-2"
+                >
+                  <Monitor className="h-3.5 w-3.5" />VNC 실시간 화면 보기
+                </button>
+              </div>
+            )}
+
+            {setupPhase.kind === "awaiting_otp" && (
+              <div className="space-y-2">
+                <p className="text-xs text-muted-foreground">
+                  <span className="font-semibold font-mono text-foreground">{setupInfo?.phone ?? ""}</span>
+                  {" "}으로 발송된 문자 인증번호를 입력하세요.
+                </p>
+                <div className="flex gap-2">
+                  <Input
+                    placeholder="인증번호"
+                    value={otp}
+                    onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 8))}
+                    maxLength={8}
+                    inputMode="numeric"
+                    className="font-mono"
+                  />
+                  <Button
+                    onClick={() => void confirmSetup()}
+                    disabled={otp.trim().length < 4}
+                    size="sm"
+                    className="gap-1.5 shrink-0"
+                  >
+                    <CheckCircle2 className="h-4 w-4" />확인
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {setupPhase.kind === "confirming" && (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                인증번호 + PIN 입력 중... (인증서 저장)
+              </div>
+            )}
+
+            {setupPhase.kind === "error" && (
+              <div className="space-y-2">
+                <p className="text-sm text-destructive">{setupPhase.message}</p>
+                <Button variant="outline" size="sm" onClick={() => void retrySetup()} className="gap-1.5">
+                  <RefreshCw className="h-3.5 w-3.5" />다시 시도
+                </Button>
+              </div>
+            )}
+          </>
+        )}
+
+        {(setupInfo?.isSetup || setupPhase.kind === "complete") && (
+          <div className="flex items-center gap-2 text-sm text-green-700 dark:text-green-400">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            인증서 등록 완료 — 아래에서 진위확인을 진행할 수 있습니다.
+          </div>
+        )}
+      </div>
+      )}
+
       {(phase.kind === "idle" || phase.kind === "error") && (
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
@@ -2153,7 +2389,7 @@ export function VerifyTestSection({ apiKeys }: { apiKeys: ApiKey[] }) {
             getAuthHeaders={getAuthHeaders}
           />
         ) : (
-          <IdCardTestPanel getAuthHeaders={getAuthHeaders} />
+          <IdCardTestPanel getAuthHeaders={getAuthHeaders} isAdmin={isAdmin} />
         )}
       </div>
 
