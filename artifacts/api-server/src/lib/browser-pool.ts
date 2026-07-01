@@ -295,6 +295,43 @@ class BrowserPool {
     const page = await context.newPage();
     return { page, context };
   }
+
+  /**
+   * 금융인증서 전용: 영구 프로필 디렉터리로 launchPersistentContext를 연다.
+   * 브라우저 세션 데이터(localStorage/IndexedDB/쿠키)가 userDataDir에 저장되어
+   * 재시작해도 금융인증서 로그인 상태가 유지된다.
+   * 프록시는 사용하지 않는다 (gov.kr 직접 연결).
+   */
+  async newPersistentPage(
+    userDataDir: string,
+  ): Promise<{ page: Page; context: BrowserContext }> {
+    await ensureXvfb();
+    const headless = !process.env.DISPLAY;
+    logger.info({ userDataDir, headless }, "Launching persistent Chromium context");
+
+    const context = await chromium.launchPersistentContext(userDataDir, {
+      executablePath: CHROMIUM_PATH,
+      headless,
+      args: LAUNCH_ARGS,
+      userAgent:
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36",
+      locale:          "ko-KR",
+      timezoneId:      "Asia/Seoul",
+      viewport:        { width: 1280, height: 800 },
+      ignoreHTTPSErrors: true,
+    });
+
+    await context.addInitScript(() => {
+      Object.defineProperty(navigator, "webdriver", { get: () => undefined });
+      Object.defineProperty(navigator, "plugins",   { get: () => [1, 2, 3, 4, 5] });
+      Object.defineProperty(navigator, "languages", { get: () => ["ko-KR", "ko", "en-US", "en"] });
+    });
+
+    // launchPersistentContext는 초기 빈 탭 하나를 자동으로 연다
+    const pages = context.pages();
+    const page = pages.length > 0 ? pages[0]! : await context.newPage();
+    return { page, context };
+  }
 }
 
 export const browserPool = new BrowserPool();
