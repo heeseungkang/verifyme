@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# scripts/check-summary-staleness.sh
+#
+# PROJECT_SUMMARY.md 최신성 검사 — post-merge 후 자동 실행.
+# 아래 두 가지를 비교한다:
+#   1. DB 테이블 수: 실제 pgTable 정의 수 vs 요약 섹션 5 테이블 행 수
+#   2. git 타임스탬프: 핵심 파일이 요약보다 최근에 커밋됐는지 여부
+#
+# 경고를 출력하지만 exit 0을 유지 — post-merge 전체를 실패시키지 않는다.
+
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="${SCRIPT_DIR}/.."
+SUMMARY="${ROOT}/PROJECT_SUMMARY.md"
+
+if [ ! -f "$SUMMARY" ]; then
+  echo "[check-summary] PROJECT_SUMMARY.md 없음 — 검사 건너뜀"
+  exit 0
+fi
+
+WARN=0
+
+# ── 1. DB 테이블 수 비교 ──────────────────────────────────────────────────────
+SCHEMA_DIR="${ROOT}/lib/db/src/schema"
+ACTUAL_TABLES=0
+if [ -d "$SCHEMA_DIR" ]; then
+  ACTUAL_TABLES=$(grep -rl "= pgTable(" "$SCHEMA_DIR" 2>/dev/null | wc -l | tr -d ' ')
+fi
+
+# 섹션 5 (DB 스키마 개요) 에서 | `table_name` | 형식의 행 수 추출
+SUMMARY_TABLES=$(awk '/^## 5\..*DB 스키마/,/^---/' "$SUMMARY" \
+  | grep -c "^| \`" 2>/dev/null || true)
+
+if [ "$ACTUAL_TABLES" -ne "$SUMMARY_TABLES" ] 2>/dev/null; then
+  echo "[check-summary] ⚠ DB 테이블 수 불일치" >&2
+  echo "  실제: ${ACTUAL_TABLES}개  /  PROJECT_SUMMARY.md 섹션 5: ${SUMMARY_TABLES}개" >&2
+  echo "  → 섹션 5 (DB 스키마 개요) 및 상단 디렉터리 트리를 업데이트하세요." >&2
+  WARN=1
+fi
+
+# ── 2. 라우터 모듈 수 비교 ───────────────────────────────────────────────────
+ROUTES_INDEX="${ROOT}/artifacts/api-server/src/routes/index.ts"
+ACTUAL_ROUTERS=0
+if [ -f "$ROUTES_INDEX" ]; then
+  ACTUAL_ROUTERS=$(grep -c "^router\.use(" "$ROUTES_INDEX" 2>/dev/null || true)
+fi
+
+# 요약 섹션 6 의 HTTP 메서드 행 수 (| GET | ... 형식)
+SUMMARY_ROUTE_ROWS=$(awk '/^## 6\..*라우트/,/^---/' "$SUMMARY" \
+  | grep -cE "^\| (GET|POST|PUT|DELETE|PATCH)\b" 2>/dev/null || true)
+
+# 라우터 모듈이 새로 추가되면 대체로 섹션 6 행도 늘어난다.
+# 단순 휴리스틱: 라우터 모듈 수가 마지막 확인 대비 2개 이상 증가하면 경고.
+# (기존 13개 라우터 대비 — 이 임계값은 실제 변화 기준으로 조정 가능)
+EXPECTED_ROUTERS=13
+if [ "$ACTUAL_ROUTERS" -gt $((EXPECTED_ROUTERS + 1)) ]; then
+  echo "[check-summary] ⚠ 새 라우터 모듈이 추가된 것 같습니다" >&2
+  echo "  router.use() 수: ${ACTUAL_ROUTERS}개 (기준: ${EXPECTED_ROUTERS}개)" >&2
+  echo "  → 섹션 6 (API 서버 주요 라우트) 및 섹션 14 (주요 파일 경로)를 업데이트하고" >&2
+  echo "    이 스크립트의 EXPECTED_ROUTERS 값을 ${ACTUAL_ROUTERS}로 변경하세요." >&2
+  WARN=1
+fi
+
+# ── 3. git 타임스탬프 비교 ───────────────────────────────────────────────────
+# 핵심 파일 중 하나라도 PROJECT_SUMMARY.md보다 최근에 커밋됐으면 경고.
+SUMMARY_TS=$(git -C "$ROOT" log -1 --format="%ct" -- PROJECT_SUMMARY.md 2>/dev/null || echo "0")
+
+WATCHED_PATHS=(
+  "lib/db/src/schema"
+  "artifacts/api-server/src/routes"
+  "replit.md"
+)
+
+STALE_PATHS=()
+for path in "${WATCHED_PATHS[@]}"; do
+  TS=$(git -C "$ROOT" log -1 --format="%ct" -- "$path" 2>/dev/null || echo "0")
+  if [ "$TS" -gt "$SUMMARY_TS" ] && [ "$SUMMARY_TS" != "0" ]; then
+    STALE_PATHS+=("$path")
+  fi
+done
+
+if [ "${#STALE_PATHS[@]}" -gt 0 ]; then
+  echo "[check-summary] ⚠ PROJECT_SUMMARY.md가 최근 변경을 반영하지 않을 수 있습니다" >&2
+  echo "  다음 경로가 요약보다 최근에 변경되었습니다:" >&2
+  for p in "${STALE_PATHS[@]}"; do
+    echo "    - ${p}" >&2
+  done
+  echo "  → PROJECT_SUMMARY.md의 '최종 업데이트' 날짜와 관련 섹션을 확인하세요." >&2
+  WARN=1
+fi
+
+# ── 결과 출력 ────────────────────────────────────────────────────────────────
+if [ "$WARN" -eq 0 ]; then
+  echo "[check-summary] ✓ PROJECT_SUMMARY.md — DB ${ACTUAL_TABLES}개 / 라우터 ${ACTUAL_ROUTERS}개 일치, git 타임스탬프 정상"
+else
+  echo "[check-summary] PROJECT_SUMMARY.md 갱신 권장 (위의 경고 참조)"
+fi
+
+exit 0  # 경고만 출력 — post-merge를 막지 않는다
