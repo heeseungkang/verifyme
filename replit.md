@@ -86,6 +86,7 @@ lib/
 
 ## Pointers
 
+- 토큰 절약 요약: `PROJECT_SUMMARY.md` (Remix 후 AI 에이전트 온보딩용 전체 요약)
 - DB 스키마 단일 소스: `lib/db/src/schema/`
 - API 계약 단일 소스: `lib/api-spec/openapi.yaml`
 - 토큰 전략 전체 요약: `TOKEN_STRATEGY.md`
