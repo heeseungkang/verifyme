@@ -27,6 +27,7 @@ import { type BrowserContext, type Page, type FrameLocator } from "playwright";
 import { logger } from "./logger";
 import { browserPool } from "./browser-pool";
 import { backupProfileToStorage } from "./profile-storage";
+import { startCapture, stopCapture } from "./carrier-shots";
 
 const GOVKR_URL = "https://www.gov.kr/main?a=AA090UserJuminIsCertApp&img=031#noaction";
 const NAV_TIMEOUT  = 45_000;
@@ -412,6 +413,7 @@ export interface IdCardResult {
 export async function verifyIdCard(
   params: IdCardParams,
   onStep?: (step: string) => void,
+  sessionId?: string,
 ): Promise<IdCardResult> {
   const { name, rrnFront, rrnBack, issueDate } = params;
   const pin = process.env.FINAUTH_PIN;
@@ -423,6 +425,7 @@ export async function verifyIdCard(
 
   step("브라우저 시작 중");
   const { page, context: ctx } = await openPersistentPage();
+  if (sessionId) startCapture(sessionId, page);
 
   try {
     // ── 1. gov.kr 접속 및 금융인증서 선택 ─────────────────────────────
@@ -528,6 +531,7 @@ export async function verifyIdCard(
 
     throw new IdCardError("캡차 최대 시도 횟수 초과", "CAPTCHA_FAILED");
   } finally {
+    if (sessionId) stopCapture(sessionId, "완료");
     await page.close().catch(() => {});
     await ctx.close().catch(() => {});
   }

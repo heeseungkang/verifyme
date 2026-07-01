@@ -32,6 +32,7 @@ import {
   getSetupSessionStatus,
   isProfileSetup,
 } from "../lib/id-card-automation";
+import { getLatestShot, stopCapture } from "../lib/carrier-shots";
 import { logger } from "../lib/logger";
 
 const router = Router();
@@ -171,6 +172,7 @@ router.post(
           const result = await verifyIdCard(
             { name, rrnFront, rrnBack, issueDate },
             (step) => { void updateStep(sessionId, step); },
+            sessionId,
           );
 
           await db
@@ -197,6 +199,7 @@ router.post(
             .where(eq(verificationSessionsTable.id, sessionId))
             .catch(() => {});
 
+          stopCapture(sessionId, "오류");
           await logUsage(userId, apiKeyId, "id-card", "failed").catch(() => {});
         }
       })();
@@ -207,6 +210,43 @@ router.post(
       status:    "pending",
       expiresAt: expiresAt.toISOString(),
       message:   "주민등록증 진위확인을 시작했습니다. GET /v1/verify/id-card/status/:sessionId 로 결과를 폴링하세요.",
+    });
+  },
+);
+
+// ===========================================================================
+// GET /v1/verify/id-card/screenshot/:sessionId
+// 실시간 자동화 스크린샷 — 대시보드 디버깅용
+// ===========================================================================
+router.get(
+  "/v1/verify/id-card/screenshot/:sessionId",
+  requireApiKey("id-card"),
+  async (req: ApiKeyRequest, res) => {
+    const sessionId = String(req.params["sessionId"] ?? "");
+    if (!sessionId.match(/^[0-9a-f-]{36}$/i)) {
+      res.status(400).json({ error: "Invalid sessionId" });
+      return;
+    }
+
+    const [dbSession] = await db
+      .select()
+      .from(verificationSessionsTable)
+      .where(eq(verificationSessionsTable.id, sessionId))
+      .limit(1);
+
+    if (!dbSession) { res.status(404).json({ error: "Session not found" }); return; }
+    if (dbSession.userId !== req.apiUserId!) { res.status(403).json({ error: "Forbidden" }); return; }
+
+    res.set("Cache-Control", "no-store");
+    res.set("Pragma", "no-cache");
+
+    const shot = getLatestShot(sessionId);
+    res.json({
+      sessionId,
+      image:     shot?.dataUrl ?? null,
+      step:      shot?.step ?? null,
+      done:      shot?.done ?? false,
+      updatedAt: shot?.updatedAt ?? null,
     });
   },
 );

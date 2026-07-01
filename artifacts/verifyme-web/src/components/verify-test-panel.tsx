@@ -1779,18 +1779,45 @@ function IdCardTestPanel({
   const [rrnBack, setRrnBack]     = useState("");
   const [issueDate, setIssueDate] = useState("");
   const [phase, setPhase]         = useState<IdCardPhase>({ kind: "idle" });
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [shot, setShot]           = useState<{ image: string | null; step: string | null; done: boolean }>({ image: null, step: null, done: false });
+  const pollRef    = useRef<ReturnType<typeof setInterval> | null>(null);
+  const shotRef    = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const stopPolling = useCallback(() => {
     if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
   }, []);
 
-  useEffect(() => () => stopPolling(), [stopPolling]);
+  const stopShotPolling = useCallback(() => {
+    if (shotRef.current) { clearInterval(shotRef.current); shotRef.current = null; }
+  }, []);
+
+  const startShotPolling = useCallback(
+    (sessionId: string, authHeaders: Record<string, string>) => {
+      stopShotPolling();
+      const poll = async () => {
+        try {
+          const data = await apiFetch<{ image: string | null; step: string | null; done: boolean }>(
+            `/api/v1/verify/id-card/screenshot/${sessionId}`,
+            { headers: authHeaders },
+          );
+          setShot({ image: data.image, step: data.step, done: data.done });
+          if (data.done) stopShotPolling();
+        } catch { /* transient */ }
+      };
+      void poll();
+      shotRef.current = setInterval(() => void poll(), 1200);
+    },
+    [stopShotPolling],
+  );
+
+  useEffect(() => () => { stopPolling(); stopShotPolling(); }, [stopPolling, stopShotPolling]);
 
   const handleReset = useCallback(() => {
     stopPolling();
+    stopShotPolling();
+    setShot({ image: null, step: null, done: false });
     setPhase({ kind: "idle" });
-  }, [stopPolling]);
+  }, [stopPolling, stopShotPolling]);
 
   const startVerify = useCallback(async () => {
     const authHeaders = getAuthHeaders();
@@ -1812,6 +1839,7 @@ function IdCardTestPanel({
       const expiresAt = new Date(data.expiresAt);
 
       setPhase({ kind: "polling", sessionId: data.sessionId, expiresAt, step: "처리 중..." });
+      startShotPolling(data.sessionId, authHeaders);
 
       pollRef.current = setInterval(async () => {
         try {
@@ -1930,17 +1958,21 @@ function IdCardTestPanel({
       )}
 
       {phase.kind === "polling" && (
-        <div className="rounded-lg border border-border bg-muted/30 p-4 space-y-3">
-          <div className="flex items-center gap-2">
-            <Clock className="h-4 w-4 text-muted-foreground" />
-            <span className="text-sm font-medium">확인 중</span>
-            <span className="ml-auto text-xs text-muted-foreground">
-              {Math.max(0, Math.round((phase.expiresAt.getTime() - Date.now()) / 1000))}초 남음
-            </span>
-          </div>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Loader2 className="h-3 w-3 animate-spin shrink-0" />
-            {phase.step}
+        <div className="space-y-3">
+          <LiveShot step={shot.step ?? phase.step} image={shot.image} />
+          {shot.image && (
+            <div className="rounded-lg overflow-hidden border border-border shadow-sm">
+              <img
+                src={shot.image}
+                alt="자동화 브라우저 화면"
+                className="w-full h-auto block"
+                style={{ imageRendering: "auto" }}
+              />
+            </div>
+          )}
+          <div className="flex items-center justify-between text-xs text-muted-foreground px-1">
+            <span>1.2초 간격 갱신</span>
+            <span>{Math.max(0, Math.round((phase.expiresAt.getTime() - Date.now()) / 1000))}초 남음</span>
           </div>
         </div>
       )}
