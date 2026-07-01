@@ -600,9 +600,11 @@ export async function setupRequest(): Promise<void> {
       phoneInput = frame.locator('input[type="tel"]').last();
       await phoneInput.waitFor({ state: "visible", timeout: 5_000 });
     }
-    // 하이픈 제거 후 입력 (010-1234-5678 → 01012345678)
+    // YESKEY input은 React 제어 컴포넌트 — fill() 대신 pressSequentially()로 실제 키 이벤트 발생
     const phonePlain = phone.replace(/-/g, "");
-    await phoneInput.fill(phonePlain);
+    await phoneInput.click();
+    await phoneInput.pressSequentially(phonePlain, { delay: 50 });
+    logger.info({ phone: phonePlain.slice(0, 3) + "****" }, "전화번호 입력 완료");
 
     // 생년월일 입력 — 여러 selector 시도
     const BIRTH_SELECTORS = [
@@ -613,7 +615,8 @@ export async function setupRequest(): Promise<void> {
     ];
     const birthInput = frame.locator(BIRTH_SELECTORS.join(", ")).first();
     await birthInput.waitFor({ state: "visible", timeout: DOM_TIMEOUT });
-    await birthInput.fill(birthdate);
+    await birthInput.click();
+    await birthInput.pressSequentially(birthdate, { delay: 50 });
 
     // 이름 입력 — 여러 selector 시도
     const NAME_SELECTORS = [
@@ -626,7 +629,8 @@ export async function setupRequest(): Promise<void> {
     ];
     const nameInput = frame.locator(NAME_SELECTORS.join(", ")).first();
     await nameInput.waitFor({ state: "visible", timeout: DOM_TIMEOUT });
-    await nameInput.fill(name);
+    await nameInput.click();
+    await nameInput.pressSequentially(name, { delay: 50 });
 
     // "다음부터 본인인증 생략하기" 체크
     await frame.getByText("다음부터 본인인증 생략하기").click();
