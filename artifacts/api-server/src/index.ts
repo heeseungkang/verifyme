@@ -7,6 +7,7 @@ import { startIpWatcherScheduler } from "./lib/proxy-alert";
 import { initLocalProxies } from "./lib/local-proxy";
 import { restoreProfileFromStorage } from "./lib/profile-storage";
 import { getProfileDir } from "./lib/id-card-automation";
+import { startVncServer } from "./lib/vnc-server";
 
 const rawPort = process.env["PORT"];
 
@@ -22,7 +23,7 @@ if (Number.isNaN(port) || port <= 0) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
 }
 
-app.listen(port, (err) => {
+const server = app.listen(port, (err) => {
   if (err) {
     logger.error({ err }, "Error listening on port");
     process.exit(1);
@@ -32,6 +33,11 @@ app.listen(port, (err) => {
   startSessionCleanupScheduler();
   startSmsProbeScheduler();
   startIpWatcherScheduler();
+
+  // VNC 서버 시작 (x11vnc + WebSocket 프록시) — Xvfb DISPLAY가 있을 때만 활성
+  startVncServer(server).catch((e) => {
+    logger.warn({ err: String(e) }, "VNC 서버 시작 실패 (무시)");
+  });
 
   // 금융인증서 브라우저 프로필 복원 (컨테이너 재시작 후 Object Storage에서 복구)
   restoreProfileFromStorage(getProfileDir()).catch((e) => {

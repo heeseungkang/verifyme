@@ -40,6 +40,7 @@ import {
   EyeOff,
   Shield,
   CreditCard,
+  Monitor,
 } from "lucide-react";
 
 // ---------------------------------------------------------------------------
@@ -1941,13 +1942,24 @@ function IdCardTestPanel({
             <p className="text-sm text-destructive">{phase.message}</p>
           )}
 
-          <Button
-            onClick={() => void startVerify()}
-            disabled={!canSubmit || !getAuthHeaders() || isBusy}
-            className="w-full gap-2"
-          >
-            <CreditCard className="h-4 w-4" />진위확인 시작
-          </Button>
+          <div className="flex gap-2">
+            <Button
+              onClick={() => void startVerify()}
+              disabled={!canSubmit || !getAuthHeaders() || isBusy}
+              className="flex-1 gap-2"
+            >
+              <CreditCard className="h-4 w-4" />진위확인 시작
+            </Button>
+            <Button
+              variant="outline"
+              size="icon"
+              title="VNC 실시간 뷰어 열기 (자동화 브라우저 화면)"
+              onClick={() => window.open(`${getBaseUrl()}/vnc`, "_blank")}
+              className="shrink-0"
+            >
+              <Monitor className="h-4 w-4" />
+            </Button>
+          </div>
         </div>
       )}
 

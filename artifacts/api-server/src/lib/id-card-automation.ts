@@ -296,17 +296,73 @@ export async function setupRequest(): Promise<void> {
     await navigateToGovKrFinancialCert(page);
     const frame = await getCertFrame(page);
 
-    // 전화번호 입력
-    const phoneInput = frame.getByPlaceholder(/010.*1234/).first();
-    await phoneInput.waitFor({ state: "visible", timeout: DOM_TIMEOUT });
-    await phoneInput.fill(phone);
+    // ── 디버깅: 프레임 내 모든 input 목록을 로그로 출력 ──────────────────
+    try {
+      const inputs = await frame.locator("input").evaluateAll((els) =>
+        els.map((el) => ({
+          id:          el.id,
+          name:        (el as HTMLInputElement).name,
+          type:        (el as HTMLInputElement).type,
+          placeholder: (el as HTMLInputElement).placeholder,
+          maxlength:   (el as HTMLInputElement).maxLength,
+          visible:     el.getBoundingClientRect().width > 0,
+        }))
+      );
+      logger.info({ inputs }, "금융인증서 setup: 프레임 input 목록");
+    } catch (debugErr) {
+      logger.warn({ err: String(debugErr) }, "금융인증서 setup: input 목록 로깅 실패");
+    }
 
-    // 생년월일 입력 (예: 1976/02/01)
-    const birthInput = frame.getByPlaceholder(/1900.*01/).first();
+    // 전화번호 입력 — 여러 selector를 순서대로 시도
+    const PHONE_SELECTORS = [
+      'input[placeholder*="010"]',
+      'input[placeholder*="핸드폰"]',
+      'input[placeholder*="휴대폰"]',
+      'input[placeholder*="휴대전화"]',
+      'input[name*="phone"]',
+      'input[name*="Phone"]',
+      'input[name*="mobile"]',
+      'input[name*="Mobile"]',
+      'input[name*="mphone"]',
+      'input[type="tel"]',
+      'input[maxlength="11"]',
+      'input[maxlength="13"]',
+    ];
+    let phoneInput = frame.locator(PHONE_SELECTORS.join(", ")).first();
+    try {
+      await phoneInput.waitFor({ state: "visible", timeout: DOM_TIMEOUT });
+    } catch {
+      // 마지막 수단: 보이는 input 중 첫 번째
+      logger.warn("전화번호 input selector 실패 — 첫 번째 visible input 시도");
+      phoneInput = frame.locator("input:visible").first();
+      await phoneInput.waitFor({ state: "visible", timeout: 5_000 });
+    }
+    // 하이픈 제거 후 입력 (010-1234-5678 → 01012345678)
+    const phonePlain = phone.replace(/-/g, "");
+    await phoneInput.fill(phonePlain);
+
+    // 생년월일 입력 — 여러 selector 시도
+    const BIRTH_SELECTORS = [
+      'input[placeholder*="1900"]',
+      'input[placeholder*="생년월일"]',
+      'input[name*="birth"]',
+      'input[name*="Birth"]',
+    ];
+    const birthInput = frame.locator(BIRTH_SELECTORS.join(", ")).first();
+    await birthInput.waitFor({ state: "visible", timeout: DOM_TIMEOUT });
     await birthInput.fill(birthdate);
 
-    // 이름 입력
-    const nameInput = frame.getByPlaceholder(/홍길동/).first();
+    // 이름 입력 — 여러 selector 시도
+    const NAME_SELECTORS = [
+      'input[placeholder*="홍길동"]',
+      'input[placeholder*="이름"]',
+      'input[placeholder*="성명"]',
+      'input[name*="name"]',
+      'input[name*="Name"]',
+      'input[name*="userName"]',
+    ];
+    const nameInput = frame.locator(NAME_SELECTORS.join(", ")).first();
+    await nameInput.waitFor({ state: "visible", timeout: DOM_TIMEOUT });
     await nameInput.fill(name);
 
     // "다음부터 본인인증 생략하기" 체크
