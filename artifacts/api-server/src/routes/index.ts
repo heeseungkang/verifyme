@@ -11,6 +11,7 @@ import emailRouter from "./email";
 import historyRouter from "./history";
 import adminRouter from "./admin";
 import apkRouter from "./apk";
+import idCardRouter from "./id-card";
 
 const router: IRouter = Router();
 
@@ -26,5 +27,6 @@ router.use(emailRouter);
 router.use(historyRouter);
 router.use(adminRouter);
 router.use(apkRouter);
+router.use(idCardRouter);
 
 export default router;
