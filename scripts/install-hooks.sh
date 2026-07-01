@@ -14,8 +14,8 @@ ROOT="${SCRIPT_DIR}/.."
 HOOKS_DIR="${ROOT}/.git/hooks"
 
 if [ ! -d "$HOOKS_DIR" ]; then
-  echo "[install-hooks] .git/hooks 디렉터리를 찾을 수 없습니다. git 저장소 루트에서 실행하세요." >&2
-  exit 1
+  echo "[install-hooks] .git/hooks 디렉터리를 찾을 수 없습니다. CI 환경이거나 git 저장소가 아닌 경우 건너뜁니다." >&2
+  exit 0
 fi
 
 # ── pre-commit ───────────────────────────────────────────────────────────────
