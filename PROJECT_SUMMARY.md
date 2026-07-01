@@ -185,6 +185,8 @@ pending → awaiting_otp → verified
 | GET | `/admin/server-info` | Admin IP + Admin JWT | 서버 정보 |
 | GET/GET | `/api/vnc`, `/vnc` | 없음 | noVNC 디버깅 뷰어 |
 
+<!-- router-count: 13 -->
+
 > **주의**: `adminRouter` 이후에 등록된 라우트는 모두 Admin IP + Admin JWT 가드를 상속한다 (→ `.agents/memory/api-router-admin-shadowing.md`).
 
 ---

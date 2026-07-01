@@ -46,19 +46,20 @@ if [ -f "$ROUTES_INDEX" ]; then
   ACTUAL_ROUTERS=$(grep -c "^router\.use(" "$ROUTES_INDEX" 2>/dev/null || true)
 fi
 
-# 요약 섹션 6 의 HTTP 메서드 행 수 (| GET | ... 형식)
-SUMMARY_ROUTE_ROWS=$(awk '/^## 6\..*라우트/,/^---/' "$SUMMARY" \
-  | grep -cE "^\| (GET|POST|PUT|DELETE|PATCH)\b" 2>/dev/null || true)
+# PROJECT_SUMMARY.md 섹션 6 의 <!-- router-count: N --> 마커에서 기대값 읽기.
+# 마커가 없으면 검사를 건너뛰고 마커 추가를 권고한다.
+EXPECTED_ROUTERS=$(grep -o '<!-- router-count: [0-9]\+ -->' "$SUMMARY" \
+  | grep -o '[0-9]\+' | head -1)
 
-# 라우터 모듈이 새로 추가되면 대체로 섹션 6 행도 늘어난다.
-# 단순 휴리스틱: 라우터 모듈 수가 마지막 확인 대비 2개 이상 증가하면 경고.
-# (기존 13개 라우터 대비 — 이 임계값은 실제 변화 기준으로 조정 가능)
-EXPECTED_ROUTERS=13
-if [ "$ACTUAL_ROUTERS" -gt $((EXPECTED_ROUTERS + 1)) ]; then
-  echo "[check-summary] ⚠ 새 라우터 모듈이 추가된 것 같습니다" >&2
-  echo "  router.use() 수: ${ACTUAL_ROUTERS}개 (기준: ${EXPECTED_ROUTERS}개)" >&2
+if [ -z "$EXPECTED_ROUTERS" ]; then
+  echo "[check-summary] ⚠ PROJECT_SUMMARY.md에 router-count 마커가 없습니다" >&2
+  echo "  섹션 6 끝에 <!-- router-count: ${ACTUAL_ROUTERS} --> 를 추가하세요." >&2
+  WARN=1
+elif [ "$ACTUAL_ROUTERS" -ne "$EXPECTED_ROUTERS" ]; then
+  echo "[check-summary] ⚠ 라우터 모듈 수 불일치" >&2
+  echo "  실제 router.use() 수: ${ACTUAL_ROUTERS}개  /  PROJECT_SUMMARY.md 마커: ${EXPECTED_ROUTERS}개" >&2
   echo "  → 섹션 6 (API 서버 주요 라우트) 및 섹션 14 (주요 파일 경로)를 업데이트하고" >&2
-  echo "    이 스크립트의 EXPECTED_ROUTERS 값을 ${ACTUAL_ROUTERS}로 변경하세요." >&2
+  echo "    섹션 6 끝의 <!-- router-count: --> 값을 ${ACTUAL_ROUTERS}로 변경하세요." >&2
   WARN=1
 fi
 
