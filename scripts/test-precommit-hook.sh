@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# scripts/test-precommit-hook.sh
+#
+# pre-commit 훅 통합 테스트.
+#
+# 임시 git 저장소를 생성하고:
+#   0. package.json prepare 스크립트가 install-hooks.sh 를 가리키는지 확인한다.
+#   1. install-hooks.sh 를 실행해 pre-commit 훅을 설치하고 실행 권한을 확인한다.
+#   2. PROJECT_SUMMARY.md 의 table-count 마커가 틀린 경우 실제 git commit 이
+#      차단(non-zero exit)되는지 확인한다.
+#   3. router-count 마커가 틀린 경우에도 차단되는지 확인한다.
+#   4. 두 마커가 모두 없는 경우에도 차단되는지 확인한다.
+#   5. 두 마커가 모두 정확한 경우 git commit 이 통과(exit 0)되는지 확인한다.
+#
+# 사용법:
+#   bash scripts/test-precommit-hook.sh
+#
+# 성공 시 exit 0, 실패 시 exit 1.
+
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="${SCRIPT_DIR}/.."
+
+PASS=0
+FAIL=0
+
+# ── 헬퍼 ──────────────────────────────────────────────────────────────────────
+
+pass() { echo "[PASS] $1 (exit=${2:-})"; PASS=$((PASS + 1)); }
+fail() { echo "[FAIL] $1 — ${2:-}" >&2; FAIL=$((FAIL + 1)); }
+
+TMPDIR=""
+
+# 임시 git 저장소를 초기화하고 필요한 파일 구조를 설정한다.
+setup_repo() {
+  TMPDIR="$(mktemp -d)"
+  cd "$TMPDIR"
+  git init -q
+  git config user.email "test@test.local"
+  git config user.name "Test"
+
+  # scripts/ 디렉터리: 실제 훅 스크립트를 복사한다.
+  mkdir -p scripts
+  cp "${ROOT}/scripts/install-hooks.sh" scripts/
+  cp "${ROOT}/scripts/check-summary-staleness.sh" scripts/
+
+  # lib/db/src/schema: pgTable 정의를 파일별로 1개씩 생성한다.
+  # (check-summary-staleness.sh 는 pgTable 이 있는 파일 수를 세므로 파일별로 분리한다.)
+  mkdir -p lib/db/src/schema
+  echo 'export const users = pgTable("users", {});' > lib/db/src/schema/users.ts
+  echo 'export const sessions = pgTable("sessions", {});' > lib/db/src/schema/sessions.ts
+
+  # artifacts/api-server/src/routes/index.ts: router.use() 호출을 3개 포함한다.
+  mkdir -p artifacts/api-server/src/routes
+  printf '%s\n' \
+    'router.use("/auth", authRouter);' \
+    'router.use("/verify", verifyRouter);' \
+    'router.use("/admin", adminRouter);' \
+    > artifacts/api-server/src/routes/index.ts
+
+  # pre-commit 훅 설치
+  bash scripts/install-hooks.sh > /dev/null 2>&1
+}
+
+cleanup_repo() {
+  cd /
+  [ -n "$TMPDIR" ] && rm -rf "$TMPDIR"
+  TMPDIR=""
+}
+
+# 실제 git commit 으로 테스트한다.
+# $1: 설명, $2: 기대 exit 코드 (0 또는 1), $3: PROJECT_SUMMARY.md 내용
+run_commit_case() {
+  local desc="$1"
+  local expected_exit="$2"
+  local summary_content="$3"
+
+  setup_repo
+
+  printf '%s\n' "$summary_content" > PROJECT_SUMMARY.md
+  echo "change-$$" > dummy.txt
+  git add .
+
+  set +e
+  git commit -m "test commit" --no-gpg-sign > /dev/null 2>&1
+  local actual_exit=$?
+  set -e
+
+  if [ "$actual_exit" -eq "$expected_exit" ]; then
+    pass "$desc" "$actual_exit"
+  else
+    fail "$desc" "expected exit ${expected_exit}, got ${actual_exit}"
+  fi
+
+  cleanup_repo
+}
+
+# ── 케이스 0: package.json prepare 스크립트 배선 확인 ─────────────────────────
+# pnpm install 이 prepare 훅을 통해 install-hooks.sh 를 실행하는지 검증한다.
+# 실제 pnpm install 을 실행하는 대신 package.json 선언을 직접 검사하여 배선 끊김을
+# 조기에 발견한다.
+PKG_JSON="${ROOT}/package.json"
+if grep -q '"prepare"' "$PKG_JSON" && grep -q 'install-hooks\.sh' "$PKG_JSON"; then
+  pass "package.json prepare 스크립트가 install-hooks.sh 를 가리킴"
+else
+  fail "package.json prepare 스크립트가 install-hooks.sh 를 참조하지 않음" \
+    "prepare 배선이 끊기면 fresh install 후 훅이 설치되지 않음"
+fi
+
+# ── 케이스 1: 훅 설치 후 실행 권한 확인 ──────────────────────────────────────
+setup_repo
+HOOK_FILE="$TMPDIR/.git/hooks/pre-commit"
+if [ -x "$HOOK_FILE" ]; then
+  pass "install-hooks.sh 실행 후 pre-commit 훅 파일이 실행 가능(+x)"
+else
+  fail "pre-commit 훅 파일이 존재하지 않거나 실행 권한 없음" "$HOOK_FILE"
+fi
+cleanup_repo
+
+# ── 케이스 2: table-count 마커 불일치 → git commit 차단 ──────────────────────
+run_commit_case \
+  "table-count 불일치 → git commit 차단" \
+  1 \
+  "# Summary
+<!-- table-count: 99 -->
+<!-- router-count: 3 -->"
+
+# ── 케이스 3: router-count 마커 불일치 → git commit 차단 ─────────────────────
+run_commit_case \
+  "router-count 불일치 → git commit 차단" \
+  1 \
+  "# Summary
+<!-- table-count: 2 -->
+<!-- router-count: 1 -->"
+
+# ── 케이스 4: 마커 없음 → git commit 차단 ────────────────────────────────────
+run_commit_case \
+  "마커 없음 → git commit 차단" \
+  1 \
+  "# Summary — no markers here"
+
+# ── 케이스 5: 두 마커 정확 → git commit 통과 ─────────────────────────────────
+run_commit_case \
+  "table-count·router-count 일치 → git commit 통과" \
+  0 \
+  "# Summary
+<!-- table-count: 2 -->
+<!-- router-count: 3 -->"
+
+# ── 결과 요약 ─────────────────────────────────────────────────────────────────
+echo ""
+echo "결과: ${PASS}개 통과, ${FAIL}개 실패"
+
+if [ "$FAIL" -gt 0 ]; then
+  exit 1
+fi
+exit 0

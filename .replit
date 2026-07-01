@@ -24,6 +24,10 @@ args = "Browser VNC (port 5900)"
 task = "workflow.run"
 args = "check-summary"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "pre-commit-hook"
+
 [[workflows.workflow]]
 name = "Browser VNC (port 5900)"
 author = "agent"
@@ -42,6 +46,17 @@ author = "agent"
 [[workflows.workflow.tasks]]
 task = "shell.exec"
 args = "bash scripts/check-summary-staleness.sh --strict"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow]]
+name = "pre-commit-hook"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "bash scripts/test-precommit-hook.sh"
 
 [workflows.workflow.metadata]
 isValidation = true
