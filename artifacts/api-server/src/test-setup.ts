@@ -1,12 +1,25 @@
 /**
  * 금융인증서 등록 인터랙티브 스크립트
  * setupRequest() → OTP stdin 대기 → setupConfirm() → PIN OCR 자동 입력
+ *
+ * 실행 방법 (VNC에서 브라우저 확인 가능):
+ *   DISPLAY=:0 FINAUTH_PHONE=01044309113 FINAUTH_BIRTHDATE=19900101 FINAUTH_NAME=홍길동 \
+ *   npx tsx src/test-setup.ts
+ *
+ * OTP를 환경변수로 미리 지정하면 stdin 없이 자동 진행:
+ *   FINAUTH_OTP=123456 ...
  */
 import "./lib/socks-override";
 import { setupRequest, setupConfirm } from "./lib/id-card-automation";
 import * as readline from "readline";
 
 function askOtp(): Promise<string> {
+  // 환경변수로 미리 지정된 OTP가 있으면 바로 사용
+  const envOtp = process.env.FINAUTH_OTP?.trim();
+  if (envOtp) {
+    console.log(`▶ 환경변수 FINAUTH_OTP 사용: ${envOtp}`);
+    return Promise.resolve(envOtp);
+  }
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   return new Promise((resolve) => {
     rl.question("\n▶ 문자로 받은 6자리 OTP를 입력하세요: ", (ans) => {

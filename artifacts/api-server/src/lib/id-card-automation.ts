@@ -649,24 +649,112 @@ export async function setupRequest(): Promise<void> {
       'input[maxlength="13"]',
     ];
     let phoneInput = null as ReturnType<typeof frame.locator> | null;
+    let phoneSelector = "";
     for (const sel of PHONE_SELECTOR_LIST) {
       try {
         const candidate = frame.locator(sel).first();
         await candidate.waitFor({ state: "visible", timeout: 3_000 });
         phoneInput = candidate;
+        phoneSelector = sel;
         logger.info({ selector: sel }, "전화번호 input 선택");
         break;
       } catch { /* 다음 selector 시도 */ }
     }
     if (!phoneInput) {
       logger.warn("전화번호 input selector 실패 — 이름 다음 visible tel input 시도");
-      phoneInput = frame.locator('input[type="tel"]').last();
+      phoneSelector = 'input[type="tel"]';
+      phoneInput = frame.locator(phoneSelector).last();
       await phoneInput.waitFor({ state: "visible", timeout: 5_000 });
     }
-    // YESKEY input은 React 제어 컴포넌트 — fill() 대신 pressSequentially()로 실제 키 이벤트 발생
+
     const phonePlain = phone.replace(/-/g, "");
+
+    /** 전화번호 입력 후 실제 값 검증 — 입력 마스크가 포맷을 바꿀 수 있으므로 숫자만 추출해서 비교 */
+    const verifyPhoneValue = async (): Promise<boolean> => {
+      const val = await phoneInput!.inputValue().catch(() => "");
+      const digits = val.replace(/\D/g, "");
+      logger.info({ raw: val, digits }, "전화번호 입력 값 확인");
+      return digits === phonePlain;
+    };
+
+    // ── 방법 A: click + pressSequentially (실제 키 이벤트) ──────────────────
+    logger.info("전화번호 입력 방법 A: pressSequentially");
     await phoneInput.click();
-    await phoneInput.pressSequentially(phonePlain, { delay: 50 });
+    await page.waitForTimeout(200);
+    // 기존 값 초기화
+    await phoneInput.press("Control+a");
+    await phoneInput.press("Delete");
+    await page.waitForTimeout(100);
+    await phoneInput.pressSequentially(phonePlain, { delay: 60 });
+    await page.waitForTimeout(400);
+
+    if (!await verifyPhoneValue()) {
+      // ── 방법 B: React nativeInputValueSetter ────────────────────────────
+      logger.warn("방법 A 실패 — 방법 B: React nativeInputValueSetter + input/change 이벤트");
+      await frame.evaluate(({ sel, val }: { sel: string; val: string }) => {
+        const el = document.querySelector(sel) as HTMLInputElement | null;
+        if (!el) throw new Error("phone input not found: " + sel);
+        el.focus();
+        const nativeSetter = Object.getOwnPropertyDescriptor(
+          window.HTMLInputElement.prototype, "value"
+        )?.set;
+        nativeSetter?.call(el, val);
+        el.dispatchEvent(new Event("input",  { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+        el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true }));
+      }, { sel: phoneSelector, val: phonePlain });
+      await page.waitForTimeout(400);
+
+      if (!await verifyPhoneValue()) {
+        // ── 방법 C: fill() ───────────────────────────────────────────────
+        logger.warn("방법 B 실패 — 방법 C: fill()");
+        await phoneInput.fill("");
+        await page.waitForTimeout(100);
+        await phoneInput.fill(phonePlain);
+        await page.waitForTimeout(400);
+
+        if (!await verifyPhoneValue()) {
+          // ── 방법 D: 한 글자씩 + 각각 input/change 이벤트 ─────────────
+          logger.warn("방법 C 실패 — 방법 D: 글자별 JS 이벤트");
+          await frame.evaluate((sel: string) => {
+            const el = document.querySelector(sel) as HTMLInputElement | null;
+            if (el) {
+              const nativeSetter = Object.getOwnPropertyDescriptor(
+                window.HTMLInputElement.prototype, "value"
+              )?.set;
+              nativeSetter?.call(el, "");
+              el.dispatchEvent(new Event("input", { bubbles: true }));
+            }
+          }, phoneSelector);
+          for (const ch of phonePlain) {
+            await frame.evaluate(({ sel, ch: c }: { sel: string; ch: string }) => {
+              const el = document.querySelector(sel) as HTMLInputElement | null;
+              if (!el) return;
+              const nativeSetter = Object.getOwnPropertyDescriptor(
+                window.HTMLInputElement.prototype, "value"
+              )?.set;
+              nativeSetter?.call(el, el.value + c);
+              el.dispatchEvent(new KeyboardEvent("keydown",  { key: c, bubbles: true }));
+              el.dispatchEvent(new KeyboardEvent("keypress", { key: c, bubbles: true }));
+              el.dispatchEvent(new Event("input",            { bubbles: true }));
+              el.dispatchEvent(new KeyboardEvent("keyup",    { key: c, bubbles: true }));
+            }, { sel: phoneSelector, ch });
+            await page.waitForTimeout(60);
+          }
+          await page.waitForTimeout(400);
+
+          if (!await verifyPhoneValue()) {
+            const finalVal = await phoneInput.inputValue().catch(() => "");
+            throw new IdCardError(
+              `전화번호 입력 실패: 모든 방법 시도 후 값="${finalVal}"`,
+              "FAILED",
+            );
+          }
+          logger.info("전화번호 입력 방법 D 성공");
+        } else { logger.info("전화번호 입력 방법 C 성공"); }
+      } else { logger.info("전화번호 입력 방법 B 성공"); }
+    } else { logger.info("전화번호 입력 방법 A 성공"); }
+
     logger.info({ phone: phonePlain.slice(0, 3) + "****" }, "전화번호 입력 완료");
 
     // 생년월일 입력 — 여러 selector 시도
