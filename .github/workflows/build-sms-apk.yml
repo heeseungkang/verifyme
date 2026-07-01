@@ -1,0 +1,116 @@
+name: Build SMS Receiver APK
+
+# 목적: Android SDK가 없는 환경(Replit 등)에서도 APK를 빌드할 수 있도록
+#       GitHub Actions에서 빌드를 대신 수행하고 결과물을 Artifact로 업로드한다.
+#
+# 트리거:
+#   1. 수동 실행 (workflow_dispatch) — WEBHOOK_BASE_URL 입력 가능
+#   2. apk-src/ 내 소스 변경 시 main 브랜치 push 자동 빌드
+#
+# 사용법 (수동 빌드):
+#   GitHub → Actions → "Build SMS Receiver APK" → Run workflow
+#   → webhook_base_url 에 실제 서버 origin 입력 (예: https://api.example.com)
+#
+# 출력물: Artifacts 탭에서 sms-receiver-signed-apk 다운로드
+
+on:
+  workflow_dispatch:
+    inputs:
+      webhook_base_url:
+        description: |
+          Webhook base URL (trailing slash 없이)
+          예) https://api.example.com
+        required: false
+        default: 'https://api.verify.me.kr'
+
+  push:
+    branches: [main]
+    paths:
+      - 'artifacts/sms-receiver/apk-src/**'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      # ── 1. 체크아웃 ──────────────────────────────────────────────────────────
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # ── 2. JDK 17 설정 ───────────────────────────────────────────────────────
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      # ── 3. Android build-tools 35.0.0 + platform android-34 설치 ─────────────
+      # ubuntu-latest 러너에는 이미 Android SDK(ANDROID_HOME)가 설치되어 있으므로
+      # sdkmanager로 필요한 컴포넌트만 추가 설치한다.
+      - name: Install Android SDK components
+        run: |
+          yes | sdkmanager \
+            "build-tools;35.0.0" \
+            "platforms;android-34" \
+            2>&1 | grep -v "^Warning: File"
+          echo "build-tools 35.0.0 + android-34 installed"
+
+      # ── 4. WEBHOOK_BASE_URL 결정 ─────────────────────────────────────────────
+      - name: Resolve WEBHOOK_BASE_URL
+        id: url
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            URL="${{ github.event.inputs.webhook_base_url }}"
+          else
+            URL="https://api.verify.me.kr"
+          fi
+          # 후행 슬래시 제거
+          URL="${URL%/}"
+          echo "webhook_base_url=${URL}" >> "$GITHUB_OUTPUT"
+          echo "Building APK with WEBHOOK_BASE_URL=${URL}"
+
+      # ── 5. APK 빌드 ──────────────────────────────────────────────────────────
+      - name: Build APK
+        working-directory: artifacts/sms-receiver/apk-src
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+          WEBHOOK_BASE_URL: ${{ steps.url.outputs.webhook_base_url }}
+        run: |
+          chmod +x build-apk.sh
+          bash build-apk.sh
+
+      # ── 6. APK 검증 ──────────────────────────────────────────────────────────
+      - name: Verify APK
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+        run: |
+          APK="artifacts/sms-receiver/sms-receiver-signed.apk"
+
+          # 파일 존재 + 크기 확인
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK not found at $APK" >&2
+            exit 1
+          fi
+          SIZE=$(stat -c%s "$APK")
+          echo "APK size: ${SIZE} bytes"
+          if [ "$SIZE" -lt 10240 ]; then
+            echo "ERROR: APK too small (${SIZE} bytes) — build may have failed" >&2
+            exit 1
+          fi
+
+          # 서명 검증
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME/build-tools"/*/ | sort -V | tail -1)
+          "${BUILD_TOOLS}apksigner" verify --verbose "$APK" 2>&1 | head -5
+
+          # APK 내 패키지명 확인
+          "${BUILD_TOOLS}aapt" dump badging "$APK" | grep "^package:"
+          echo "APK verification passed"
+
+      # ── 7. Artifact 업로드 ───────────────────────────────────────────────────
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: sms-receiver-signed-apk
+          path: artifacts/sms-receiver/sms-receiver-signed.apk
+          retention-days: 30
+          if-no-files-found: error
