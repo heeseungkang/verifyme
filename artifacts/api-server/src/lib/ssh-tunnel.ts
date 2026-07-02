@@ -216,6 +216,11 @@ export function isSshTunnelReady(): boolean {
   return ready;
 }
 
+/** True when the SSH gateway host + key are configured (tunnel can be attempted). */
+export function isSshConfigured(): boolean {
+  return !!(HOST && SSH_KEY);
+}
+
 function shutdown(): void {
   shuttingDown = true;
   if (child) {

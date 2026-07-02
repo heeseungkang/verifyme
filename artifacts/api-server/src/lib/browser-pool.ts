@@ -3,7 +3,7 @@ import { execSync, spawn } from "child_process";
 import { existsSync } from "fs";
 import { logger } from "./logger";
 import { initLocalProxies, getRandomLocalProxy, getLocalProxyByIndex } from "./local-proxy";
-import { initSshTunnel, getSshProxy } from "./ssh-tunnel";
+import { initSshTunnel, getSshProxy, isSshConfigured } from "./ssh-tunnel";
 import { stealthInitScript } from "./stealth";
 
 // ── Xvfb 가상 디스플레이 자동 시작 ──────────────────────────────────────────
@@ -326,21 +326,40 @@ class BrowserPool {
     const defaultHeadless = IS_PROD || (await ensureXvfb(), !process.env.DISPLAY);
     const headless = options?.headless ?? defaultHeadless;
 
-    // 프록시 선택. 금융인증서 연결기기 IP 바인딩 때문에 verify/setup은 반드시
-    // 동일한 exit IP를 써야 한다(랜덤이면 auto-conn-check가 "연결기기 정보가
-    // 잘못되었습니다"로 실패). FINAUTH_PROXY_INDEX가 설정되면 해당 업스트림에 고정.
+    // 프록시 선택. 금융인증서 연결기기 IP 바인딩 때문에 setup/verify는 반드시
+    // 동일한 exit IP를 써야 한다(exit IP가 바뀌면 auto-conn-check가 "연결기기
+    // 정보가 잘못되었습니다"로 실패). 우선순위:
+    //   1. SSH 터널(고정 단일 한국 IP)이 설정돼 있으면 최우선 — 가장 안정적.
+    //   2. FINAUTH_PROXY_INDEX 지정 시 해당 SOCKS5 업스트림에 고정.
+    //   3. (비권장) 랜덤 로컬 프록시 — exit IP가 회전하면 기기 바인딩이 깨진다.
     await initLocalProxies();
-    const pinIdx = process.env.FINAUTH_PROXY_INDEX;
-    const proxyConfig = (pinIdx !== undefined && pinIdx.trim() !== "")
-      ? getLocalProxyByIndex(Number(pinIdx))
-      : getRandomLocalProxy();
+    let proxyConfig: { server: string; username?: string; password?: string } | undefined;
+    let persistentBypass = PROXY_BYPASS;
+    // SSH 터널은 게이트웨이가 실제 접속 가능할 때만(USE_SSH_TUNNEL=1) 우선 사용.
+    // 미접속 상태에서 켜두면 매 호출이 25초 타임아웃을 기다리므로 기본은 off.
+    if (USE_SSH_TUNNEL && isSshConfigured()) {
+      await initSshTunnel();
+      const ssh = getSshProxy();
+      if (ssh) {
+        proxyConfig = ssh;
+        persistentBypass = ""; // 고정 한국 IP로 전부 라우팅(Google 포함)
+      }
+    }
+    if (!proxyConfig) {
+      // SSH 터널이 없으면 고정 인덱스 사용. 기본값 0 — setup/verify가 같은
+      // 업스트림(=같은 exit IP)을 쓰도록 보장한다. 랜덤이면 매 실행마다 IP가
+      // 바뀌어 연결기기 바인딩이 깨진다(auto-conn-check 000003).
+      const pinIdx = process.env.FINAUTH_PROXY_INDEX?.trim();
+      const idx = pinIdx ? Number(pinIdx) : 0;
+      proxyConfig = getLocalProxyByIndex(idx);
+    }
     if (proxyConfig) {
       logger.info(
-        { server: proxyConfig.server, bypass: PROXY_BYPASS, pinned: pinIdx ?? null },
-        "Persistent context: using SOCKS5 proxy for gov.kr",
+        { server: proxyConfig.server, bypass: persistentBypass, ssh: isSshConfigured() },
+        "Persistent context: proxy selected for gov.kr",
       );
     } else {
-      logger.warn("Persistent context: no SOCKS5 proxy available — direct connection to gov.kr");
+      logger.warn("Persistent context: no proxy available — direct connection to gov.kr");
     }
 
     logger.info({ userDataDir, headless }, "Launching persistent Chromium context");
@@ -355,7 +374,7 @@ class BrowserPool {
       timezoneId:      "Asia/Seoul",
       viewport:        { width: 1280, height: 800 },
       ignoreHTTPSErrors: true,
-      ...(proxyConfig ? { proxy: { ...proxyConfig, bypass: PROXY_BYPASS } } : {}),
+      ...(proxyConfig ? { proxy: { ...proxyConfig, bypass: persistentBypass } } : {}),
     });
 
     await context.addInitScript(() => {
