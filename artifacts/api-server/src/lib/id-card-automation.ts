@@ -33,7 +33,7 @@ import { startCapture, stopCapture } from "./carrier-shots";
 const GOVKR_URL = "https://www.gov.kr/main?a=AA090UserJuminIsCertApp&img=031#noaction";
 const NAV_TIMEOUT  = 45_000;
 const DOM_TIMEOUT  = 20_000;
-const MAX_CAPTCHA_TRIES = 6;
+const MAX_CAPTCHA_TRIES = 10;
 
 const GROQ_URL   = "https://api.groq.com/openai/v1/chat/completions";
 const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
@@ -45,7 +45,7 @@ function cfAiUrl(model: string): string {
   return `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`;
 }
 
-const CAPTCHA_PROMPT = "이 보안문자 이미지에서 숫자만 읽어 주세요. 숫자만 그대로 답하고 다른 설명은 하지 마세요.";
+const CAPTCHA_PROMPT = "이 보안문자 이미지의 문자를 읽어 주세요. 영문자와 숫자가 섞일 수 있습니다. 보이는 문자만 공백 없이 그대로 답하고 다른 설명은 하지 마세요.";
 
 export function getProfileDir(): string {
   return process.env.FINAUTH_PROFILE_DIR ?? join(homedir(), "govkr-finauth");
@@ -593,25 +593,65 @@ async function enterPinViaOcrKeypad(
     await page.mouse.click((target.cx / 100) * vp.width, (target.cy / 100) * vp.height);
   };
 
+  // ── 사전 DOM 스캔: 루프 진입 전 한 번에 모든 digit 위치 파악 ──────────────
+  // 성공 시 per-digit paths 1~3 의 timeout 낭비(200+300ms×6 = 3s) 완전 제거.
+  // YESKEY 보안 키패드(이미지/Canvas)처럼 DOM 스캔 실패 시 → 첫 digit에서 OCR 1회.
+  {
+    const kElPre = await ensureKeypadEl();
+    if (kElPre) {
+      const domMap = await getKeypadPositionMapFromDom(kElPre);
+      if (domMap && domMap.size >= 8) {
+        cachedMap = domMap;
+        mapFingerprint = await fingerprint() ?? null;
+        logger.info({ digits: domMap.size }, "키패드 DOM 사전 스캔 성공 — OCR/timeout 우회");
+      }
+    }
+    // DOM 스캔 실패 시 cachedMap은 null 유지 → 첫 digit에서 OCR 실행
+  }
+
   for (const digit of digits) {
-    // ── 1) getByRole 직접 클릭 ── 주 경로, TEXT 버튼이면 여기서 완료 (~5ms) ──
-    // Playwright 녹화와 동일한 방식. exact:true로 오매칭 차단.
-    // timeout 200ms: 이미 렌더된 버튼이면 즉시, 최초 렌더 지연도 여유 있게 수용.
+    // ── 0) 사전 DOM 맵 / OCR 캐시 직접 사용 (빠름) ─────────────────────────
+    // 캐시 있으면 paths 1~3 timeout 없이 즉시 클릭.
+    if (cachedMap) {
+      const curFp = await fingerprint();
+      if (curFp !== null && curFp !== mapFingerprint) {
+        // 재셔플 감지 → DOM 재스캔, 실패 시 OCR 재실행
+        logger.info("키패드 재셔플 감지 — 재스캔");
+        cachedMap = null;
+        const kElR = await ensureKeypadEl();
+        if (kElR) cachedMap = await getKeypadPositionMapFromDom(kElR);
+        if (!cachedMap) {
+          const shot = await settledKeypadShot();
+          cachedMap = await getKeypadPositionMap(shot.buf);
+          mapFingerprint = shot.fp;
+        } else {
+          mapFingerprint = curFp;
+        }
+      }
+      const target = cachedMap?.get(digit);
+      if (target) {
+        await clickAtOcrPos(target);
+        logger.info({ digit, via: "dom-cache" }, "PIN 키패드 클릭");
+        await page.waitForTimeout(80);
+        continue;
+      }
+    }
+
+    // ── 1) getByRole 직접 클릭 (100ms timeout) ─────────────────────────────
     try {
       await frame.getByRole("button", { name: digit, exact: true })
-        .first()
-        .click({ timeout: 200 });
+        .first().click({ timeout: 100 });
       logger.info({ digit, via: "getByRole" }, "PIN 키패드 클릭");
-      await page.waitForTimeout(120);
+      await page.waitForTimeout(80);
       continue;
     } catch { /* 다음 경로 */ }
 
-    // ── 2) 공백 포함 버튼명 폴백 (접근성 이름에 앞뒤 공백이 있는 경우) ──────
+    // ── 2) 공백 포함 버튼명 폴백 (150ms timeout) ───────────────────────────
     try {
       const re = new RegExp(`^\\s*${digit}\\s*$`);
-      await frame.locator("button").filter({ hasText: re }).first().click({ timeout: 300 });
+      await frame.locator("button").filter({ hasText: re }).first().click({ timeout: 150 });
       logger.info({ digit, via: "button-regex" }, "PIN 키패드 클릭");
-      await page.waitForTimeout(120);
+      await page.waitForTimeout(80);
       continue;
     } catch { /* 다음 경로 */ }
 
@@ -631,20 +671,19 @@ async function enterPinViaOcrKeypad(
         }, digit);
         if (ok) {
           logger.info({ digit, via: "js-evaluate" }, "PIN 키패드 클릭");
-          await page.waitForTimeout(120);
+          await page.waitForTimeout(80);
           continue;
         }
       } catch { /* 다음 경로 */ }
     }
 
-    // ── 4) DOM dataset 추출 (data-value/data-key 속성 보유 이미지 키패드, ~5ms) ─
+    // ── 4) DOM dataset 추출 (~5ms) ─────────────────────────────────────────
     let posMap: Map<string, DigitPosition> | null = null;
     const kEl = await ensureKeypadEl();
     if (kEl) posMap = await getKeypadPositionMapFromDom(kEl);
 
-    // ── 5) AI OCR 폴백 (순수 이미지 보안 키패드 — 1회 OCR 후 캐시 재사용) ──
+    // ── 5) AI OCR 폴백 (1회 OCR 후 캐시 재사용) ────────────────────────────
     if (!posMap) {
-      // 지문 불일치(재배열) 또는 지문 취득 실패 시 캐시 무효화 → 안전 재-OCR
       const curFp = await fingerprint();
       const canReuse = !!cachedMap && !!mapFingerprint && curFp !== null && curFp === mapFingerprint;
       if (cachedMap && !canReuse) {
@@ -652,7 +691,7 @@ async function enterPinViaOcrKeypad(
         cachedMap = null;
       }
       if (!cachedMap) {
-        const shot = await settledKeypadShot();   // 안정 프레임 확보 후 촬영
+        const shot = await settledKeypadShot();
         cachedMap = await getKeypadPositionMap(shot.buf);
         mapFingerprint = shot.fp;
       } else {
@@ -665,7 +704,7 @@ async function enterPinViaOcrKeypad(
     if (!target) throw new IdCardError(`키패드에서 '${digit}' 위치 미발견`, "PIN_ENTRY_FAILED");
     logger.info({ digit, cx: target.cx, cy: target.cy, via: "ocr" }, "PIN 키패드 클릭");
     await clickAtOcrPos(target);
-    await page.waitForTimeout(120);
+    await page.waitForTimeout(80);
   }
 }
 
@@ -1579,6 +1618,22 @@ export async function verifyIdCard(
 
     // ── 7. 캡차 해결 루프 ─────────────────────────────────────────────
     let captchaSolver: CaptchaSolver = "groq";
+    let solverFailCount = 0; // 같은 솔버 연속 실패 횟수 (2회 초과 시 솔버 전환)
+
+    /** 캡차 이미지 새로고침 — "새로고침" 또는 "다시" 버튼 */
+    const refreshCaptcha = async (): Promise<void> => {
+      try {
+        const refreshBtn = page.locator(
+          "button:has-text('새로고침'), button:has-text('새로 받기'), " +
+          "a:has-text('새로고침'), img[alt*='새로고침'], img[alt*='refresh'], " +
+          "[onclick*='captcha'], [class*='captcha'][class*='refresh']",
+        ).first();
+        await refreshBtn.waitFor({ state: "visible", timeout: 1_500 });
+        await refreshBtn.click();
+        await page.waitForTimeout(600);
+        logger.info("캡차 새로고침 완료");
+      } catch { /* 버튼 없으면 무시 */ }
+    };
 
     for (let attempt = 1; attempt <= MAX_CAPTCHA_TRIES; attempt++) {
       step(`캡차 해결 중 (시도 ${attempt}/${MAX_CAPTCHA_TRIES}, solver: ${captchaSolver})`);
@@ -1586,20 +1641,25 @@ export async function verifyIdCard(
       const captchaImg = await screenshotCaptcha(page);
       let captchaText = "";
       try {
-        captchaText = await solveCaptcha(captchaImg, captchaSolver);
+        const raw = await solveCaptcha(captchaImg, captchaSolver);
+        // 응답 정제: 공백·특수문자 제거, 영숫자만 남김
+        captchaText = raw.replace(/[^a-zA-Z0-9가-힣]/g, "").trim();
       } catch (e) {
-        logger.warn({ err: String(e) }, "캡차 솔버 실패, 전환");
+        logger.warn({ err: String(e) }, "캡차 솔버 예외, 솔버 전환");
         captchaSolver = nextSolver(captchaSolver);
+        solverFailCount = 0;
         continue;
       }
 
       if (!captchaText || captchaText.length < 4) {
         logger.warn({ captchaText }, "캡차 응답이 너무 짧음");
-        captchaSolver = nextSolver(captchaSolver);
+        solverFailCount++;
+        if (solverFailCount >= 2) { captchaSolver = nextSolver(captchaSolver); solverFailCount = 0; }
+        await refreshCaptcha();
         continue;
       }
 
-      logger.info({ attempt, captchaText, captchaSolver }, "캡차 해결");
+      logger.info({ attempt, captchaText, captchaSolver }, "캡차 해결 시도");
 
       const captchaInput = page.getByRole("textbox", { name: /입력확인/ }).first();
       await captchaInput.waitFor({ state: "visible", timeout: DOM_TIMEOUT });
@@ -1608,7 +1668,6 @@ export async function verifyIdCard(
 
       step("확인하기 클릭");
       await page.getByRole("button", { name: "확인하기" }).click();
-      // 고정 2500ms sleep 제거 — 결과/캡차 재입력 텍스트가 나타날 때까지 event-driven 대기
       await page.waitForFunction(
         () => {
           const t = (document.body as HTMLElement).innerText;
@@ -1616,7 +1675,7 @@ export async function verifyIdCard(
                  t.includes("보안문자") || t.includes("입력확인") || t.includes("다시 입력");
         },
         { timeout: 10_000 },
-      ).catch(() => { /* 타임아웃 시 다음 bodyText 체크로 진행 */ });
+      ).catch(() => { /* 타임아웃 시 bodyText 체크로 진행 */ });
 
       const bodyText = await page.evaluate("document.body.innerText").catch(() => "") as string;
 
@@ -1624,9 +1683,12 @@ export async function verifyIdCard(
         return parseResult(page);
       }
       if (bodyText.includes("보안문자") || bodyText.includes("입력확인") || bodyText.includes("다시 입력")) {
-        logger.warn({ attempt, captchaText }, "캡차 거부됨, 재시도");
-        captchaSolver = nextSolver(captchaSolver);
-        await page.waitForTimeout(800);
+        logger.warn({ attempt, captchaText }, "캡차 거부됨 — 새로고침 후 재시도");
+        solverFailCount++;
+        // 같은 솔버 2회 연속 실패 시 전환
+        if (solverFailCount >= 2) { captchaSolver = nextSolver(captchaSolver); solverFailCount = 0; }
+        await refreshCaptcha();
+        await page.waitForTimeout(500);
         continue;
       }
 
