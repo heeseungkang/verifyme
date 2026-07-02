@@ -77,3 +77,19 @@ export function getRandomLocalProxy(): { server: string } | undefined {
 export function hasLocalProxies(): boolean {
   return localProxyUrls.length > 0;
 }
+
+/** 로컬 포워더 개수 (= 설정된 SOCKS5 업스트림 개수) */
+export function localProxyCount(): number {
+  return localProxyUrls.length;
+}
+
+/**
+ * 인덱스로 특정 로컬 포워더를 고정 선택.
+ * 인덱스 → 업스트림 매핑(SOCKS5_PROXY_URL=0, SOCKS5_PROXY_URL2=1, ...)은
+ * 프로세스 재시작해도 안정적이라, 금융인증서 연결기기 IP 바인딩을 고정하는 데 쓴다.
+ */
+export function getLocalProxyByIndex(index: number): { server: string } | undefined {
+  if (localProxyUrls.length === 0) return undefined;
+  const url = localProxyUrls[index % localProxyUrls.length];
+  return url ? { server: url } : undefined;
+}

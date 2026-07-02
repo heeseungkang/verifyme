@@ -2,7 +2,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import { execSync, spawn } from "child_process";
 import { existsSync } from "fs";
 import { logger } from "./logger";
-import { initLocalProxies, getRandomLocalProxy } from "./local-proxy";
+import { initLocalProxies, getRandomLocalProxy, getLocalProxyByIndex } from "./local-proxy";
 import { initSshTunnel, getSshProxy } from "./ssh-tunnel";
 import { stealthInitScript } from "./stealth";
 
@@ -326,11 +326,19 @@ class BrowserPool {
     const defaultHeadless = IS_PROD || (await ensureXvfb(), !process.env.DISPLAY);
     const headless = options?.headless ?? defaultHeadless;
 
-    // 프록시 풀 초기화 후 랜덤 SOCKS5 선택
+    // 프록시 선택. 금융인증서 연결기기 IP 바인딩 때문에 verify/setup은 반드시
+    // 동일한 exit IP를 써야 한다(랜덤이면 auto-conn-check가 "연결기기 정보가
+    // 잘못되었습니다"로 실패). FINAUTH_PROXY_INDEX가 설정되면 해당 업스트림에 고정.
     await initLocalProxies();
-    const proxyConfig = getRandomLocalProxy();
+    const pinIdx = process.env.FINAUTH_PROXY_INDEX;
+    const proxyConfig = (pinIdx !== undefined && pinIdx.trim() !== "")
+      ? getLocalProxyByIndex(Number(pinIdx))
+      : getRandomLocalProxy();
     if (proxyConfig) {
-      logger.info({ server: proxyConfig.server, bypass: PROXY_BYPASS }, "Persistent context: using SOCKS5 proxy for gov.kr");
+      logger.info(
+        { server: proxyConfig.server, bypass: PROXY_BYPASS, pinned: pinIdx ?? null },
+        "Persistent context: using SOCKS5 proxy for gov.kr",
+      );
     } else {
       logger.warn("Persistent context: no SOCKS5 proxy available — direct connection to gov.kr");
     }

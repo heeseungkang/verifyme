@@ -833,6 +833,10 @@ async function clickThroughYeskeyLinks(page: Page): Promise<Set<string>> {
   await personalLink.waitFor({ state: "visible", timeout: 5_000 });
   const preClickFrameUrls = new Set(page.frames().map((f) => f.url()));
   await personalLink.click();
+  // YESKEY SDK가 개인용 클릭 후 인증 frame 콘텐츠를 로드/재로드할 시간.
+  // 이 settle 대기를 제거하면 getCertFrame이 콘텐츠 전환 전 frame을 잡아
+  // PIN 키패드가 렌더되기 전 상태를 반환해 실패한다(레이스).
+  await page.waitForTimeout(1_500);
 
   return preClickFrameUrls;
 }
@@ -1422,9 +1426,36 @@ export async function verifyIdCard(
   const step = (s: string) => { logger.info({ step: s }, "IdCard step"); onStep?.(s); };
 
   step("브라우저 시작 중");
-  // gov.kr 진위확인은 reCAPTCHA 없음 — headless:true 로 Xvfb 오버헤드 제거
-  const { page, context: ctx } = await openPersistentPage({ headless: true });
+  // NOTE: headless:true 는 사용 금지. YESKEY(금융인증서) SDK는 window.open() 팝업/동적
+  // iframe으로 PIN 서명 UI를 로드하는데, headless 모드에서는 팝업이 실제 창을 만들지
+  // 못해 PIN 입력 후 서명 완료가 silently 멈춘다(성명 폼으로 진행 안 됨).
+  // → 기본값(개발: Xvfb headless:false / 운영: headless:true) 사용.
+  const { page, context: ctx } = await openPersistentPage();
   if (sessionId) startCapture(sessionId, page);
+
+  // ── (디버그) 네트워크 캡처: FINAUTH_NETLOG=1 일 때만 활성 ──────────
+  // gov.kr/YESKEY가 호출하는 내부 JSON API를 역추적해 HTTP-only 최적화 가능성 분석용.
+  const netEntries: Array<Record<string, unknown>> = [];
+  if (process.env.FINAUTH_NETLOG === "1") {
+    ctx.on("response", (resp) => {
+      void (async () => {
+        try {
+          const req = resp.request();
+          const rt = req.resourceType();
+          if (!["xhr", "fetch", "document"].includes(rt)) return;
+          const ct = resp.headers()["content-type"] ?? "";
+          let body = "";
+          if (ct.includes("json") || ct.includes("text") || ct.includes("xml")) {
+            body = (await resp.text().catch(() => "")).slice(0, 800);
+          }
+          netEntries.push({
+            method: req.method(), url: resp.url(), status: resp.status(),
+            rt, ct, post: req.postData()?.slice(0, 500) ?? null, body,
+          });
+        } catch { /* ignore */ }
+      })();
+    });
+  }
 
   try {
     // ── 1. gov.kr 접속 (세션 재사용 체크 포함) ───────────────────────
@@ -1467,10 +1498,35 @@ export async function verifyIdCard(
             break;
           } catch { /* 다음 */ }
         }
-        if (!found) throw new IdCardError(
-          "저장된 금융인증서가 없습니다. POST /v1/verify/id-card/setup/request 로 먼저 설정하세요.",
-          "SETUP_REQUIRED",
-        );
+        if (!found) {
+          if (process.env.FINAUTH_NETLOG === "1") {
+            try {
+              await page.screenshot({ path: "/tmp/finauth-fail.png", fullPage: true });
+              const dump: Record<string, unknown> = {};
+              const frames = page.frames().filter((f) => f.url().includes("yeskey"));
+              dump["frames"] = [];
+              for (const f of frames) {
+                const info = await f.evaluate(() => ({
+                  url: location.href,
+                  bodyText: (document.body as HTMLElement)?.innerText?.slice(0, 800) ?? "",
+                  buttons: Array.from(document.querySelectorAll("button, a, [role=button]"))
+                    .map((b) => (b as HTMLElement).innerText?.trim())
+                    .filter(Boolean).slice(0, 40),
+                  inputs: Array.from(document.querySelectorAll("input:not([type=hidden])"))
+                    .map((i) => (i as HTMLInputElement).type + ":" + ((i as HTMLInputElement).placeholder || (i as HTMLInputElement).name)),
+                })).catch((e) => ({ err: String(e) }));
+                (dump["frames"] as unknown[]).push(info);
+              }
+              const { writeFileSync } = await import("node:fs");
+              writeFileSync("/tmp/finauth-fail.json", JSON.stringify(dump, null, 2));
+              logger.info("실패 진단 저장: /tmp/finauth-fail.png, /tmp/finauth-fail.json");
+            } catch (e) { logger.warn({ e: String(e) }, "진단 덤프 실패"); }
+          }
+          throw new IdCardError(
+            "저장된 금융인증서가 없습니다. POST /v1/verify/id-card/setup/request 로 먼저 설정하세요.",
+            "SETUP_REQUIRED",
+          );
+        }
       }
 
       await enterPinViaOcrKeypad(frame, pin, page);
@@ -1580,6 +1636,13 @@ export async function verifyIdCard(
 
     throw new IdCardError("캡차 최대 시도 횟수 초과", "CAPTCHA_FAILED");
   } finally {
+    if (process.env.FINAUTH_NETLOG === "1") {
+      try {
+        const { writeFileSync } = await import("node:fs");
+        writeFileSync("/tmp/finauth-netlog.json", JSON.stringify(netEntries, null, 2));
+        logger.info({ count: netEntries.length }, "네트워크 로그 저장: /tmp/finauth-netlog.json");
+      } catch { /* ignore */ }
+    }
     if (sessionId) stopCapture(sessionId, "완료");
     await page.close().catch(() => {});
     await ctx.close().catch(() => {});
