@@ -200,29 +200,7 @@ async function resolveUiFrame(page: Page, outerFrame: Frame): Promise<CertFrame>
  *   3단계: CSS selector FrameLocator 폴백
  */
 async function getCertFrame(page: Page, preClickFrameUrls?: Set<string>): Promise<CertFrame> {
-  const POLL_INTERVAL = 600;
-
-  // ── 0단계: title 속성 기반 FrameLocator (Playwright 녹화 기준, 최우선) ───
-  // gov.kr 실제 구조:
-  //   page → iframe[title*="개인"](about:blank) → iframe[title*="화면"](fincert.html) → 폼
-  // fincert.html URL은 STATIC(타임스탬프 불변)이라 preClickFrameUrls에 이미 포함돼
-  // URL 기반 신규 frame 탐색(1단계)이 항상 실패한다 — title 기반이 필수.
-  {
-    const screenLocator = page
-      .frameLocator('iframe[title*="개인"]').first()
-      .frameLocator('iframe[title*="화면"]').first();
-    try {
-      // 폼은 SOCKS5 경유로 최대 ~15s에 걸쳐 렌더링됨
-      await screenLocator
-        .locator("input:not([type=hidden]), button")
-        .first()
-        .waitFor({ state: "visible", timeout: 22_000 });
-      logger.info("금융인증서 frame 발견 (title FrameLocator — 개인>화면)");
-      return screenLocator;
-    } catch {
-      logger.warn("0단계(title FrameLocator) 실패 — URL 탐색으로 폴백");
-    }
-  }
+  const POLL_INTERVAL = 500;
 
   /** 개인용 YESKEY frame인지 판별 — corp 제외 */
   const isPersonalYeskey = (url: string) =>
@@ -230,77 +208,62 @@ async function getCertFrame(page: Page, preClickFrameUrls?: Set<string>): Promis
     url.includes("fincert") &&
     !url.includes("/corp/");
 
-  // ── 1단계: 신규 frame 탐색 (최대 10초) ────────────────────────────
-  {
-    const deadline = Date.now() + 10_000;
-    while (Date.now() < deadline) {
-      const newFrame = page.frames().find((f) => {
-        const url = f.url();
-        return isPersonalYeskey(url) && !(preClickFrameUrls?.has(url) ?? false);
-      });
-      if (newFrame) {
-        logger.info({ url: newFrame.url() }, "금융인증서 frame 발견 (신규 URL) — UI frame 결정 중");
-        return await resolveUiFrame(page, newFrame);
+  // ── 통합 폴링 루프 (최대 22s) ────────────────────────────────────────
+  // 신규 URL(preClickFrameUrls에 없음) → 즉시 resolveUiFrame
+  // 기존 URL(이미 있음)               → visible UI 확인 후 반환
+  // 두 경로를 동시에 매 tick마다 체크해 불필요한 10s 대기를 없앤다.
+  const deadline = Date.now() + 22_000;
+  while (Date.now() < deadline) {
+    const yeskeyFrames = page.frames().filter((f) => isPersonalYeskey(f.url()));
+
+    // 신규 URL: preClickFrameUrls에 없는 frame → resolveUiFrame으로 실제 UI 확인
+    for (const f of yeskeyFrames) {
+      if (!preClickFrameUrls?.has(f.url())) {
+        logger.info({ url: f.url() }, "금융인증서 frame 발견 (신규 URL) — UI frame 결정 중");
+        return await resolveUiFrame(page, f);
       }
-      await page.waitForTimeout(POLL_INTERVAL);
     }
-  }
 
-  logger.info("신규 YESKEY frame 없음 — 기존 personal frame 재활용 탐색 (최대 15초)");
-
-  // ── 2단계: 기존 YESKEY 개인 frame 중 UI가 준비된 것 탐색 (최대 15초) ──
-  {
-    const deadline = Date.now() + 15_000;
-    while (Date.now() < deadline) {
-      const existingFrames = page.frames().filter((f) => isPersonalYeskey(f.url()));
-      for (const f of existingFrames) {
-        try {
-          const hasUi = await f.evaluate(() => {
-            const inputs = Array.from(document.querySelectorAll("input")).filter(
-              (el) => el.type !== "hidden" && (el as HTMLElement).offsetParent !== null,
-            );
-            const buttons = Array.from(document.querySelectorAll("button")).filter(
-              (el) => (el as HTMLElement).offsetParent !== null,
-            );
-            return inputs.length + buttons.length;
-          });
-          if (hasUi > 0) {
-            logger.info({ url: f.url(), uiCount: hasUi }, "금융인증서 frame 발견 (기존 frame 재활용)");
-            return f;
-          }
-        } catch { /* frame not yet accessible */ }
-      }
-      await page.waitForTimeout(POLL_INTERVAL);
-    }
-  }
-
-  logger.warn("YESKEY frame 탐색 전부 실패 — CSS 폴백");
-
-  // ── 3단계: CSS selector 기반 FrameLocator 폴백 ─────────────────────
-  for (const outerSel of [
-    'iframe[title*="개인"]',
-    'iframe[src*="yeskey"]',
-    'iframe[title*="인증"]',
-    'iframe',
-  ]) {
-    const outer = page.frameLocator(outerSel).first();
-    for (const innerSel of [
-      'iframe[title*="화면"]',
-      'iframe[src*="yeskey"]',
-      'iframe[title*="인증"]',
-      'iframe',
-    ]) {
+    // 기존 URL: visible input/button이 있으면 준비 완료
+    for (const f of yeskeyFrames) {
       try {
-        const inner = outer.frameLocator(innerSel).first();
-        await inner.locator("input:not([type=hidden]), button").first().waitFor({ timeout: 2_500 });
+        const hasUi = await f.evaluate(() => {
+          const els = document.querySelectorAll("input:not([type=hidden]), button");
+          return Array.from(els).filter((el) => (el as HTMLElement).offsetParent !== null).length;
+        });
+        if (hasUi > 0) {
+          logger.info({ url: f.url(), uiCount: hasUi }, "금융인증서 frame 발견 (기존 URL 재활용)");
+          return f;
+        }
+      } catch { /* frame not yet accessible */ }
+    }
+
+    await page.waitForTimeout(POLL_INTERVAL);
+  }
+
+  logger.warn("YESKEY URL 폴링 실패 — FrameLocator 폴백");
+
+  // ── FrameLocator 폴백 (about:blank outer → yeskey inner 구조) ────────
+  // gov.kr 구조: page → iframe(about:blank outer) → iframe(fincert.html inner) → 폼
+  const fallbackInnerSels = [
+    'iframe[src*="yeskey"]',
+    'iframe[src*="fincert"]',
+    'iframe',
+  ];
+  for (const outerSel of ['iframe[src=""]', 'iframe[src*="about"]']) {
+    for (const innerSel of fallbackInnerSels) {
+      try {
+        const inner = page.frameLocator(outerSel).first().frameLocator(innerSel).first();
+        await inner
+          .locator("input:not([type=hidden]), button")
+          .first()
+          .waitFor({ state: "visible", timeout: 3_000 });
+        logger.info({ outerSel, innerSel }, "금융인증서 frame 발견 (FrameLocator 폴백)");
         return inner;
       } catch { /* try next */ }
     }
-    try {
-      await outer.locator("input:not([type=hidden]), button").first().waitFor({ timeout: 2_500 });
-      return outer;
-    } catch { /* try next */ }
   }
+
   throw new IdCardError("금융인증서 iframe을 찾을 수 없습니다", "PAGE_ERROR");
 }
 
@@ -578,8 +541,39 @@ async function enterPinViaOcrKeypad(
   }
 
   for (const digit of digits) {
+    // ── 최우선: DOM 직접 locator 클릭 ────────────────────────────────────
+    // Playwright 녹화 기준: getByRole('button', {name: '1'}).click() 동작.
+    // YESKEY PIN 키패드는 <button>, <td>, <li> 등 다양한 형태이므로 여러 셀렉터 시도.
+    // page.mouse.click() 좌표계는 중첩 iframe에서 어긋나므로 직접 .click() 사용.
+    {
+      const digitSelectors: Array<() => import("playwright").Locator> = [
+        () => frame.getByRole("button", { name: digit, exact: true }).first(),
+        () => frame.locator("button").filter({ hasText: new RegExp(`^\\s*${digit}\\s*$`) }).first(),
+        () => frame.locator("td").filter({ hasText: new RegExp(`^\\s*${digit}\\s*$`) }).first(),
+        () => frame.locator("li").filter({ hasText: new RegExp(`^\\s*${digit}\\s*$`) }).first(),
+        () => frame.locator("[role='button']").filter({ hasText: new RegExp(`^\\s*${digit}\\s*$`) }).first(),
+        () => frame.locator("a").filter({ hasText: new RegExp(`^\\s*${digit}\\s*$`) }).first(),
+        () => frame.locator("span").filter({ hasText: new RegExp(`^\\s*${digit}\\s*$`) }).first(),
+      ];
+      let clicked = false;
+      for (const getEl of digitSelectors) {
+        try {
+          const el = getEl();
+          await el.waitFor({ state: "visible", timeout: 1_500 });
+          await el.click();
+          logger.info({ digit, via: "dom-locator" }, "PIN 키패드 클릭");
+          clicked = true;
+          break;
+        } catch { /* 다음 셀렉터 */ }
+      }
+      if (clicked) {
+        await page.waitForTimeout(220);
+        continue;
+      }
+      logger.warn({ digit }, "DOM locator 클릭 실패 — OCR 폴백");
+    }
+
     // ── 1차: DOM 직접 추출 (빠름, ~5ms) ────────────────────────────────
-    // 클릭 후 숫자가 재셔플되므로 매 자리마다 재조회하되, DOM이면 5ms로 완료
     let posMap: Map<string, DigitPosition> | null = null;
     if (keypadEl) {
       posMap = await getKeypadPositionMapFromDom(keypadEl);
@@ -601,7 +595,7 @@ async function enterPinViaOcrKeypad(
     if (!target) {
       throw new IdCardError(`키패드에서 '${digit}' 위치를 찾지 못했습니다`, "PIN_ENTRY_FAILED");
     }
-    logger.info({ digit, cx: target.cx, cy: target.cy }, "키패드 클릭");
+    logger.info({ digit, cx: target.cx, cy: target.cy, via: "ocr" }, "PIN 키패드 클릭");
 
     // ── 클릭: page.mouse.click()으로 dialog 인터셉터 우회 ────────────────
     let clicked = false;
@@ -1138,15 +1132,21 @@ export async function setupConfirm(smsOtp: string): Promise<void> {
     // PIN 두 번째 입력 — 신규 등록 시만 필요 (키패드 재출현 여부로 감지)
     // 기존 인증서 재활용 시에는 키패드가 다시 나타나지 않으므로 스킵
     let secondPinNeeded = false;
-    try {
-      // OCR 키패드 컨테이너(숫자 버튼 10개 이상)가 다시 보이면 2차 입력 필요
-      await frame
-        .locator("button")
-        .filter({ hasText: /^[0-9]$/ })
-        .first()
-        .waitFor({ state: "visible", timeout: 3_500 });
-      secondPinNeeded = true;
-    } catch { /* 키패드 없음 → 1회 입력으로 완료 */ }
+    {
+      // 숫자 버튼이 다시 나타나면 2차 입력 필요 (button|td|li 모두 시도)
+      const digitSels = ["button", "td", "li", "[role='button']"];
+      for (const sel of digitSels) {
+        try {
+          await frame
+            .locator(sel)
+            .filter({ hasText: /^[0-9]$/ })
+            .first()
+            .waitFor({ state: "visible", timeout: sel === digitSels[0] ? 3_500 : 800 });
+          secondPinNeeded = true;
+          break;
+        } catch { /* 다음 셀렉터 */ }
+      }
+    }
 
     if (secondPinNeeded) {
       logger.info("금융인증서 setup: PIN 확인 입력 (2차, 신규 등록)");
@@ -1375,15 +1375,33 @@ export async function verifyIdCard(
 
     // ── 3. PIN 입력 (저장된 인증서가 있으면 PIN만 요청) ──────────────
     step(`PIN 입력 중`);
-    // PIN 키패드 컨테이너가 나타날 때까지 대기 (이미지 기반 보안 키패드)
+    // PIN 키패드 대기 — 숫자 버튼(0-9) 중 하나가 보이면 준비 완료
+    // YESKEY PIN 키패드는 button/td/li 형태로 렌더링되며 generic 컨테이너 클래스가 없음.
+    // 컨테이너 클래스명 탐색(구 방식) 대신 숫자 텍스트 버튼 직접 감지로 교체.
     {
       let pinKeypadFound = false;
-      for (const sel of KEYPAD_CONTAINER_SELECTORS) {
+      // 1) 빠른 경로: 숫자 버튼 직접 감지 (button|td|li 로 숫자 텍스트 필터)
+      const fastSels = ["button", "td", "li", "[role='button']"];
+      for (const sel of fastSels) {
         try {
-          await frame.locator(sel).first().waitFor({ state: "visible", timeout: 8_000 });
+          await frame
+            .locator(sel)
+            .filter({ hasText: /^[0-9]$/ })
+            .first()
+            .waitFor({ state: "visible", timeout: 10_000 });
           pinKeypadFound = true;
           break;
         } catch { /* 다음 */ }
+      }
+      // 2) 폴백: 구 컨테이너 셀렉터 (타임아웃 단축)
+      if (!pinKeypadFound) {
+        for (const sel of KEYPAD_CONTAINER_SELECTORS) {
+          try {
+            await frame.locator(sel).first().waitFor({ state: "visible", timeout: 1_500 });
+            pinKeypadFound = true;
+            break;
+          } catch { /* 다음 */ }
+        }
       }
       if (!pinKeypadFound) {
         throw new IdCardError(
