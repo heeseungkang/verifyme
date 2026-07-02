@@ -491,19 +491,20 @@ async function enterPinViaOcrKeypad(
   digits: string,
   page: Page,
 ): Promise<void> {
-  for (const digit of digits) {
-    // 1) 키패드 컨테이너 찾기
-    let keypadEl: import("playwright").Locator | null = null;
-    for (const sel of KEYPAD_CONTAINER_SELECTORS) {
-      try {
-        const el = frame.locator(sel).first();
-        await el.waitFor({ state: "visible", timeout: 2_000 });
-        keypadEl = el;
-        break;
-      } catch { /* 다음 selector */ }
-    }
+  // 키패드 컨테이너를 루프 밖에서 한 번만 찾아 재사용한다.
+  // (컨테이너 자체는 고정, 내부 숫자만 매 클릭 후 재셔플됨 → 재탐색 불필요)
+  let keypadEl: import("playwright").Locator | null = null;
+  for (const sel of KEYPAD_CONTAINER_SELECTORS) {
+    try {
+      const el = frame.locator(sel).first();
+      await el.waitFor({ state: "visible", timeout: 2_000 });
+      keypadEl = el;
+      break;
+    } catch { /* 다음 selector */ }
+  }
 
-    // 2) 스크린샷
+  for (const digit of digits) {
+    // 2) 스크린샷 (키패드는 매 클릭 후 재셔플되므로 매번 새로 캡처)
     let imgBuf: Buffer;
     if (keypadEl) {
       imgBuf = await keypadEl.screenshot();
@@ -543,7 +544,7 @@ async function enterPinViaOcrKeypad(
       );
     }
 
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(180);
   }
 }
 
@@ -1256,7 +1257,21 @@ export async function verifyIdCard(
       }
     }
     await enterPinViaOcrKeypad(frame, pin, page);
-    await frame.getByRole("button", { name: "확인" }).click();
+    // 6자리 PIN 키패드는 마지막 자리 입력 시 자동 제출되는 경우가 많다.
+    // "확인" 버튼이 있으면 마우스 클릭(dialog 인터셉터 우회), 없으면 3초 후 통과.
+    try {
+      const confirmBtn = frame.getByRole("button", { name: "확인" }).first();
+      await confirmBtn.waitFor({ state: "visible", timeout: 3_000 });
+      const cbox = await confirmBtn.boundingBox();
+      if (cbox) {
+        await page.mouse.click(cbox.x + cbox.width / 2, cbox.y + cbox.height / 2);
+      } else {
+        await confirmBtn.click({ timeout: 3_000 });
+      }
+      logger.info("PIN 확인 버튼 클릭 완료");
+    } catch {
+      logger.info("확인 버튼 없음 — 6자리 자동 제출로 간주");
+    }
     await page.waitForTimeout(2_000);
 
     // ── 4. 성명 입력 ──────────────────────────────────────────────────
