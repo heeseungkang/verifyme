@@ -1710,3 +1710,353 @@ export async function verifyIdCard(
     await ctx.close().catch(() => {});
   }
 }
+
+// ============================================================
+// ── 인증 방식 preference (runtime 전환) ─────────────────────
+// ============================================================
+
+type IdCardMethodPref = "shared-cert" | "financial-cert" | "auto";
+let _preferredMethod: IdCardMethodPref = "auto";
+
+export function setIdCardMethodPref(m: IdCardMethodPref): void {
+  _preferredMethod = m;
+  logger.info({ method: m }, "주민등록증 인증 방식 전환");
+}
+
+export function getIdCardMethodPref(): IdCardMethodPref {
+  return _preferredMethod;
+}
+
+/** 실제로 사용할 방식 결정 (auto → env 기반 자동 선택) */
+export function getEffectiveIdCardMethod(): "shared-cert" | "financial-cert" {
+  if (_preferredMethod === "shared-cert") return "shared-cert";
+  if (_preferredMethod === "financial-cert") return "financial-cert";
+  return process.env.CERT_P12_B64 ? "shared-cert" : "financial-cert";
+}
+
+/** 공동인증서 비밀번호 환경변수 읽기 (CERT_PASS → CERT_P12_PASSWORD 우선순위) */
+function getCertPass(): string | undefined {
+  return process.env.CERT_PASS ?? process.env.CERT_P12_PASSWORD;
+}
+
+/** 공동인증서 사용 가능 여부 (CERT_P12_B64 + 비밀번호 설정 여부) */
+export function isSharedCertAvailable(): boolean {
+  return !!process.env.CERT_P12_B64 && !!getCertPass();
+}
+
+// ============================================================
+// ── 공동인증서 XKP 비밀번호 키패드 입력 ─────────────────────
+// ============================================================
+
+/**
+ * 공동인증서 비밀번호 XKP 키패드 입력.
+ * XKP = INISOFT 가상 키보드. `.xkp_sp.xkpNN > img` 스프라이트 방식으로
+ * 매 세션마다 숫자 배치가 랜덤으로 변경된다 → OCR로 위치 파악 후 클릭.
+ */
+async function enterPasswordViaXkpKeypad(page: Page, password: string): Promise<void> {
+  // XKP 키패드가 나타날 때까지 대기
+  await page.locator(".xkp_sp").first().waitFor({ state: "visible", timeout: 10_000 });
+  await page.waitForTimeout(400); // 스프라이트 렌더 안정 대기
+
+  /** 전체 .xkp_sp 요소의 합산 bounding box 계산 */
+  const getKeypadBox = async (): Promise<{ x: number; y: number; width: number; height: number } | null> =>
+    page.evaluate(() => {
+      const els = Array.from(document.querySelectorAll(".xkp_sp"));
+      if (els.length === 0) return null;
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const el of els) {
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) continue;
+        minX = Math.min(minX, r.left);   minY = Math.min(minY, r.top);
+        maxX = Math.max(maxX, r.right);  maxY = Math.max(maxY, r.bottom);
+      }
+      return minX === Infinity ? null : { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+    });
+
+  const kBox = await getKeypadBox();
+  if (!kBox) throw new IdCardError("XKP 키패드 bounding box를 찾을 수 없습니다", "PIN_ENTRY_FAILED");
+
+  /** 키패드 스크린샷 → OCR position map (% of screenshot) */
+  const takeAndOcr = async (): Promise<Map<string, DigitPosition>> => {
+    const pad = 8;
+    const buf = await page.screenshot({
+      clip: {
+        x:      Math.max(0, kBox.x - pad),
+        y:      Math.max(0, kBox.y - pad),
+        width:  kBox.width + pad * 2,
+        height: kBox.height + pad * 2,
+      },
+    });
+    return getKeypadPositionMap(buf);
+  };
+
+  let posMap = await takeAndOcr();
+
+  let charIdx = 0;
+  for (const digit of password) {
+    let pos = posMap.get(digit);
+    if (!pos) {
+      // 재셔플 또는 OCR 실패 → 재시도 1회
+      logger.warn({ charIdx }, "XKP: 자리 미발견 — OCR 재시도");
+      posMap = await takeAndOcr();
+      pos = posMap.get(digit);
+      if (!pos) throw new IdCardError(`XKP 키패드에서 위치 미발견 (idx=${charIdx})`, "PIN_ENTRY_FAILED");
+    }
+
+    // % 좌표 → 페이지 절대 좌표
+    const pad = 8;
+    const clipX = Math.max(0, kBox.x - pad);
+    const clipY = Math.max(0, kBox.y - pad);
+    const clipW = kBox.width + pad * 2;
+    const clipH = kBox.height + pad * 2;
+    const px = clipX + (pos.cx / 100) * clipW;
+    const py = clipY + (pos.cy / 100) * clipH;
+
+    await page.mouse.click(px, py);
+    logger.info({ idx: charIdx, px: Math.round(px), py: Math.round(py) }, "XKP 키패드 클릭");
+    await page.waitForTimeout(130);
+    charIdx++;
+  }
+
+  // XKP "확인(OK)" 버튼 — 없으면 스킵 (자동 제출 또는 별도 확인 버튼으로 진행)
+  try {
+    // XKP OK 버튼은 보통 특정 xkpNNN 클래스이며 텍스트가 없음.
+    // 페이지 레벨의 visible "확인" role button을 시도.
+    const okBtn = page.getByRole("button", { name: /^확인$/ }).last();
+    await okBtn.waitFor({ state: "visible", timeout: 1_500 });
+    await okBtn.click();
+    logger.info("XKP OK 버튼 클릭");
+  } catch { /* XKP가 자동 제출하거나 별도 확인 버튼이 없는 경우 */ }
+}
+
+// ============================================================
+// ── 공동인증서(.p12) 기반 주민등록증 진위확인 ───────────────
+// ============================================================
+
+/**
+ * 공동인증서(.p12 파일) 방식 주민등록증 진위확인.
+ *
+ * 환경변수:
+ *   CERT_P12_B64  : base64 인코딩된 .p12 파일
+ *   CERT_PASS     : 인증서 비밀번호
+ *
+ * setup 단계 없음 — 매 호출마다 임시 파일로 로드 후 삭제.
+ */
+export async function verifyIdCardWithSharedCert(
+  params: IdCardParams,
+  onStep?: (step: string) => void,
+  sessionId?: string,
+): Promise<IdCardResult> {
+  const { name, rrnFront, rrnBack, issueDate } = params;
+
+  const certB64 = process.env.CERT_P12_B64;
+  const certPass = getCertPass();
+  if (!certB64) throw new IdCardError("CERT_P12_B64 환경변수 미설정", "FAILED");
+  if (!certPass) throw new IdCardError("CERT_PASS (또는 CERT_P12_PASSWORD) 환경변수 미설정", "FAILED");
+
+  const step = (s: string) => { logger.info({ step: s }, "SharedCert step"); onStep?.(s); };
+
+  // 임시 .p12 파일 저장
+  const tmpP12Path = `/tmp/cert-${Date.now()}.p12`;
+  const { writeFileSync: fsWrite } = await import("node:fs");
+  fsWrite(tmpP12Path, Buffer.from(certB64, "base64"));
+  logger.info({ tmpP12Path }, "공동인증서 임시 파일 저장");
+
+  step("브라우저 시작 중");
+  const { page, context: ctx } = await browserPool.newPage();
+  if (sessionId) startCapture(sessionId, page);
+
+  try {
+    // ── 1. gov.kr 접속 ────────────────────────────────────────────────────
+    step("gov.kr 접속 중");
+    await page.goto(GOVKR_URL, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
+
+    // ── 2. "인증서 인증하고 진위 확인하기" 클릭 ──────────────────────────
+    step("공동인증서 진위확인 진입");
+    const certBtn = page.getByRole("button", { name: "인증서 인증하고 진위 확인하기" });
+    await certBtn.waitFor({ state: "visible", timeout: 10_000 });
+    await certBtn.click();
+
+    // ── 3. "공동인증서" 탭 링크 클릭 ─────────────────────────────────────
+    const sharedLink = page.getByRole("link", { name: "공동인증서" });
+    await sharedLink.waitFor({ state: "visible", timeout: 8_000 });
+    await sharedLink.click();
+    await page.waitForTimeout(600);
+
+    // ── 4. "인증서찾기" 라디오 클릭 ──────────────────────────────────────
+    const findRadio = page.getByRole("radio", { name: "인증서찾기" });
+    await findRadio.waitFor({ state: "visible", timeout: 8_000 });
+    await findRadio.click();
+    await page.waitForTimeout(400);
+
+    // ── 5. 인증서 파일 업로드 ─────────────────────────────────────────────
+    step("인증서 파일 업로드");
+    let fileUploaded = false;
+
+    // 방법 A: "인증서 열기" 텍스트 요소에 직접 setInputFiles (Playwright 녹화 기준)
+    try {
+      const opener = page.getByText("인증서 열기").first();
+      await opener.waitFor({ state: "attached", timeout: 5_000 });
+      await opener.setInputFiles(tmpP12Path);
+      fileUploaded = true;
+      logger.info("인증서 파일 업로드 (직접 setInputFiles on '인증서 열기')");
+    } catch { /* 다음 방법 */ }
+
+    // 방법 B: input[type="file"] 직접 접근
+    if (!fileUploaded) {
+      try {
+        const fileInput = page.locator('input[type="file"]').first();
+        await fileInput.waitFor({ state: "attached", timeout: 4_000 });
+        await fileInput.setInputFiles(tmpP12Path);
+        fileUploaded = true;
+        logger.info("인증서 파일 업로드 (input[type=file])");
+      } catch { /* 다음 방법 */ }
+    }
+
+    // 방법 C: filechooser 이벤트 대기 + "인증서 열기" 클릭
+    if (!fileUploaded) {
+      try {
+        const [fileChooser] = await Promise.all([
+          page.waitForEvent("filechooser", { timeout: 8_000 }),
+          page.getByText("인증서 열기").first().click().catch(() =>
+            page.locator("button:has-text('열기'), button:has-text('찾기')").first().click()
+          ),
+        ]);
+        await fileChooser.setFiles(tmpP12Path);
+        fileUploaded = true;
+        logger.info("인증서 파일 업로드 (filechooser 이벤트)");
+      } catch { /* 실패 */ }
+    }
+
+    if (!fileUploaded) {
+      throw new IdCardError("인증서 파일 업로드에 실패했습니다", "PAGE_ERROR");
+    }
+    await page.waitForTimeout(800);
+
+    // ── 6. 비밀번호 입력 — XKP 가상 키패드 ───────────────────────────────
+    step("인증서 비밀번호 입력 (XKP)");
+    // 비밀번호 입력창 클릭 → XKP 팝업 활성화
+    const pwdInput = page.getByRole("textbox", { name: /인증서\s*암호/ }).first();
+    await pwdInput.waitFor({ state: "visible", timeout: 10_000 });
+    await pwdInput.click();
+    await page.waitForTimeout(500);
+
+    await enterPasswordViaXkpKeypad(page, certPass);
+    await page.waitForTimeout(600);
+
+    // ── 7. 인증서 확인 버튼 (XKP OK 이후 별도 "확인" 버튼이 있을 수 있음) ─
+    try {
+      const loginBtn = page.getByRole("button", { name: /^(확인|로그인|인증)$/ }).first();
+      await loginBtn.waitFor({ state: "visible", timeout: 3_000 });
+      await loginBtn.click();
+      logger.info("인증서 확인/로그인 버튼 클릭");
+    } catch { /* 없으면 skip */ }
+
+    // ── 8. 성명 필드 대기 (인증 완료 → 진위확인 폼) ─────────────────────
+    step("인증 완료 대기");
+    await page.getByRole("textbox", { name: /성명/ }).first()
+      .waitFor({ state: "visible", timeout: 30_000 });
+
+    // ── 9. 성명 입력 ───────────────────────────────────────────────────────
+    step("성명 입력");
+    const nameBox = page.getByRole("textbox", { name: /성명/ }).first();
+    await nameBox.fill(name);
+    await nameBox.press("Tab");
+
+    // ── 10. 주민등록번호 입력 ──────────────────────────────────────────────
+    step("주민등록번호 입력");
+    const rrnFrontBox = page.getByRole("textbox", { name: /주민\s*등록번호\s*앞/ }).first();
+    await rrnFrontBox.waitFor({ state: "visible", timeout: DOM_TIMEOUT });
+    await rrnFrontBox.fill(rrnFront);
+    await rrnFrontBox.press("Tab");
+
+    const rrnBackBox = page.getByRole("textbox", { name: /주민\s*등록번호\s*뒷/ }).first();
+    await rrnBackBox.waitFor({ state: "visible", timeout: DOM_TIMEOUT });
+    await rrnBackBox.fill(rrnBack);
+    await rrnBackBox.press("Tab");
+
+    // ── 11. 발급일자 입력 ──────────────────────────────────────────────────
+    step("발급일자 입력");
+    const issueDateBox = page.getByRole("textbox", { name: /발급일자/ }).first();
+    await issueDateBox.waitFor({ state: "visible", timeout: DOM_TIMEOUT });
+    await issueDateBox.fill(issueDate);
+
+    // ── 12. 캡차 해결 루프 ─────────────────────────────────────────────────
+    let captchaSolver: CaptchaSolver = "groq";
+    let solverFailCount = 0;
+
+    const refreshCaptcha = async (): Promise<void> => {
+      try {
+        const btn = page.locator(
+          "button:has-text('새로고침'), button:has-text('새로 받기'), " +
+          "a:has-text('새로고침'), img[alt*='새로고침'], img[alt*='refresh']",
+        ).first();
+        await btn.waitFor({ state: "visible", timeout: 1_500 });
+        await btn.click();
+        await page.waitForTimeout(600);
+      } catch { /* ignore */ }
+    };
+
+    for (let attempt = 1; attempt <= MAX_CAPTCHA_TRIES; attempt++) {
+      step(`캡차 해결 중 (시도 ${attempt}/${MAX_CAPTCHA_TRIES}, solver: ${captchaSolver})`);
+
+      const captchaImg = await screenshotCaptcha(page);
+      let captchaText = "";
+      try {
+        const raw = await solveCaptcha(captchaImg, captchaSolver);
+        captchaText = raw.replace(/[^a-zA-Z0-9가-힣]/g, "").trim();
+      } catch {
+        captchaSolver = nextSolver(captchaSolver);
+        solverFailCount = 0;
+        continue;
+      }
+
+      if (!captchaText || captchaText.length < 4) {
+        solverFailCount++;
+        if (solverFailCount >= 2) { captchaSolver = nextSolver(captchaSolver); solverFailCount = 0; }
+        await refreshCaptcha();
+        continue;
+      }
+
+      logger.info({ attempt, captchaText, captchaSolver }, "공동인증서 캡차 해결 시도");
+
+      const captchaInput = page.getByRole("textbox", { name: /입력확인/ }).first();
+      await captchaInput.fill("");
+      await captchaInput.fill(captchaText);
+
+      step("확인하기 클릭");
+      await page.getByRole("button", { name: "확인하기" }).click();
+      await page.waitForFunction(
+        () => {
+          const t = (document.body as HTMLElement).innerText;
+          return t.includes("일치합니다") || t.includes("일치하지 않습니다") ||
+                 t.includes("보안문자") || t.includes("입력확인") || t.includes("다시 입력");
+        },
+        { timeout: 10_000 },
+      ).catch(() => {});
+
+      const bodyText = await page.evaluate("document.body.innerText").catch(() => "") as string;
+
+      if (bodyText.includes("등록된 내용과 일치") || bodyText.includes("일치하지 않습니다")) {
+        return parseResult(page);
+      }
+      if (bodyText.includes("보안문자") || bodyText.includes("입력확인") || bodyText.includes("다시 입력")) {
+        solverFailCount++;
+        if (solverFailCount >= 2) { captchaSolver = nextSolver(captchaSolver); solverFailCount = 0; }
+        await refreshCaptcha();
+        await page.waitForTimeout(500);
+        continue;
+      }
+
+      logger.warn({ bodyText: bodyText.slice(0, 300) }, "예상치 못한 페이지 상태 (shared-cert)");
+      break;
+    }
+
+    throw new IdCardError("캡차 최대 시도 횟수 초과 (shared-cert)", "CAPTCHA_FAILED");
+  } finally {
+    try { rmSync(tmpP12Path, { force: true }); } catch { /* ignore */ }
+    if (sessionId) stopCapture(sessionId, "완료");
+    await page.close().catch(() => {});
+    await ctx.close().catch(() => {});
+  }
+}

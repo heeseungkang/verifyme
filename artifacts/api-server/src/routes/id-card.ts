@@ -27,6 +27,7 @@ import crypto from "crypto";
 import { requireApiKey, requireAdmin, logUsage, type ApiKeyRequest } from "../middlewares/requireApiKey";
 import {
   verifyIdCard,
+  verifyIdCardWithSharedCert,
   setupRequest,
   setupConfirm,
   completeManualSetup,
@@ -34,6 +35,10 @@ import {
   getSetupSessionStatus,
   isProfileSetup,
   extractScreenCode,
+  setIdCardMethodPref,
+  getIdCardMethodPref,
+  getEffectiveIdCardMethod,
+  isSharedCertAvailable,
 } from "../lib/id-card-automation";
 import { getLatestShot, stopCapture } from "../lib/carrier-shots";
 import { logger } from "../lib/logger";
@@ -88,11 +93,38 @@ router.get(
   requireAdmin,
   (_req: ApiKeyRequest, res) => {
     res.json({
-      isSetup:       isProfileSetup(),
-      sessionActive: getSetupSessionStatus() === "active",
-      phone:         process.env.FINAUTH_PHONE ?? null,
-      name:          process.env.FINAUTH_NAME ?? null,
-      birthdate:     process.env.FINAUTH_BIRTHDATE ?? null,
+      isSetup:             isProfileSetup(),
+      sessionActive:       getSetupSessionStatus() === "active",
+      phone:               process.env.FINAUTH_PHONE ?? null,
+      name:                process.env.FINAUTH_NAME ?? null,
+      birthdate:           process.env.FINAUTH_BIRTHDATE ?? null,
+      method:              getEffectiveIdCardMethod(),
+      methodPref:          getIdCardMethodPref(),
+      sharedCertAvailable: isSharedCertAvailable(),
+    });
+  },
+);
+
+// ===========================================================================
+// POST /v1/verify/id-card/set-method — 인증 방식 전환 (admin 전용)
+// ===========================================================================
+router.post(
+  "/v1/verify/id-card/set-method",
+  requireApiKey("id-card"),
+  requireAdmin,
+  (req: ApiKeyRequest, res) => {
+    const body = req.body as { method?: string };
+    const allowed = ["shared-cert", "financial-cert", "auto"] as const;
+    type Pref = typeof allowed[number];
+    if (!body.method || !allowed.includes(body.method as Pref)) {
+      res.status(400).json({ error: `method는 ${allowed.join(" | ")} 중 하나여야 합니다` });
+      return;
+    }
+    setIdCardMethodPref(body.method as Pref);
+    res.json({
+      method:              getEffectiveIdCardMethod(),
+      methodPref:          getIdCardMethodPref(),
+      sharedCertAvailable: isSharedCertAvailable(),
     });
   },
 );
@@ -259,11 +291,20 @@ router.post(
     setImmediate(() => {
       void (async () => {
         try {
-          const result = await verifyIdCard(
-            { name, rrnFront, rrnBack, issueDate },
-            (step) => { void updateStep(sessionId, step); },
-            sessionId,
-          );
+          const effectiveMethod = getEffectiveIdCardMethod();
+          logger.info({ sessionId, effectiveMethod }, "IdCard verification method selected");
+
+          const result = effectiveMethod === "shared-cert"
+            ? await verifyIdCardWithSharedCert(
+                { name, rrnFront, rrnBack, issueDate },
+                (step) => { void updateStep(sessionId, step); },
+                sessionId,
+              )
+            : await verifyIdCard(
+                { name, rrnFront, rrnBack, issueDate },
+                (step) => { void updateStep(sessionId, step); },
+                sessionId,
+              );
 
           await db
             .update(verificationSessionsTable)

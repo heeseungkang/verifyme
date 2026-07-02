@@ -73,6 +73,9 @@ type IdCardSetupInfo = {
   phone: string | null;
   name: string | null;
   birthdate: string | null;
+  method: "shared-cert" | "financial-cert";
+  methodPref: "shared-cert" | "financial-cert" | "auto";
+  sharedCertAvailable: boolean;
 };
 
 type PanelPhase =
@@ -1991,19 +1994,27 @@ function IdCardTestPanel({
   const canSubmit = name.length >= 2 && rrnFront.length === 6 && rrnBack.length === 7 && issueDate.length === 8;
   const isBusy    = phase.kind === "requesting" || phase.kind === "polling";
 
+  const isSharedCertMode = setupInfo?.method === "shared-cert";
+
   return (
     <div className="space-y-5">
-      {/* 1단계 · 금융인증서 등록 (최초 1회) — 관리자 전용 (운영자 신원 PII 노출 방지) */}
+      {/* 1단계 · 인증서 등록 / 공동인증서 모드 표시 — 관리자 전용 */}
       {isAdmin && (
       <div className="rounded-lg border border-border bg-muted/30 p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Shield className="h-4 w-4 text-primary shrink-0" />
             <span className="text-sm font-semibold">
-              1단계 · 금융인증서 등록 <span className="text-muted-foreground font-normal">(최초 1회)</span>
+              {isSharedCertMode
+                ? "1단계 · 인증서 방식"
+                : <>1단계 · 금융인증서 등록 <span className="text-muted-foreground font-normal">(최초 1회)</span></>}
             </span>
           </div>
-          {setupInfo?.isSetup ? (
+          {isSharedCertMode ? (
+            <Badge className="bg-blue-500/15 text-blue-700 dark:text-blue-400 border-blue-500/30 gap-1">
+              <CheckCircle2 className="h-3 w-3" />공동인증서 모드
+            </Badge>
+          ) : setupInfo?.isSetup ? (
             <Badge className="bg-green-500/15 text-green-700 dark:text-green-400 border-green-500/30 gap-1">
               <CheckCircle2 className="h-3 w-3" />등록됨
             </Badge>
@@ -2014,7 +2025,21 @@ function IdCardTestPanel({
           )}
         </div>
 
-        {setupInfo && (
+        {/* 공동인증서 모드 안내 */}
+        {isSharedCertMode && (
+          <div className="rounded-md bg-blue-500/8 border border-blue-500/20 p-3 text-xs text-blue-800 dark:text-blue-300 space-y-1">
+            <p className="font-medium">공동인증서(.p12) 방식으로 동작 중</p>
+            <p className="text-muted-foreground">매 요청마다 서버에 저장된 인증서 파일을 사용합니다. 별도 등록 단계가 필요 없습니다.</p>
+            {setupInfo?.sharedCertAvailable ? (
+              <p className="text-green-700 dark:text-green-400">✓ 인증서 파일 설정됨</p>
+            ) : (
+              <p className="text-amber-700 dark:text-amber-400">✗ CERT_P12_B64 미설정 — 관리자에게 문의하세요</p>
+            )}
+          </div>
+        )}
+
+        {/* 금융인증서 모드 — 등록 정보 표시 */}
+        {!isSharedCertMode && setupInfo && (
           <div className="grid grid-cols-3 gap-2 text-xs">
             <div className="space-y-0.5">
               <p className="text-muted-foreground">성명</p>
@@ -2031,7 +2056,7 @@ function IdCardTestPanel({
           </div>
         )}
 
-        {!setupInfo?.isSetup && setupPhase.kind !== "complete" && (
+        {!isSharedCertMode && !setupInfo?.isSetup && setupPhase.kind !== "complete" && (
           <>
             {setupPhase.kind === "idle" && (
               <div className="flex gap-2">
@@ -2116,7 +2141,7 @@ function IdCardTestPanel({
           </>
         )}
 
-        {(setupInfo?.isSetup || setupPhase.kind === "complete") && (
+        {!isSharedCertMode && (setupInfo?.isSetup || setupPhase.kind === "complete") && (
           <div className="flex items-center gap-2 text-sm text-green-700 dark:text-green-400">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
             인증서 등록 완료 — 아래에서 진위확인을 진행할 수 있습니다.

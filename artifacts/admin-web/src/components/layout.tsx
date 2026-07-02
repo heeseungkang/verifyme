@@ -15,7 +15,7 @@ const nav = [
   { href: "/users", label: "고객 계정", icon: Users },
   { href: "/sessions", label: "인증 세션", icon: Activity },
   { href: "/sms-receiver", label: "SMS 수신기 APK", icon: Smartphone },
-  { href: "/finauth-setup", label: "금융인증서 설정", icon: KeyRound },
+  { href: "/finauth-setup", label: "인증서 설정", icon: KeyRound },
 ];
 
 export function AdminLayout({ children }: { children: React.ReactNode }) {

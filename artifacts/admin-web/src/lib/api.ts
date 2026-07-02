@@ -127,6 +127,9 @@ export interface FinauthStatus {
   phone: string | null;
   name: string | null;
   birthdate: string | null;
+  method: "shared-cert" | "financial-cert";
+  methodPref: "shared-cert" | "financial-cert" | "auto";
+  sharedCertAvailable: boolean;
 }
 
 export interface FinauthRequestResponse {
@@ -229,5 +232,10 @@ export const api = {
     }),
     screenOcr: () => apiFetch<FinauthScreenOcrResponse>("/api/v1/verify/id-card/setup/screen-ocr"),
     completeManual: () => apiFetch<FinauthCompleteManualResponse>("/api/v1/verify/id-card/setup/complete-manual", { method: "POST" }),
+    setMethod: (method: "shared-cert" | "financial-cert" | "auto") =>
+      apiFetch<{ method: string; methodPref: string; sharedCertAvailable: boolean }>(
+        "/api/v1/verify/id-card/set-method",
+        { method: "POST", body: JSON.stringify({ method }) },
+      ),
   },
 };
