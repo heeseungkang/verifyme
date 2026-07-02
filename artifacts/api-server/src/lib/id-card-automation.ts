@@ -595,8 +595,9 @@ async function enterPinViaOcrKeypad(
       let clicked = false;
       try {
         // exact:true — 부분 매칭 방지("1"이 "1분" 등 다른 버튼에 오매칭 → 오입력/인증서 잠금)
+        // timeout 800ms: 키패드 비동기 렌더링 여유 (10s 자동재배열 타임아웃 미초과)
         const btn = frame.getByRole("button", { name: digit, exact: true }).first();
-        await btn.waitFor({ state: "visible", timeout: 120 });
+        await btn.waitFor({ state: "visible", timeout: 800 });
         await btn.click();
         clicked = true;
         logger.info({ digit, via: "getByRole" }, "PIN 키패드 클릭");
