@@ -23,6 +23,7 @@
 import { mkdirSync, existsSync, rmSync } from "fs";
 import { join } from "path";
 import { homedir } from "os";
+import { createHash } from "crypto";
 import { type BrowserContext, type Page, type Frame, type FrameLocator } from "playwright";
 import { logger } from "./logger";
 import { browserPool } from "./browser-pool";
@@ -540,80 +541,116 @@ async function enterPinViaOcrKeypad(
     } catch { /* 다음 selector */ }
   }
 
-  for (const digit of digits) {
-    // ── 최우선: DOM 직접 locator 클릭 ────────────────────────────────────
-    // 타임아웃을 100ms로 최소화: 버튼이 존재하면 <10ms에 발견, 없으면 빠르게 폴백.
-    // 총 최대 대기 = 7셀렉터 × 100ms = 700ms (구 1500ms × 7 = 10.5s 대비 15× 단축).
-    // YESKEY 키패드 자동 재배열 타임아웃(~10s)을 초과하지 않아 불필요한 리프레시 제거.
-    {
-      const digitRe = new RegExp(`^\\s*${digit}\\s*$`);
-      const digitSelectors: Array<() => import("playwright").Locator> = [
-        // getByRole — Playwright 녹화 방식 (exact 없이 부분 매칭)
-        () => frame.getByRole("button", { name: digit }).first(),
-        () => frame.locator("button").filter({ hasText: digitRe }).first(),
-        () => frame.locator("td").filter({ hasText: digitRe }).first(),
-        () => frame.locator("li").filter({ hasText: digitRe }).first(),
-        () => frame.locator("[role='button']").filter({ hasText: digitRe }).first(),
-        () => frame.locator("a").filter({ hasText: digitRe }).first(),
-        () => frame.locator("span").filter({ hasText: digitRe }).first(),
-      ];
-      let clicked = false;
-      for (const getEl of digitSelectors) {
-        try {
-          const el = getEl();
-          await el.waitFor({ state: "visible", timeout: 100 });
-          await el.click();
-          logger.info({ digit, via: "dom-locator" }, "PIN 키패드 클릭");
-          clicked = true;
-          break;
-        } catch { /* 다음 셀렉터 */ }
-      }
+  // ── OCR 캐시 + 재배열 감지 ──────────────────────────────────────────
+  // 이미지 보안 키패드는 자리마다 AI OCR을 재호출하면 6~12초 소요된다.
+  // 키패드가 재배열되지 않으면 OCR을 1회만 하고 위치 맵을 재사용해 즉시 클릭.
+  // 재배열 여부는 키패드 스크린샷 MD5 지문 비교로 감지(재배열 시에만 재-OCR).
+  let cachedMap: Map<string, DigitPosition> | null = null;
+  let mapFingerprint: string | null = null;
+  let keypadIsImage = false;   // 텍스트 DOM 실패 확인 시 true → 이후 OCR 전용
+  let domDatasetWorks = true;  // dataset 기반 추출 실패 시 false → 이후 스킵
 
-      // ── 2차: evaluate() JS 직접 클릭 (셀렉터 엔진 우회, ~5ms) ─────────
-      // FrameLocator는 evaluate()가 없으므로 Frame에서만 실행
+  /** 키패드 영역 지문 — 재배열 시에만 값이 변한다 */
+  const fingerprint = async (): Promise<string | null> => {
+    try {
+      const buf = keypadEl ? await keypadEl.screenshot() : await page.screenshot();
+      return createHash("md5").update(buf).digest("hex");
+    } catch { return null; }
+  };
+
+  /** OCR 좌표(0~100%)를 실제 픽셀로 변환해 마우스 클릭 */
+  const clickAt = async (target: DigitPosition): Promise<void> => {
+    if (keypadEl) {
+      const box = await keypadEl.boundingBox();
+      if (box) {
+        await page.mouse.click(
+          box.x + (target.cx / 100) * box.width,
+          box.y + (target.cy / 100) * box.height,
+        );
+        return;
+      }
+    }
+    const vp = page.viewportSize() ?? { width: 1280, height: 720 };
+    await page.mouse.click((target.cx / 100) * vp.width, (target.cy / 100) * vp.height);
+  };
+
+  /** 키패드가 재배열/애니메이션 중이면 안정될 때까지 대기 후 스크린샷 반환.
+   *  연속 2회 지문이 동일하면 안정된 것으로 보고 그 버퍼를 OCR용으로 반환.
+   *  중간 프레임 OCR로 인한 좌표 오류를 방지한다. */
+  const settledKeypadShot = async (): Promise<{ buf: Buffer; fp: string }> => {
+    let prev: { buf: Buffer; fp: string } | null = null;
+    for (let i = 0; i < 6; i++) {
+      const buf = keypadEl ? await keypadEl.screenshot() : await page.screenshot();
+      const fp = createHash("md5").update(buf).digest("hex");
+      if (prev && prev.fp === fp) return { buf, fp };
+      prev = { buf, fp };
+      await page.waitForTimeout(100);
+    }
+    return prev!;
+  };
+
+  for (const digit of digits) {
+    // ── 1) 텍스트 DOM 키패드 (이미지 확정 전까지만, getByRole/JS click) ──
+    if (!keypadIsImage) {
+      let clicked = false;
+      try {
+        // exact:true — 부분 매칭 방지("1"이 "1분" 등 다른 버튼에 오매칭 → 오입력/인증서 잠금)
+        const btn = frame.getByRole("button", { name: digit, exact: true }).first();
+        await btn.waitFor({ state: "visible", timeout: 120 });
+        await btn.click();
+        clicked = true;
+        logger.info({ digit, via: "getByRole" }, "PIN 키패드 클릭");
+      } catch { /* 이미지 키패드 가능성 */ }
+
       if (!clicked && "evaluate" in frame && typeof (frame as { evaluate?: unknown }).evaluate === "function") {
         try {
-          const jsClicked = await (frame as import("playwright").Frame).evaluate((d) => {
+          clicked = await (frame as import("playwright").Frame).evaluate((d) => {
             for (const sel of ["button", "td", "li", "[role='button']", "a", "span"]) {
               for (const el of document.querySelectorAll<HTMLElement>(sel)) {
                 if ((el.textContent ?? "").trim() === d) {
-                  const rect = el.getBoundingClientRect();
-                  if (rect.width > 0) { el.click(); return true; }
+                  const r = el.getBoundingClientRect();
+                  if (r.width > 0) { el.click(); return true; }
                 }
               }
             }
             return false;
           }, digit);
-          if (jsClicked) {
-            logger.info({ digit, via: "js-click" }, "PIN 키패드 클릭");
-            clicked = true;
-          }
-        } catch { /* OCR 폴백 */ }
+          if (clicked) logger.info({ digit, via: "js-click" }, "PIN 키패드 클릭");
+        } catch { /* OCR */ }
       }
 
-      if (clicked) {
-        await page.waitForTimeout(180);
-        continue;
-      }
-      logger.warn({ digit }, "DOM/JS 클릭 실패 — OCR 폴백");
+      if (clicked) { await page.waitForTimeout(150); continue; }
+      keypadIsImage = true;
+      logger.info("텍스트 DOM 키패드 실패 — 이미지 보안 키패드 OCR 모드로 전환");
     }
 
-    // ── 1차: DOM 직접 추출 (빠름, ~5ms) ────────────────────────────────
+    // ── 2) DOM dataset 추출 (숫자가 data 속성에 있는 이미지 키패드, ~5ms) ─
+    // 매 자리 최신 위치를 읽으므로 재배열에도 안전. 실패 1회 후 스킵.
     let posMap: Map<string, DigitPosition> | null = null;
-    if (keypadEl) {
+    if (domDatasetWorks && keypadEl) {
       posMap = await getKeypadPositionMapFromDom(keypadEl);
+      if (!posMap) domDatasetWorks = false;
     }
 
-    // ── 2차: AI OCR 폴백 (~1-2s) ────────────────────────────────────────
+    // ── 3) AI OCR (캐시 + 재배열 감지) ──────────────────────────────────
     if (!posMap) {
-      let imgBuf: Buffer;
-      if (keypadEl) {
-        imgBuf = await keypadEl.screenshot();
-      } else {
-        logger.warn("키패드 컨테이너 미발견 — 전체 페이지 스크린샷");
-        imgBuf = await page.screenshot();
+      const curFp = await fingerprint();
+      // OCR 시점 지문과 동일할 때만 캐시 재사용. 지문 실패(null)나 변경 시엔
+      // 안전을 위해 재-OCR(잘못된 좌표 클릭 → 인증서 잠금 위험 차단).
+      const canReuse = !!cachedMap && !!mapFingerprint && curFp !== null && curFp === mapFingerprint;
+      if (cachedMap && !canReuse) {
+        logger.info({ reason: curFp === null ? "지문실패" : "재배열" }, "키패드 캐시 무효화 — OCR 재실행");
+        cachedMap = null;
       }
-      posMap = await getKeypadPositionMap(imgBuf);
+      if (!cachedMap) {
+        // 재배열 애니메이션 중간 프레임 OCR 방지: 키패드 안정 후 촬영, 그 버퍼로 OCR+지문
+        const shot = await settledKeypadShot();
+        cachedMap = await getKeypadPositionMap(shot.buf);
+        mapFingerprint = shot.fp;
+      } else {
+        logger.info({ digit }, "키패드 OCR 캐시 재사용 (재배열 없음)");
+      }
+      posMap = cachedMap;
     }
 
     const target = posMap.get(digit);
@@ -621,26 +658,7 @@ async function enterPinViaOcrKeypad(
       throw new IdCardError(`키패드에서 '${digit}' 위치를 찾지 못했습니다`, "PIN_ENTRY_FAILED");
     }
     logger.info({ digit, cx: target.cx, cy: target.cy, via: "ocr" }, "PIN 키패드 클릭");
-
-    // ── 클릭: page.mouse.click()으로 dialog 인터셉터 우회 ────────────────
-    let clicked = false;
-    if (keypadEl) {
-      const box = await keypadEl.boundingBox();
-      if (box) {
-        const absX = box.x + (target.cx / 100) * box.width;
-        const absY = box.y + (target.cy / 100) * box.height;
-        await page.mouse.click(absX, absY);
-        clicked = true;
-      }
-    }
-    if (!clicked) {
-      const viewport = page.viewportSize() ?? { width: 1280, height: 720 };
-      await page.mouse.click(
-        (target.cx / 100) * viewport.width,
-        (target.cy / 100) * viewport.height,
-      );
-    }
-
+    await clickAt(target);
     await page.waitForTimeout(150);
   }
 }
