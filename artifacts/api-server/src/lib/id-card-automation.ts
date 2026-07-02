@@ -542,35 +542,60 @@ async function enterPinViaOcrKeypad(
 
   for (const digit of digits) {
     // ── 최우선: DOM 직접 locator 클릭 ────────────────────────────────────
-    // Playwright 녹화 기준: getByRole('button', {name: '1'}).click() 동작.
-    // YESKEY PIN 키패드는 <button>, <td>, <li> 등 다양한 형태이므로 여러 셀렉터 시도.
-    // page.mouse.click() 좌표계는 중첩 iframe에서 어긋나므로 직접 .click() 사용.
+    // 타임아웃을 100ms로 최소화: 버튼이 존재하면 <10ms에 발견, 없으면 빠르게 폴백.
+    // 총 최대 대기 = 7셀렉터 × 100ms = 700ms (구 1500ms × 7 = 10.5s 대비 15× 단축).
+    // YESKEY 키패드 자동 재배열 타임아웃(~10s)을 초과하지 않아 불필요한 리프레시 제거.
     {
+      const digitRe = new RegExp(`^\\s*${digit}\\s*$`);
       const digitSelectors: Array<() => import("playwright").Locator> = [
-        () => frame.getByRole("button", { name: digit, exact: true }).first(),
-        () => frame.locator("button").filter({ hasText: new RegExp(`^\\s*${digit}\\s*$`) }).first(),
-        () => frame.locator("td").filter({ hasText: new RegExp(`^\\s*${digit}\\s*$`) }).first(),
-        () => frame.locator("li").filter({ hasText: new RegExp(`^\\s*${digit}\\s*$`) }).first(),
-        () => frame.locator("[role='button']").filter({ hasText: new RegExp(`^\\s*${digit}\\s*$`) }).first(),
-        () => frame.locator("a").filter({ hasText: new RegExp(`^\\s*${digit}\\s*$`) }).first(),
-        () => frame.locator("span").filter({ hasText: new RegExp(`^\\s*${digit}\\s*$`) }).first(),
+        // getByRole — Playwright 녹화 방식 (exact 없이 부분 매칭)
+        () => frame.getByRole("button", { name: digit }).first(),
+        () => frame.locator("button").filter({ hasText: digitRe }).first(),
+        () => frame.locator("td").filter({ hasText: digitRe }).first(),
+        () => frame.locator("li").filter({ hasText: digitRe }).first(),
+        () => frame.locator("[role='button']").filter({ hasText: digitRe }).first(),
+        () => frame.locator("a").filter({ hasText: digitRe }).first(),
+        () => frame.locator("span").filter({ hasText: digitRe }).first(),
       ];
       let clicked = false;
       for (const getEl of digitSelectors) {
         try {
           const el = getEl();
-          await el.waitFor({ state: "visible", timeout: 1_500 });
+          await el.waitFor({ state: "visible", timeout: 100 });
           await el.click();
           logger.info({ digit, via: "dom-locator" }, "PIN 키패드 클릭");
           clicked = true;
           break;
         } catch { /* 다음 셀렉터 */ }
       }
+
+      // ── 2차: evaluate() JS 직접 클릭 (셀렉터 엔진 우회, ~5ms) ─────────
+      // FrameLocator는 evaluate()가 없으므로 Frame에서만 실행
+      if (!clicked && "evaluate" in frame && typeof (frame as { evaluate?: unknown }).evaluate === "function") {
+        try {
+          const jsClicked = await (frame as import("playwright").Frame).evaluate((d) => {
+            for (const sel of ["button", "td", "li", "[role='button']", "a", "span"]) {
+              for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+                if ((el.textContent ?? "").trim() === d) {
+                  const rect = el.getBoundingClientRect();
+                  if (rect.width > 0) { el.click(); return true; }
+                }
+              }
+            }
+            return false;
+          }, digit);
+          if (jsClicked) {
+            logger.info({ digit, via: "js-click" }, "PIN 키패드 클릭");
+            clicked = true;
+          }
+        } catch { /* OCR 폴백 */ }
+      }
+
       if (clicked) {
-        await page.waitForTimeout(220);
+        await page.waitForTimeout(180);
         continue;
       }
-      logger.warn({ digit }, "DOM locator 클릭 실패 — OCR 폴백");
+      logger.warn({ digit }, "DOM/JS 클릭 실패 — OCR 폴백");
     }
 
     // ── 1차: DOM 직접 추출 (빠름, ~5ms) ────────────────────────────────
