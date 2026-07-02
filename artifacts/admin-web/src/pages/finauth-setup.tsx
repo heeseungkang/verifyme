@@ -177,70 +177,17 @@ export default function FinauthSetupPage() {
           )}
         </div>
 
-        {/* ── OCR 인증번호 박스 ── 세션 활성 중이면 항상 상단에 표시 */}
+        {/* ── VNC 안내 메시지 ── 세션 활성 중 */}
         {status?.sessionActive && (
-          <div className={`rounded-xl border-2 p-5 space-y-3 ${ocrCode ? "border-blue-400 bg-blue-50" : "border-dashed border-muted-foreground/30 bg-muted/30"}`}>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <ScanLine className={`h-5 w-5 ${ocrCode ? "text-blue-600" : "text-muted-foreground"}`} />
-                <h2 className={`text-base font-semibold ${ocrCode ? "text-blue-900" : ""}`}>
-                  화면 인증번호 (OCR)
-                </h2>
-                {ocrTs && (
-                  <span className="text-xs text-muted-foreground">{ocrTs} 기준</span>
-                )}
-              </div>
-              <button
-                onClick={() => void runOcr(false)}
-                disabled={ocrLoading}
-                className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium hover:bg-muted transition-colors disabled:opacity-50"
-              >
-                {ocrLoading
-                  ? <><Loader2 className="h-3 w-3 animate-spin" />읽는 중…</>
-                  : <><ScanLine className="h-3 w-3" />지금 읽기</>}
-              </button>
+          <div className="rounded-xl border-2 border-blue-200 bg-blue-50 p-5 space-y-2">
+            <div className="flex items-center gap-2 text-blue-800">
+              <Monitor className="h-5 w-5" />
+              <h2 className="text-base font-semibold">VNC 화면에서 인증번호 확인</h2>
             </div>
-
-            {ocrCode ? (
-              <div className="space-y-2">
-                <p className="text-sm text-blue-800 font-medium">
-                  아래 번호를 수신된 SMS에 <strong>회신</strong>하세요:
-                </p>
-                <div className="flex items-center gap-4">
-                  <span className="text-5xl font-mono font-bold tracking-widest text-blue-700 select-all">
-                    {ocrCode}
-                  </span>
-                  <button
-                    onClick={() => navigator.clipboard.writeText(ocrCode)}
-                    className="text-xs text-blue-600 hover:text-blue-800 underline underline-offset-2"
-                  >
-                    복사
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="text-sm text-muted-foreground space-y-1">
-                {ocrLoading
-                  ? <p>화면을 분석 중입니다…</p>
-                  : ocrReason
-                    ? <p>{ocrReason}</p>
-                    : <p>10초마다 자동으로 화면을 스캔합니다. "지금 읽기"를 눌러도 됩니다.</p>
-                }
-              </div>
-            )}
-
-            {/* OCR이 찍은 스크린샷 미리보기 */}
-            {ocrImage && (
-              <details className="text-xs text-muted-foreground">
-                <summary className="cursor-pointer hover:text-foreground select-none">스크린샷 미리보기</summary>
-                <img
-                  src={`data:image/png;base64,${ocrImage}`}
-                  alt="screen capture"
-                  className="mt-2 rounded border max-w-full"
-                  style={{ maxHeight: 320, objectFit: "contain" }}
-                />
-              </details>
-            )}
+            <p className="text-sm text-blue-700">
+              아래 실시간 브라우저 화면에 표시된 인증번호를 확인하시고, 수신된 SMS에 해당 번호를 <strong>회신</strong>하세요.
+              자동화가 진행 중인 동안 VNC 화면을 통해 직접 확인 가능합니다.
+            </p>
           </div>
         )}
 
