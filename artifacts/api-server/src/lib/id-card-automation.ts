@@ -482,17 +482,78 @@ const KEYPAD_CONTAINER_SELECTORS = [
 ];
 
 /**
- * 보안 키패드를 AI OCR로 읽어 PIN 입력
- * - 매 digit마다 스크린샷을 새로 찍음 (클릭 후 키패드가 재셔플될 수 있음)
- * - keypad 컨테이너 기준 상대좌표로 클릭
+ * DOM에서 직접 숫자 버튼 위치를 읽어 {digit→position} 맵 반환.
+ * AI OCR 없이 ~5ms 이내 완료. 실패하면 null (OCR 폴백).
+ */
+async function getKeypadPositionMapFromDom(
+  keypadEl: import("playwright").Locator,
+): Promise<Map<string, DigitPosition> | null> {
+  try {
+    const items = await keypadEl.evaluate((el: Element): Array<{ digit: string; cx: number; cy: number }> | null => {
+      const parentRect = el.getBoundingClientRect();
+      if (parentRect.width === 0 || parentRect.height === 0) return null;
+
+      const results: Array<{ digit: string; cx: number; cy: number }> = [];
+      const seen = new Set<Element>();
+
+      // 숫자 버튼 후보 셀렉터 (우선순위 순)
+      const sels = [
+        'button', 'li', 'td',
+        '[role="button"]', '[class*="btn"]', '[class*="key"]',
+        '[class*="num"]', 'span', 'a',
+      ];
+
+      for (const s of sels) {
+        for (const btn of el.querySelectorAll(s)) {
+          if (seen.has(btn)) continue;
+
+          // 텍스트 추출 — data 속성 우선, 없으면 textContent
+          const raw =
+            (btn as HTMLElement).dataset?.value ??
+            (btn as HTMLElement).dataset?.key ??
+            (btn.textContent ?? '');
+          const text = raw.replace(/\s/g, '');
+
+          if (!/^\d$/.test(text)) continue;
+          seen.add(btn);
+
+          const rect = btn.getBoundingClientRect();
+          if (rect.width === 0 || rect.height === 0) continue;
+
+          const cx = ((rect.left + rect.width / 2 - parentRect.left) / parentRect.width) * 100;
+          const cy = ((rect.top + rect.height / 2 - parentRect.top) / parentRect.height) * 100;
+          results.push({ digit: text, cx, cy });
+        }
+        if (results.length >= 10) break;
+      }
+
+      return results.length >= 8 ? results : null;
+    });
+
+    if (!items) return null;
+
+    const map = new Map<string, DigitPosition>();
+    for (const item of items) map.set(item.digit, item);
+    logger.info({ count: items.length }, "키패드 DOM 직접 추출 성공 (OCR 우회)");
+    return map;
+  } catch (e) {
+    logger.warn({ err: String(e) }, "키패드 DOM 추출 실패 — OCR 폴백");
+    return null;
+  }
+}
+
+/**
+ * 보안 키패드 PIN 입력
+ * - DOM 직접 추출(~5ms) 우선, 실패 시 AI OCR 폴백
+ * - 키패드가 클릭 후 재셔플될 수 있으므로 매 자리마다 위치 재조회
+ * - page.mouse.click()으로 dialog 오버레이 인터셉터 우회
  */
 async function enterPinViaOcrKeypad(
   frame: CertFrame,
   digits: string,
   page: Page,
 ): Promise<void> {
-  // 키패드 컨테이너를 루프 밖에서 한 번만 찾아 재사용한다.
-  // (컨테이너 자체는 고정, 내부 숫자만 매 클릭 후 재셔플됨 → 재탐색 불필요)
+  // 키패드 컨테이너를 루프 밖에서 한 번만 찾아 재사용 (컨테이너 자체는 고정)
   let keypadEl: import("playwright").Locator | null = null;
   for (const sel of KEYPAD_CONTAINER_SELECTORS) {
     try {
@@ -504,39 +565,43 @@ async function enterPinViaOcrKeypad(
   }
 
   for (const digit of digits) {
-    // 2) 스크린샷 (키패드는 매 클릭 후 재셔플되므로 매번 새로 캡처)
-    let imgBuf: Buffer;
+    // ── 1차: DOM 직접 추출 (빠름, ~5ms) ────────────────────────────────
+    // 클릭 후 숫자가 재셔플되므로 매 자리마다 재조회하되, DOM이면 5ms로 완료
+    let posMap: Map<string, DigitPosition> | null = null;
     if (keypadEl) {
-      imgBuf = await keypadEl.screenshot();
-    } else {
-      logger.warn("키패드 컨테이너 미발견 — 전체 페이지 스크린샷으로 OCR");
-      imgBuf = await page.screenshot();
+      posMap = await getKeypadPositionMapFromDom(keypadEl);
     }
 
-    // 3) AI OCR로 숫자별 위치 파악
-    const posMap = await getKeypadPositionMap(imgBuf);
+    // ── 2차: AI OCR 폴백 (~1-2s) ────────────────────────────────────────
+    if (!posMap) {
+      let imgBuf: Buffer;
+      if (keypadEl) {
+        imgBuf = await keypadEl.screenshot();
+      } else {
+        logger.warn("키패드 컨테이너 미발견 — 전체 페이지 스크린샷");
+        imgBuf = await page.screenshot();
+      }
+      posMap = await getKeypadPositionMap(imgBuf);
+    }
+
     const target = posMap.get(digit);
     if (!target) {
-      throw new IdCardError(`키패드에서 '${digit}' 위치를 AI가 찾지 못했습니다`, "PIN_ENTRY_FAILED");
+      throw new IdCardError(`키패드에서 '${digit}' 위치를 찾지 못했습니다`, "PIN_ENTRY_FAILED");
     }
-    logger.info({ digit, cx: target.cx, cy: target.cy }, "키패드 OCR 클릭");
+    logger.info({ digit, cx: target.cx, cy: target.cy }, "키패드 클릭");
 
-    // 4) 해당 좌표 클릭
-    // page.mouse.click()은 Playwright의 인터셉터(dialog 오버레이) 검사를 우회한다.
-    // keypadEl.click()은 <div role="dialog"> 가 위에 있으면 30초 timeout으로 실패함.
+    // ── 클릭: page.mouse.click()으로 dialog 인터셉터 우회 ────────────────
     let clicked = false;
     if (keypadEl) {
       const box = await keypadEl.boundingBox();
       if (box) {
         const absX = box.x + (target.cx / 100) * box.width;
         const absY = box.y + (target.cy / 100) * box.height;
-        logger.info({ digit, absX: Math.round(absX), absY: Math.round(absY) }, "키패드 마우스 클릭");
         await page.mouse.click(absX, absY);
         clicked = true;
       }
     }
     if (!clicked) {
-      // 컨테이너 box 없음 — 뷰포트 절대좌표로 클릭
       const viewport = page.viewportSize() ?? { width: 1280, height: 720 };
       await page.mouse.click(
         (target.cx / 100) * viewport.width,
@@ -544,7 +609,7 @@ async function enterPinViaOcrKeypad(
       );
     }
 
-    await page.waitForTimeout(180);
+    await page.waitForTimeout(150);
   }
 }
 
