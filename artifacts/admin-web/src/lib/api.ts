@@ -121,6 +121,25 @@ export interface SmsProbeResult {
   checkedAt: string;
 }
 
+export interface FinauthStatus {
+  isSetup: boolean;
+  sessionActive: boolean;
+  phone: string | null;
+  name: string | null;
+  birthdate: string | null;
+}
+
+export interface FinauthRequestResponse {
+  status: "already_setup" | "awaiting_sms";
+  phone: string | null;
+  message: string;
+}
+
+export interface FinauthConfirmResponse {
+  status: "complete";
+  message: string;
+}
+
 export interface SmsProbeStatus {
   configured: boolean;
   alertEmailConfigured: boolean;
@@ -189,4 +208,13 @@ export const api = {
     ),
 
   serverInfo: () => apiFetch<ServerInfo>("/api/admin/server-info"),
+
+  finauth: {
+    status: () => apiFetch<FinauthStatus>("/api/v1/verify/id-card/setup/status"),
+    request: () => apiFetch<FinauthRequestResponse>("/api/v1/verify/id-card/setup/request", { method: "POST" }),
+    confirm: (code: string) => apiFetch<FinauthConfirmResponse>("/api/v1/verify/id-card/setup/confirm", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    }),
+  },
 };
