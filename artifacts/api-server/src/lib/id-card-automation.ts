@@ -202,6 +202,28 @@ async function resolveUiFrame(page: Page, outerFrame: Frame): Promise<CertFrame>
 async function getCertFrame(page: Page, preClickFrameUrls?: Set<string>): Promise<CertFrame> {
   const POLL_INTERVAL = 600;
 
+  // ── 0단계: title 속성 기반 FrameLocator (Playwright 녹화 기준, 최우선) ───
+  // gov.kr 실제 구조:
+  //   page → iframe[title*="개인"](about:blank) → iframe[title*="화면"](fincert.html) → 폼
+  // fincert.html URL은 STATIC(타임스탬프 불변)이라 preClickFrameUrls에 이미 포함돼
+  // URL 기반 신규 frame 탐색(1단계)이 항상 실패한다 — title 기반이 필수.
+  {
+    const screenLocator = page
+      .frameLocator('iframe[title*="개인"]').first()
+      .frameLocator('iframe[title*="화면"]').first();
+    try {
+      // 폼은 SOCKS5 경유로 최대 ~15s에 걸쳐 렌더링됨
+      await screenLocator
+        .locator("input:not([type=hidden]), button")
+        .first()
+        .waitFor({ state: "visible", timeout: 22_000 });
+      logger.info("금융인증서 frame 발견 (title FrameLocator — 개인>화면)");
+      return screenLocator;
+    } catch {
+      logger.warn("0단계(title FrameLocator) 실패 — URL 탐색으로 폴백");
+    }
+  }
+
   /** 개인용 YESKEY frame인지 판별 — corp 제외 */
   const isPersonalYeskey = (url: string) =>
     url.includes("yeskey.or.kr") &&
@@ -217,8 +239,6 @@ async function getCertFrame(page: Page, preClickFrameUrls?: Set<string>): Promis
         return isPersonalYeskey(url) && !(preClickFrameUrls?.has(url) ?? false);
       });
       if (newFrame) {
-        // ★ 중첩 iframe 처리: outer YESKEY frame이 빈 컨테이너일 경우
-        // 실제 UI는 inner iframe(title="금융인증서비스 인증 화면")에 있으므로 resolveUiFrame 호출
         logger.info({ url: newFrame.url() }, "금융인증서 frame 발견 (신규 URL) — UI frame 결정 중");
         return await resolveUiFrame(page, newFrame);
       }
@@ -226,17 +246,15 @@ async function getCertFrame(page: Page, preClickFrameUrls?: Set<string>): Promis
     }
   }
 
-  logger.info("신규 YESKEY frame 없음 — 기존 personal frame 재활용 탐색 (최대 20초)");
+  logger.info("신규 YESKEY frame 없음 — 기존 personal frame 재활용 탐색 (최대 15초)");
 
-  // ── 2단계: 기존 YESKEY 개인 frame 중 UI가 준비된 것 탐색 (최대 20초) ──
-  // [200005] auto-connect 실패 후 frame 콘텐츠가 phone 입력 화면으로 갱신됨
+  // ── 2단계: 기존 YESKEY 개인 frame 중 UI가 준비된 것 탐색 (최대 15초) ──
   {
-    const deadline = Date.now() + 20_000;
+    const deadline = Date.now() + 15_000;
     while (Date.now() < deadline) {
       const existingFrames = page.frames().filter((f) => isPersonalYeskey(f.url()));
       for (const f of existingFrames) {
         try {
-          // visible input(phone/비밀번호) 또는 visible button이 있으면 준비 완료
           const hasUi = await f.evaluate(() => {
             const inputs = Array.from(document.querySelectorAll("input")).filter(
               (el) => el.type !== "hidden" && (el as HTMLElement).offsetParent !== null,
@@ -256,33 +274,30 @@ async function getCertFrame(page: Page, preClickFrameUrls?: Set<string>): Promis
     }
   }
 
-  logger.warn("YESKEY frame URL 탐색 실패 — CSS selector 폴백 시도");
+  logger.warn("YESKEY frame 탐색 전부 실패 — CSS 폴백");
 
   // ── 3단계: CSS selector 기반 FrameLocator 폴백 ─────────────────────
-  const outerCandidates = [
-    page.frameLocator('iframe[src*="yeskey"]').first(),
-    page.frameLocator('iframe[src*="fincert"]').first(),
-    page.frameLocator('iframe[title*="인증"]').first(),
-    page.frameLocator('iframe[src*="nfid"]').first(),
-    page.frameLocator('iframe[src*="cert"]').first(),
-    page.frameLocator('iframe').first(),
-  ];
-
-  for (const outer of outerCandidates) {
-    const innerCandidates = [
-      outer.frameLocator('iframe[src*="yeskey"]').first(),
-      outer.frameLocator('iframe[title*="인증"]').first(),
-      outer.frameLocator('iframe[src*="nfid"]').first(),
-      outer.frameLocator('iframe').first(),
-    ];
-    for (const inner of innerCandidates) {
+  for (const outerSel of [
+    'iframe[title*="개인"]',
+    'iframe[src*="yeskey"]',
+    'iframe[title*="인증"]',
+    'iframe',
+  ]) {
+    const outer = page.frameLocator(outerSel).first();
+    for (const innerSel of [
+      'iframe[title*="화면"]',
+      'iframe[src*="yeskey"]',
+      'iframe[title*="인증"]',
+      'iframe',
+    ]) {
       try {
-        await inner.locator("input, button").first().waitFor({ timeout: 3_000 });
+        const inner = outer.frameLocator(innerSel).first();
+        await inner.locator("input:not([type=hidden]), button").first().waitFor({ timeout: 2_500 });
         return inner;
       } catch { /* try next */ }
     }
     try {
-      await outer.locator("input, button").first().waitFor({ timeout: 3_000 });
+      await outer.locator("input:not([type=hidden]), button").first().waitFor({ timeout: 2_500 });
       return outer;
     } catch { /* try next */ }
   }
@@ -1096,22 +1111,54 @@ export async function setupConfirm(smsOtp: string): Promise<void> {
     logger.info({ otp: smsOtp }, "금융인증서 setup: SMS OTP 입력");
     await enterDigitsViaKeypad(frame, smsOtp, page);
     await frame.getByRole("button", { name: "확인" }).click();
-    await page.waitForTimeout(1_500);
+    await page.waitForTimeout(2_000);
+
+    // ── 기존 인증서 카드 감지 (Playwright 녹화 기준) ─────────────────────
+    // 재등록 시 YESKEY 서버에 인증서가 남아 있으면 OTP 확인 후 바로
+    // "홍길동님의 금융인증서유효기간YYYY-MM-DD" 카드가 나타남.
+    // 해당 카드를 클릭해야 PIN 입력 화면으로 진행된다.
+    try {
+      const certCard = frame.locator(':text("유효기간")').first();
+      await certCard.waitFor({ state: "visible", timeout: 4_000 });
+      logger.info("기존 금융인증서 카드 감지 — 클릭 후 PIN 단계로 진행");
+      await certCard.click();
+      await page.waitForTimeout(1_000);
+    } catch {
+      logger.info("기존 인증서 카드 없음 — 신규 등록 PIN 설정 플로우");
+    }
 
     // PIN 첫 번째 입력 (보안 키패드 OCR)
     logger.info("금융인증서 setup: PIN 첫 번째 입력 (OCR)");
     await enterPinViaOcrKeypad(frame, pin, page);
-    await frame.getByRole("button", { name: "확인" }).click();
-    await page.waitForTimeout(1_000);
-
-    // PIN 두 번째 입력 (확인, 보안 키패드 OCR)
-    logger.info("금융인증서 setup: PIN 확인 입력 (OCR)");
-    await enterPinViaOcrKeypad(frame, pin, page);
-    // 마지막 확인 버튼 (있을 경우)
     try {
       await frame.getByRole("button", { name: "확인" }).click({ timeout: 3_000 });
-    } catch { /* 마지막 확인 없는 경우 무시 */ }
-    await page.waitForTimeout(2_000);
+    } catch { /* 자동 진행하는 경우 */ }
+    await page.waitForTimeout(1_500);
+
+    // PIN 두 번째 입력 — 신규 등록 시만 필요 (키패드 재출현 여부로 감지)
+    // 기존 인증서 재활용 시에는 키패드가 다시 나타나지 않으므로 스킵
+    let secondPinNeeded = false;
+    try {
+      // OCR 키패드 컨테이너(숫자 버튼 10개 이상)가 다시 보이면 2차 입력 필요
+      await frame
+        .locator("button")
+        .filter({ hasText: /^[0-9]$/ })
+        .first()
+        .waitFor({ state: "visible", timeout: 3_500 });
+      secondPinNeeded = true;
+    } catch { /* 키패드 없음 → 1회 입력으로 완료 */ }
+
+    if (secondPinNeeded) {
+      logger.info("금융인증서 setup: PIN 확인 입력 (2차, 신규 등록)");
+      await enterPinViaOcrKeypad(frame, pin, page);
+      try {
+        await frame.getByRole("button", { name: "확인" }).click({ timeout: 3_000 });
+      } catch { /* 마지막 확인 없는 경우 */ }
+      await page.waitForTimeout(2_000);
+    } else {
+      logger.info("금융인증서 setup: PIN 2차 불필요 (기존 인증서 재활용 — 1회 완료)");
+      await page.waitForTimeout(2_000);
+    }
 
     logger.info({ profileDir: getProfileDir() }, "금융인증서 setup 완료 — 프로필 저장됨");
 
