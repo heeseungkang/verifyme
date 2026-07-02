@@ -28,6 +28,10 @@ args = "check-summary"
 task = "workflow.run"
 args = "pre-commit-hook"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "hook-install"
+
 [[workflows.workflow]]
 name = "Browser VNC (port 5900)"
 author = "agent"
@@ -57,6 +61,17 @@ author = "agent"
 [[workflows.workflow.tasks]]
 task = "shell.exec"
 args = "bash scripts/test-precommit-hook.sh"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow]]
+name = "hook-install"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "bash scripts/check-hook-install.sh"
 
 [workflows.workflow.metadata]
 isValidation = true
