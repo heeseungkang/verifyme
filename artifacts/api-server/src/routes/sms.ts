@@ -18,6 +18,7 @@ import { Router } from "express";
 import { z } from "zod";
 import crypto from "crypto";
 import { db, verificationSessionsTable, smsDevicesTable } from "@workspace/db";
+import { notifyFinauthOtp, getSetupSessionStatus } from "../lib/id-card-automation";
 import { eq, and, sql, isNull } from "drizzle-orm";
 import { requireApiKey, logUsage, type ApiKeyRequest } from "../middlewares/requireApiKey";
 import { logger } from "../lib/logger";
@@ -235,6 +236,16 @@ router.post("/v1/sms/webhook", async (req, res) => {
     logger.info({ from: normalizedFrom }, "No 6-digit OTP found in SMS body");
     res.json({ matched: false, reason: "no_otp_in_body" });
     return;
+  }
+
+  // 금융인증서 setup 세션 대기 중이면 OTP 자동 전달 (최초 1회 등록)
+  if (getSetupSessionStatus() === "active") {
+    const consumed = notifyFinauthOtp(otp);
+    if (consumed) {
+      logger.info({ otp, from: normalizedFrom }, "금융인증서 OTP 자동 전달 — 수동 confirm 불필요");
+      res.json({ matched: true, reason: "finauth_auto_confirm" });
+      return;
+    }
   }
 
   // 발신번호 + OTP로 매칭되는 가장 최근 pending 세션 1건만 조회

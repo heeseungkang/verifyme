@@ -88,6 +88,72 @@ async function openPersistentPage(): Promise<{ page: Page; context: BrowserConte
 type CertFrame = Frame | FrameLocator;
 
 /**
+ * outer YESKEY Frame에서 실제 UI(전화번호 input 등)가 있는 Frame/FrameLocator 반환.
+ *
+ * 배경: YESKEY SDK가 만드는 outer frame은 빈 컨테이너이고 실제 UI는
+ * 그 안의 중첩 iframe(title="금융인증서비스 인증 화면")에 위치할 수 있다.
+ * getCertFrame stage 1이 outer frame을 먼저 찾고 바로 반환하면 phone input을
+ * 찾지 못해 setup이 멈추는 문제를 이 함수로 해결한다.
+ */
+async function resolveUiFrame(page: Page, outerFrame: Frame): Promise<CertFrame> {
+  // inner iframe이 초기화될 시간 확보
+  await page.waitForTimeout(1_200);
+
+  // ① outer frame에 직접 visible input/button이 있으면 그대로 사용
+  const directCount = await outerFrame
+    .evaluate(() =>
+      Array.from(document.querySelectorAll("input, button")).filter(
+        (el) => (el as HTMLElement).offsetParent !== null,
+      ).length,
+    )
+    .catch(() => 0);
+  if (directCount > 0) {
+    logger.info({ url: outerFrame.url(), directCount }, "resolveUiFrame: outer frame에 직접 UI 있음");
+    return outerFrame;
+  }
+
+  logger.info({ url: outerFrame.url() }, "resolveUiFrame: outer frame에 직접 UI 없음 — inner iframe 탐색");
+
+  // ② page.frames()에서 outerFrame의 child frame 탐색
+  const childFrame = page.frames().find((f) => f.parentFrame() === outerFrame);
+  if (childFrame) {
+    const childCount = await childFrame
+      .evaluate(() =>
+        Array.from(document.querySelectorAll("input, button")).filter(
+          (el) => (el as HTMLElement).offsetParent !== null,
+        ).length,
+      )
+      .catch(() => 0);
+    if (childCount > 0) {
+      logger.info(
+        { parent: outerFrame.url(), child: childFrame.url(), childCount },
+        "resolveUiFrame: child Frame 사용",
+      );
+      return childFrame;
+    }
+  }
+
+  // ③ FrameLocator 방식으로 inner iframe 탐색 (cross-origin 포함)
+  const innerCandidates = [
+    () => outerFrame.frameLocator('iframe[title*="화면"]').first(),
+    () => outerFrame.frameLocator('iframe[title*="인증"]').first(),
+    () => outerFrame.frameLocator("iframe").first(),
+  ];
+  for (const makeFl of innerCandidates) {
+    try {
+      const fl = makeFl();
+      await fl.locator("input, button").first().waitFor({ timeout: 4_000 });
+      logger.info({ parent: outerFrame.url() }, "resolveUiFrame: inner FrameLocator 사용");
+      return fl;
+    } catch { /* try next */ }
+  }
+
+  // ④ 폴백: outer frame 그대로 반환 (stage2/3에서 재처리)
+  logger.warn({ url: outerFrame.url() }, "resolveUiFrame: inner iframe 없음 — outer frame 반환");
+  return outerFrame;
+}
+
+/**
  * 금융인증서 내부 frame을 찾는다.
  *
  * --disable-popup-blocking 플래그 필수: YESKEY SDK는 개인용 클릭 후
@@ -121,8 +187,10 @@ async function getCertFrame(page: Page, preClickFrameUrls?: Set<string>): Promis
         return isPersonalYeskey(url) && !(preClickFrameUrls?.has(url) ?? false);
       });
       if (newFrame) {
-        logger.info({ url: newFrame.url() }, "금융인증서 frame 발견 (신규 URL)");
-        return newFrame;
+        // ★ 중첩 iframe 처리: outer YESKEY frame이 빈 컨테이너일 경우
+        // 실제 UI는 inner iframe(title="금융인증서비스 인증 화면")에 있으므로 resolveUiFrame 호출
+        logger.info({ url: newFrame.url() }, "금융인증서 frame 발견 (신규 URL) — UI frame 결정 중");
+        return await resolveUiFrame(page, newFrame);
       }
       await page.waitForTimeout(POLL_INTERVAL);
     }
@@ -589,6 +657,25 @@ interface SetupLiveSession {
 }
 let _setupSession: SetupLiveSession | null = null;
 
+/** SMS OTP 자동 수신 콜백 — SMS webhook이 OTP를 받으면 호출 */
+let _pendingOtpCallback: ((otp: string) => void) | null = null;
+
+/**
+ * SMS webhook에서 호출 — 금융인증서 setup 세션이 대기 중일 때
+ * 수신된 6자리 OTP를 자동으로 setupConfirm에 전달한다.
+ * @returns true: 자동 confirm 시작됨, false: 대기 세션 없음
+ */
+export function notifyFinauthOtp(otp: string): boolean {
+  if (!_pendingOtpCallback || !_setupSession || new Date() >= _setupSession.expiresAt) {
+    return false;
+  }
+  logger.info({ otp }, "금융인증서 OTP SMS 자동 수신 — setupConfirm 자동 시작");
+  const cb = _pendingOtpCallback;
+  _pendingOtpCallback = null;
+  cb(otp);
+  return true;
+}
+
 /** 최초 인증서 등록 요청 — SMS OTP 발송 단계 */
 export async function setupRequest(): Promise<void> {
   if (_setupSession && new Date() < _setupSession.expiresAt) {
@@ -837,6 +924,15 @@ export async function setupRequest(): Promise<void> {
     // 세션 보관 (5분 TTL)
     _setupSession = { page, context: ctx, expiresAt: new Date(Date.now() + 5 * 60 * 1000) };
     logger.info("금융인증서 setup: SMS 발송 완료, OTP 대기 중");
+
+    // SMS 수신 시 자동 confirm: SMS webhook이 OTP를 수신하면 notifyFinauthOtp()가
+    // 이 콜백을 호출하고 setupConfirm이 백그라운드에서 자동 실행됨.
+    // (최초 1회: SMS receiver 앱이 OTP를 전달하면 수동 API 호출 불필요)
+    _pendingOtpCallback = (otp: string) => {
+      setupConfirm(otp)
+        .then(() => logger.info("금융인증서 자동 OTP confirm 완료"))
+        .catch((e: unknown) => logger.error({ err: String(e) }, "금융인증서 자동 OTP confirm 실패"));
+    };
   } catch (e) {
     await ctx.close().catch(() => {});
     throw e;
@@ -857,6 +953,7 @@ export async function setupConfirm(smsOtp: string): Promise<void> {
   }
 
   const { page, context } = _setupSession;
+  _pendingOtpCallback = null; // 수동 confirm 호출이므로 자동 콜백 해제
 
   try {
     // setupConfirm은 setupRequest에서 이미 YESKEY frame이 로드된 상태이므로

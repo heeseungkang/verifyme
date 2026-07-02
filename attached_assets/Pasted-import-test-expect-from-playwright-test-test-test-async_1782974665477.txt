@@ -1,0 +1,27 @@
+import { test, expect } from '@playwright/test';
+
+test('test', async ({ page }) => {
+  await page.goto('https://www.gov.kr/main?a=AA090UserJuminIsCertApp&img=031#noaction');
+  await page.getByRole('button', { name: '인증서 인증하고 진위 확인하기' }).click();
+  await page.getByRole('link', { name: '금융인증서' }).click();
+  await page.getByRole('link', { name: '개인용' }).click();
+  await page.getByRole('button', { name: '인증서 인증하고 진위 확인하기' }).click();
+  await page.getByRole('link', { name: '금융인증서' }).click();
+  page.once('dialog', dialog => {
+    console.log(`Dialog message: ${dialog.message()}`);
+    dialog.dismiss().catch(() => {});
+  });
+  await page.getByRole('link', { name: '개인용' }).click();
+  await page.locator('iframe[title="湲덉쑖�몄쬆�쒕퉬�� 媛쒖씤"]').contentFrame().locator('iframe[title="湲덉쑖�몄쬆�쒕퉬�� 媛쒖씤 �붾㈃"]').contentFrame().getByPlaceholder('예) 010 - 1234 -').click();
+  await page.locator('iframe[title="湲덉쑖�몄쬆�쒕퉬�� 媛쒖씤"]').contentFrame().locator('iframe[title="湲덉쑖�몄쬆�쒕퉬�� 媛쒖씤 �붾㈃"]').contentFrame().getByPlaceholder('예) 010 - 1234 -').fill('010-4430-9113');
+  await page.locator('iframe[title="湲덉쑖�몄쬆�쒕퉬�� 媛쒖씤"]').contentFrame().locator('iframe[title="湲덉쑖�몄쬆�쒕퉬�� 媛쒖씤 �붾㈃"]').contentFrame().getByPlaceholder('예) 1900 / 01 /').fill('1976/02/01');
+  await page.locator('iframe[title="湲덉쑖�몄쬆�쒕퉬�� 媛쒖씤"]').contentFrame().locator('iframe[title="湲덉쑖�몄쬆�쒕퉬�� 媛쒖씤 �붾㈃"]').contentFrame().getByPlaceholder('예) 홍길동').fill('강희승');
+  await page.locator('iframe[title="湲덉쑖�몄쬆�쒕퉬�� 媛쒖씤"]').contentFrame().locator('iframe[title="湲덉쑖�몄쬆�쒕퉬�� 媛쒖씤 �붾㈃"]').contentFrame().locator('span').nth(1).click();
+  await page.locator('iframe[title="湲덉쑖�몄쬆�쒕퉬�� 媛쒖씤"]').contentFrame().locator('iframe[title="湲덉쑖�몄쬆�쒕퉬�� 媛쒖씤 �붾㈃"]').contentFrame().getByRole('button', { name: '문자인증' }).click();
+  await page.locator('iframe[title="湲덉쑖�몄쬆�쒕퉬�� 媛쒖씤"]').contentFrame().locator('iframe[title="湲덉쑖�몄쬆�쒕퉬�� 媛쒖씤 �붾㈃"]').contentFrame().getByRole('button', { name: '1' }).click();
+  await page.locator('iframe[title="湲덉쑖�몄쬆�쒕퉬�� 媛쒖씤"]').contentFrame().locator('iframe[title="湲덉쑖�몄쬆�쒕퉬�� 媛쒖씤 �붾㈃"]').contentFrame().getByRole('button', { name: '1' }).click();
+  await page.locator('iframe[title="湲덉쑖�몄쬆�쒕퉬�� 媛쒖씤"]').contentFrame().locator('iframe[title="湲덉쑖�몄쬆�쒕퉬�� 媛쒖씤 �붾㈃"]').contentFrame().getByRole('button', { name: '0' }).click();
+  await page.locator('iframe[title="湲덉쑖�몄쬆�쒕퉬�� 媛쒖씤"]').contentFrame().locator('iframe[title="湲덉쑖�몄쬆�쒕퉬�� 媛쒖씤 �붾㈃"]').contentFrame().getByRole('button', { name: '7' }).click();
+  await page.locator('iframe[title="湲덉쑖�몄쬆�쒕퉬�� 媛쒖씤"]').contentFrame().locator('iframe[title="湲덉쑖�몄쬆�쒕퉬�� 媛쒖씤 �붾㈃"]').contentFrame().getByRole('button', { name: '0' }).click();
+  await page.locator('iframe[title="湲덉쑖�몄쬆�쒕퉬�� 媛쒖씤"]').contentFrame().locator('iframe[title="湲덉쑖�몄쬆�쒕퉬�� 媛쒖씤 �붾㈃"]').contentFrame().getByRole('button', { name: '0' }).click();
+});
