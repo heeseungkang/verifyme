@@ -11,12 +11,12 @@
  *   6. 결과 파싱
  *
  * 환경변수:
- *   CERT_P12_B64     : P12 인증서 Base64 (필수)
- *   CERT_P12_PASSWORD: 인증서 암호 (기본값: no1knows12#$)
+ *   CERT_P12_B64 : P12 인증서 Base64 (필수)
+ *   CERT_PASS    : 인증서 암호 (필수)
  */
 
 import { writeFileSync, unlinkSync, existsSync } from "fs";
-import { tmpdir, homedir } from "os";
+import { tmpdir } from "os";
 import { join } from "path";
 import type { Page } from "playwright";
 import { logger } from "./logger";
@@ -236,7 +236,8 @@ export async function verifyDriverLicense(
     onStep(s);
   };
 
-  const certPassword = process.env.CERT_P12_PASSWORD ?? "no1knows12#$";
+  const certPassword = process.env.CERT_PASS;
+  if (!certPassword) throw new DriverLicenseError("CERT_PASS 환경변수 미설정", "CERT_MISSING");
   let certTmpPath: string | null = null;
 
   // 브라우저 열기
@@ -279,97 +280,130 @@ export async function verifyDriverLicense(
     await rrnBackInput.waitFor({ state: "visible", timeout: DOM_TIMEOUT });
     await rrnBackInput.fill(params.rrnBack);
 
-    // ── 3. 공동인증서 방식 선택 ──────────────────────────────────────────
+    // ── 3. 공동인증서 링크 클릭 + ANYSIGN 모달 안정화 대기 ──────────────
+    // ANYSIGN SDK는 초기화에 ~22초 소요됨. 단일 클릭 후 최대 30초 대기.
     step("공동인증서 방식 선택 중");
-    const certLink = page.getByRole("link", { name: /공동인증서/ }).first();
-    await certLink.waitFor({ state: "visible", timeout: DOM_TIMEOUT });
-    await certLink.click();
-    await page.waitForTimeout(1_000);
+    await page.getByRole("link", { name: /공동인증서/ }).first()
+      .click({ timeout: 5_000 });
 
-    // ── 4. 인증서찾기 버튼 클릭 ──────────────────────────────────────────
+    {
+      let modalReady = false;
+      for (let t = 0; t <= 30; t += 2) {
+        const okVis  = await page.locator("#xwup_OkButton").isVisible().catch(() => false);
+        const memVis = await page.locator("#xwup_media_memorystorage").isVisible().catch(() => false);
+        if (okVis && memVis) {
+          modalReady = true;
+          logger.info({ t }, "ANYSIGN 모달 안정화 완료");
+          break;
+        }
+        // t=16s: 링크가 아직 보이면 재클릭 1회 (첫 클릭이 무시된 경우)
+        if (t === 16) {
+          const link = page.getByRole("link", { name: /공동인증서/ }).first();
+          if (await link.isVisible().catch(() => false))
+            await link.click({ timeout: 3_000 }).catch(() => {});
+        }
+        await page.waitForTimeout(2_000);
+      }
+      if (!modalReady) {
+        throw new DriverLicenseError(
+          "ANYSIGN 공동인증서 모달 안정화 실패 (30초 초과)",
+          "CERT_DIALOG_FAILED",
+        );
+      }
+    }
+
+    // ── 4. memorystorage 미디어 선택 + P12 파일 업로드 ───────────────────
     step("인증서 업로드 중");
-    const findBtn = page.getByRole("button", { name: "인증서찾기" }).first();
-    await findBtn.waitFor({ state: "visible", timeout: DOM_TIMEOUT });
-    await findBtn.click();
-    await page.waitForTimeout(800);
+    await page.locator("#xwup_media_memorystorage").click({ timeout: 5_000 });
 
-    // ── 5. P12 파일 업로드 ────────────────────────────────────────────────
-    // "인증서 열기" 텍스트 요소가 파일 input이거나 라벨일 수 있음.
-    // 우선 filechooser 이벤트로 처리, 실패 시 input[type=file] 직접 사용.
-    let uploaded = false;
+    // input[type='file'] 등장 대기
+    await page.waitForFunction(
+      "document.querySelectorAll(\"input[type='file']\").length > 0",
+      { timeout: 8_000 },
+    ).catch(() => {});
 
-    // 방법 A: filechooser 이벤트 인터셉트
-    try {
-      const [fileChooser] = await Promise.all([
-        page.waitForEvent("filechooser", { timeout: 4_000 }),
-        page.getByText("인증서 열기").first().click({ timeout: 3_000 }).catch(() => {}),
-      ]);
-      await fileChooser.setFiles(certTmpPath!);
-      uploaded = true;
-      logger.info("인증서: filechooser 방식으로 업로드 완료");
-    } catch { /* 다음 방법 */ }
+    const fileCount = await page.locator("input[type='file']").count();
+    if (fileCount === 0) {
+      throw new DriverLicenseError("P12 파일 input 미발견", "CERT_UPLOAD_FAILED");
+    }
+    await page.locator("input[type='file']").first().setInputFiles(certTmpPath!);
+    logger.info("P12 setInputFiles 완료");
+    await page.waitForTimeout(2_000);
 
-    // 방법 B: input[type=file] 직접 set
-    if (!uploaded) {
-      try {
-        const fileInput = page.locator("input[type='file']").first();
-        await fileInput.waitFor({ state: "attached", timeout: 3_000 });
-        await fileInput.setInputFiles(certTmpPath!);
-        uploaded = true;
-        logger.info("인증서: input[type=file] 직접 방식으로 업로드 완료");
-      } catch { /* 다음 방법 */ }
+    // ── 5. 서브레이어 P12 암호 입력 ──────────────────────────────────────
+    // setInputFiles 후 ANYSIGN이 P12 복호화 암호를 요구하는 서브레이어 표시
+    // (input id = xwup_inputpasswd_tek_input1, TEK 가상키보드 방식)
+    step("인증서 암호 입력 중");
+    const subPwInput = page.locator("#xwup_inputpasswd_tek_input1");
+    if (await subPwInput.isVisible().catch(() => false)) {
+      await subPwInput.click({ timeout: 3_000 }).catch(() => {});
+      // pressSequentially: TEK 키입력 이벤트를 트리거해야 ANYSIGN이 암호를 처리함
+      await subPwInput.pressSequentially(certPassword, { delay: 40 });
+      logger.info("서브레이어 P12 암호 입력 완료 (TEK)");
+      await page.waitForTimeout(300);
+    } else {
+      logger.warn("xwup_inputpasswd_tek_input1 미발견 — 서브레이어 없이 계속");
     }
 
-    // 방법 C: getByText('인증서 열기').setInputFiles — Playwright 1.x 호환
-    if (!uploaded) {
-      try {
-        await page.getByText("인증서 열기").first().setInputFiles(certTmpPath!);
-        uploaded = true;
-        logger.info("인증서: getByText setInputFiles 방식으로 업로드 완료");
-      } catch { /* 모두 실패 */ }
+    // 서브레이어 확인 클릭 (xwup_ok)
+    if (await page.locator("#xwup_ok").isVisible().catch(() => false)) {
+      await page.locator("#xwup_ok").click({ timeout: 5_000 });
+      logger.info("서브레이어 xwup_ok 클릭");
+      await page.waitForTimeout(2_500);
     }
 
-    if (!uploaded) {
-      throw new DriverLicenseError("공동인증서 파일 업로드 실패", "CERT_UPLOAD_FAILED");
+    // ── 6. 메인 인증서 목록 암호 입력 + OkButton ─────────────────────────
+    const mainPwInput = page.locator("#xwup_certselect_lite_input1");
+    if (await mainPwInput.isVisible().catch(() => false)) {
+      await mainPwInput.fill(certPassword);
+      logger.info("메인 인증서 암호 입력 완료");
     }
     await page.waitForTimeout(500);
 
-    // ── 6. 인증서 암호 입력 + 확인 ──────────────────────────────────────
-    step("인증서 암호 입력 중");
-    const pwInput = page.getByRole("textbox", { name: /인증서\s*암호/ }).first();
-    await pwInput.waitFor({ state: "visible", timeout: DOM_TIMEOUT });
-    await pwInput.fill(certPassword);
+    const okBtn = page.locator("#xwup_OkButton");
+    if (await okBtn.isVisible().catch(() => false)) {
+      await okBtn.click({ force: true, timeout: 12_000 });
+      logger.info("xwup_OkButton 클릭 — 전자서명 요청");
+      await page.waitForTimeout(2_000);
+    } else {
+      // xwup_ok 클릭 후 모달이 자동으로 닫히고 서명까지 완료된 경우
+      logger.info("xwup_OkButton 불필요 — xwup_ok 후 자동 서명 완료");
+    }
 
-    await page.getByRole("button", { name: "확인" }).first().click();
-    await page.waitForTimeout(1_500);
+    // ── 7. xTsign_sign_ok (전자서명 확인 팝업 — 나타나는 경우만) ─────────
+    for (let i = 0; i < 5; i++) {
+      if (await page.locator("#xTsign_sign_ok").isVisible().catch(() => false)) {
+        await page.locator("#xTsign_sign_ok").click({ timeout: 5_000 });
+        logger.info("xTsign_sign_ok 클릭");
+        break;
+      }
+      await page.waitForTimeout(1_000);
+    }
+    await page.waitForTimeout(3_000);
 
-    // ── 7. 사후 팝업 '취소' 처리 (나타나는 경우만) ───────────────────────
-    try {
-      const cancelBtn = page.getByRole("button", { name: "취소" }).first();
-      await cancelBtn.waitFor({ state: "visible", timeout: 4_000 });
-      await cancelBtn.click();
-      logger.info("인증 후 취소 팝업 닫음");
-      await page.waitForTimeout(800);
-    } catch { /* 팝업 없으면 무시 */ }
-
-    // ── 8. 운전면허 진위확인 폼 대기 ─────────────────────────────────────
+    // ── 8. 운전면허 진위확인 폼 입력 ─────────────────────────────────────
+    // xwup_ok 클릭 후 cert auth가 완료되면 selectDrvLicnsCertInfo 페이지로 자동 전환됨.
     step("운전면허 정보 입력 중");
-    // 폼에 이름 필드가 나타날 때까지 대기 (인증 완료 후 폼 전환)
-    const dlNameInput = page.getByRole("textbox", { name: /이름\s*입력/ }).first();
+
+    // 공지 팝업 / 점검 모달 처리 (나타나는 경우만)
+    await page.waitForTimeout(1_000);
+    // 상단 배너 팝업 닫기 버튼
+    await page.locator("button:has-text('팝업닫기'), button:has-text('닫기'), [id*='closeBtn']")
+      .first().click({ timeout: 2_000 }).catch(() => {});
+    // 서비스 점검 모달 — 취소 클릭해 현재 페이지 유지 시도
+    await page.locator("button:has-text('취소')").first()
+      .click({ timeout: 2_000 }).catch(() => {});
+    await page.waitForTimeout(500);
+
+    // 이름 필드가 보일 때까지 대기 (최대 20초)
+    const dlNameInput = page.locator("[placeholder='이름을 입력해주세요']").first();
     await dlNameInput.waitFor({ state: "visible", timeout: DOM_TIMEOUT });
     await dlNameInput.fill(params.name);
 
-    const birthInput = page.getByRole("textbox", { name: /생년월일\s*입력/ }).first();
-    await birthInput.waitFor({ state: "visible", timeout: DOM_TIMEOUT });
-    await birthInput.fill(params.rrnFront); // 생년월일 = 주민번호 앞 6자리
-
-    const licInput = page.getByRole("textbox", { name: /운전면허번호\s*입력/ }).first();
-    await licInput.waitFor({ state: "visible", timeout: DOM_TIMEOUT });
-    await licInput.fill(params.licenseNumber);
-
-    const serialInput = page.getByRole("textbox", { name: /암호일련번호\s*입력/ }).first();
-    await serialInput.waitFor({ state: "visible", timeout: DOM_TIMEOUT });
-    await serialInput.fill(params.serialNumber);
+    await page.locator("[placeholder='생년월일을 입력해주세요']").first().fill(params.rrnFront);
+    await page.locator("[placeholder='운전면허번호를 입력해주세요']").first().fill(params.licenseNumber);
+    await page.locator("[placeholder='암호일련번호를 입력해주세요']").first().fill(params.serialNumber);
+    logger.info("운전면허 정보 입력 완료");
 
     // ── 9. 캡차 해결 루프 ────────────────────────────────────────────────
     step("캡차 해결 중");
@@ -379,9 +413,10 @@ export async function verifyDriverLicense(
     /** 캡차 이미지 새로고침 버튼 클릭 */
     const refreshCaptcha = async (): Promise<void> => {
       try {
+        // safedriving의 캡차 새로고침: 캡차 이미지 옆의 새로고침 아이콘 클릭
         const btn = page.locator(
-          "button:has-text('새로고침'), a:has-text('새로고침'), " +
-          "img[alt*='새로고침'], img[alt*='refresh'], [onclick*='captcha']",
+          "[onclick*='captcha'], img[alt*='새로고침'], img[alt*='refresh'], " +
+          "button:has-text('새로고침'), a:has-text('새로고침')",
         ).first();
         await btn.waitFor({ state: "visible", timeout: 1_500 });
         await btn.click();
@@ -390,9 +425,8 @@ export async function verifyDriverLicense(
       } catch { /* 버튼 없으면 무시 */ }
     };
 
-    const captchaTextInput = page.getByRole("textbox", {
-      name: /자동\s*가입\s*방지.*문자\s*입력|CAPTCHA/i,
-    }).first();
+    // 캡차 text input — 실제 placeholder: "문자를 입력해주세요"
+    const captchaTextInput = page.locator("[placeholder='문자를 입력해주세요']").first();
     await captchaTextInput.waitFor({ state: "visible", timeout: DOM_TIMEOUT });
 
     for (let attempt = 1; attempt <= MAX_CAPTCHA_TRIES; attempt++) {
@@ -423,8 +457,8 @@ export async function verifyDriverLicense(
       await captchaTextInput.fill("");
       await captchaTextInput.fill(captchaText);
 
-      // 다음 버튼 클릭
-      await page.getByRole("button", { name: "다음" }).first().click();
+      // 다음 버튼 클릭 (실제 텍스트: "다음 >")
+      await page.getByRole("button", { name: /다음/ }).first().click();
 
       // 결과 또는 캡차 오류 대기
       await page.waitForFunction(
