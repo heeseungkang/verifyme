@@ -13,6 +13,7 @@ import {
   RotateCcw,
   Maximize2,
   Minimize2,
+  ScanLine,
 } from "lucide-react";
 
 function StatusBadge({ isSetup }: { isSetup: boolean }) {
@@ -41,35 +42,78 @@ export default function FinauthSetupPage() {
 
   const [vncExpanded, setVncExpanded] = useState(false);
 
+  // OCR 상태
+  const [ocrCode, setOcrCode]         = useState<string | null>(null);
+  const [ocrReason, setOcrReason]     = useState<string | null>(null);
+  const [ocrLoading, setOcrLoading]   = useState(false);
+  const [ocrImage, setOcrImage]       = useState<string | null>(null);
+  const [ocrTs, setOcrTs]             = useState<string | null>(null);
+  const ocrPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
   const loadStatus = useCallback(async () => {
     try {
       const s = await api.finauth.status();
       setStatus(s);
+      return s;
     } catch { /* ignore */ }
     finally { setStatusLoading(false); }
   }, []);
 
   useEffect(() => { void loadStatus(); }, [loadStatus]);
 
-  // 세션이 활성이거나 자동화 실행 중이면 4초마다 상태 폴링
+  // 상태 폴링 (세션 활성 시)
   useEffect(() => {
     if (!status?.sessionActive && !requestLoading) return;
     const id = setInterval(() => void loadStatus(), 4_000);
     return () => clearInterval(id);
   }, [status?.sessionActive, requestLoading, loadStatus]);
 
+  // OCR 폴링 — 세션 활성 중 10초마다 자동 실행
+  const runOcr = useCallback(async (silent = false) => {
+    if (!silent) setOcrLoading(true);
+    try {
+      const res = await api.finauth.screenOcr();
+      if (res.code) {
+        setOcrCode(res.code);
+        setOcrReason(null);
+        setOcrTs(new Date().toLocaleTimeString("ko-KR"));
+        if (res.imageB64) setOcrImage(res.imageB64);
+      } else {
+        if (!silent) {
+          setOcrCode(null);
+          setOcrReason(res.reason ?? "화면에서 인증번호를 찾지 못했습니다");
+          if (res.imageB64) setOcrImage(res.imageB64);
+          setOcrTs(new Date().toLocaleTimeString("ko-KR"));
+        }
+      }
+    } catch { /* ignore */ }
+    finally { if (!silent) setOcrLoading(false); }
+  }, []);
+
+  useEffect(() => {
+    if (!status?.sessionActive) {
+      if (ocrPollRef.current) { clearInterval(ocrPollRef.current); ocrPollRef.current = null; }
+      return;
+    }
+    // 세션 활성 시작 시 즉시 한 번 조회
+    void runOcr(true);
+    ocrPollRef.current = setInterval(() => void runOcr(true), 10_000);
+    return () => {
+      if (ocrPollRef.current) { clearInterval(ocrPollRef.current); ocrPollRef.current = null; }
+    };
+  }, [status?.sessionActive, runOcr]);
+
   const handleRequest = async (force = false) => {
     setRequestLoading(true);
     setRequestError(null);
+    setOcrCode(null);
+    setOcrReason(null);
+    setOcrImage(null);
     try {
-      const res = await api.finauth.request({ force });
-      if (res.status === "already_setup") {
-        await loadStatus();
-      } else {
-        await loadStatus();
-      }
+      await api.finauth.request({ force });
+      await loadStatus();
     } catch (e: unknown) {
       setRequestError(e instanceof Error ? e.message : "요청 실패");
     } finally {
@@ -77,7 +121,6 @@ export default function FinauthSetupPage() {
     }
   };
 
-  // 자동화 중이거나 세션 활성이면 VNC 표시
   const showVnc = requestLoading || !!status?.sessionActive || vncExpanded;
 
   return (
@@ -90,7 +133,7 @@ export default function FinauthSetupPage() {
           </p>
         </div>
 
-        {/* 현재 상태 카드 */}
+        {/* 현재 상태 */}
         <div className="rounded-xl border bg-card p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-semibold">현재 상태</h2>
@@ -102,7 +145,6 @@ export default function FinauthSetupPage() {
               <RefreshCw className={`h-4 w-4 ${statusLoading ? "animate-spin" : ""}`} />
             </button>
           </div>
-
           {status && (
             <div className="space-y-3">
               <div className="flex items-center gap-3 flex-wrap">
@@ -135,17 +177,82 @@ export default function FinauthSetupPage() {
           )}
         </div>
 
-        {/* 단계 버튼 */}
+        {/* ── OCR 인증번호 박스 ── 세션 활성 중이면 항상 상단에 표시 */}
+        {status?.sessionActive && (
+          <div className={`rounded-xl border-2 p-5 space-y-3 ${ocrCode ? "border-blue-400 bg-blue-50" : "border-dashed border-muted-foreground/30 bg-muted/30"}`}>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <ScanLine className={`h-5 w-5 ${ocrCode ? "text-blue-600" : "text-muted-foreground"}`} />
+                <h2 className={`text-base font-semibold ${ocrCode ? "text-blue-900" : ""}`}>
+                  화면 인증번호 (OCR)
+                </h2>
+                {ocrTs && (
+                  <span className="text-xs text-muted-foreground">{ocrTs} 기준</span>
+                )}
+              </div>
+              <button
+                onClick={() => void runOcr(false)}
+                disabled={ocrLoading}
+                className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium hover:bg-muted transition-colors disabled:opacity-50"
+              >
+                {ocrLoading
+                  ? <><Loader2 className="h-3 w-3 animate-spin" />읽는 중…</>
+                  : <><ScanLine className="h-3 w-3" />지금 읽기</>}
+              </button>
+            </div>
+
+            {ocrCode ? (
+              <div className="space-y-2">
+                <p className="text-sm text-blue-800 font-medium">
+                  아래 번호를 수신된 SMS에 <strong>회신</strong>하세요:
+                </p>
+                <div className="flex items-center gap-4">
+                  <span className="text-5xl font-mono font-bold tracking-widest text-blue-700 select-all">
+                    {ocrCode}
+                  </span>
+                  <button
+                    onClick={() => navigator.clipboard.writeText(ocrCode)}
+                    className="text-xs text-blue-600 hover:text-blue-800 underline underline-offset-2"
+                  >
+                    복사
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="text-sm text-muted-foreground space-y-1">
+                {ocrLoading
+                  ? <p>화면을 분석 중입니다…</p>
+                  : ocrReason
+                    ? <p>{ocrReason}</p>
+                    : <p>10초마다 자동으로 화면을 스캔합니다. "지금 읽기"를 눌러도 됩니다.</p>
+                }
+              </div>
+            )}
+
+            {/* OCR이 찍은 스크린샷 미리보기 */}
+            {ocrImage && (
+              <details className="text-xs text-muted-foreground">
+                <summary className="cursor-pointer hover:text-foreground select-none">스크린샷 미리보기</summary>
+                <img
+                  src={`data:image/png;base64,${ocrImage}`}
+                  alt="screen capture"
+                  className="mt-2 rounded border max-w-full"
+                  style={{ maxHeight: 320, objectFit: "contain" }}
+                />
+              </details>
+            )}
+          </div>
+        )}
+
+        {/* 등록 시작 버튼 */}
         <div className="rounded-xl border bg-card p-5 space-y-4">
           <h2 className="text-base font-semibold">등록 시작</h2>
-
           {requestError && (
             <div className="flex items-start gap-2 rounded-lg bg-destructive/10 border border-destructive/20 p-3 text-sm text-destructive">
               <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
               {requestError}
             </div>
           )}
-
           <div className="flex items-center gap-3 flex-wrap">
             {!status?.isSetup && !status?.sessionActive && (
               <button
@@ -153,32 +260,24 @@ export default function FinauthSetupPage() {
                 disabled={requestLoading}
                 className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {requestLoading ? (
-                  <><Loader2 className="h-4 w-4 animate-spin" />자동화 실행 중… (30~60초)</>
-                ) : (
-                  <><MessageSquare className="h-4 w-4" />등록 시작</>
-                )}
+                {requestLoading
+                  ? <><Loader2 className="h-4 w-4 animate-spin" />자동화 실행 중… (30~60초)</>
+                  : <><MessageSquare className="h-4 w-4" />등록 시작</>}
               </button>
             )}
-
             {status?.isSetup && (
               <button
                 onClick={() => void handleRequest(true)}
                 disabled={requestLoading}
                 className="inline-flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-2 text-sm font-medium text-destructive hover:bg-destructive/15 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {requestLoading ? (
-                  <><Loader2 className="h-4 w-4 animate-spin" />재등록 진행 중…</>
-                ) : (
-                  <><RotateCcw className="h-4 w-4" />재등록</>
-                )}
+                {requestLoading
+                  ? <><Loader2 className="h-4 w-4 animate-spin" />재등록 진행 중…</>
+                  : <><RotateCcw className="h-4 w-4" />재등록</>}
               </button>
             )}
-
             {status?.sessionActive && !requestLoading && (
-              <span className="text-sm text-muted-foreground">
-                아래 화면에서 인증번호를 확인하세요
-              </span>
+              <span className="text-sm text-muted-foreground">위 OCR 박스에서 인증번호를 확인하세요</span>
             )}
           </div>
         </div>
@@ -197,15 +296,16 @@ export default function FinauthSetupPage() {
                   </span>
                 )}
               </div>
-              <button
-                onClick={() => setVncExpanded((v) => !v)}
-                className="text-muted-foreground hover:text-foreground transition-colors"
-                title={vncExpanded ? "축소" : "확대"}
-              >
-                {vncExpanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setVncExpanded((v) => !v)}
+                  className="text-muted-foreground hover:text-foreground transition-colors"
+                  title={vncExpanded ? "축소" : "확대"}
+                >
+                  {vncExpanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+                </button>
+              </div>
             </div>
-
             <iframe
               ref={iframeRef}
               src="/api/vnc"
@@ -213,22 +313,16 @@ export default function FinauthSetupPage() {
               style={{ height: vncExpanded ? "700px" : "520px", border: "none" }}
               title="VNC 실시간 뷰어"
             />
-
-            {/* 안내 배너 — 세션 활성 중에만 표시 */}
             {status?.sessionActive && (
-              <div className="border-t bg-blue-50 px-4 py-3">
-                <p className="text-sm text-blue-800 font-medium">
-                  📱 화면에 표시된 인증번호를 확인하세요
-                </p>
-                <p className="text-xs text-blue-700 mt-0.5">
-                  수신된 SMS에 <strong>화면의 인증번호를 회신</strong>하면 자동으로 다음 단계로 진행됩니다.
+              <div className="border-t bg-amber-50 px-4 py-3">
+                <p className="text-sm text-amber-800">
+                  📱 위 <strong>OCR 박스</strong>에서 인증번호를 자동으로 읽어 표시합니다. VNC에서도 직접 확인 가능합니다.
                 </p>
               </div>
             )}
           </div>
         )}
 
-        {/* VNC 토글 버튼 (실행 중이 아닐 때) */}
         {!showVnc && (
           <button
             onClick={() => setVncExpanded(true)}

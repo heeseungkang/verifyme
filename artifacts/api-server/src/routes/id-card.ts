@@ -32,6 +32,7 @@ import {
   resetSetup,
   getSetupSessionStatus,
   isProfileSetup,
+  extractScreenCode,
 } from "../lib/id-card-automation";
 import { getLatestShot, stopCapture } from "../lib/carrier-shots";
 import { logger } from "../lib/logger";
@@ -175,6 +176,29 @@ router.post(
       const msg = err instanceof Error ? err.message : String(err);
       logger.error({ err: msg }, "id-card setup/confirm 실패");
       res.status(500).json({ error: msg });
+    }
+  },
+);
+
+// ===========================================================================
+// GET /v1/verify/id-card/setup/screen-ocr — 현재 화면 스크린샷 + 인증번호 OCR
+// ===========================================================================
+router.get(
+  "/v1/verify/id-card/setup/screen-ocr",
+  requireApiKey("id-card"),
+  requireAdmin,
+  async (_req: ApiKeyRequest, res) => {
+    if (getSetupSessionStatus() !== "active") {
+      res.json({ code: null, reason: "활성 세션 없음" });
+      return;
+    }
+    try {
+      const result = await extractScreenCode();
+      res.json(result);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.error({ err: msg }, "screen-ocr 실패");
+      res.status(500).json({ code: null, reason: msg });
     }
   },
 );

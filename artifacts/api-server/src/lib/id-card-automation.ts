@@ -1024,6 +1024,106 @@ export async function resetSetup(): Promise<void> {
   logger.info({ profileDir }, "금융인증서 프로필 초기화 완료 (재등록 준비)");
 }
 
+/**
+ * 현재 setup 세션 페이지의 스크린샷을 PNG Buffer로 반환한다.
+ * 세션이 없으면 null을 반환한다.
+ */
+export async function takeSetupScreenshot(): Promise<Buffer | null> {
+  if (!_setupSession || new Date() >= _setupSession.expiresAt) return null;
+  try {
+    const buf = await _setupSession.page.screenshot({ type: "png", fullPage: false });
+    return buf;
+  } catch {
+    return null;
+  }
+}
+
+const SCREEN_CODE_PROMPT = `This is a screenshot of a Korean financial certificate (금융인증서/YESKEY) registration page.
+Look for a verification/authentication code that the user must reply with via SMS.
+It is typically a 4-8 digit number shown prominently on screen, often labeled "인증번호", "확인코드", "회신번호", or similar.
+Reply with ONLY the digits of that code. If you cannot find such a code, reply with exactly: NOT_FOUND`;
+
+/**
+ * 현재 setup 페이지 스크린샷을 Groq Vision으로 OCR하여 화면 인증번호를 추출한다.
+ * @returns { code: string } 또는 { code: null, reason: string }
+ */
+export async function extractScreenCode(): Promise<{ code: string | null; reason?: string; imageB64?: string }> {
+  const buf = await takeSetupScreenshot();
+  if (!buf) return { code: null, reason: "활성 세션 없음" };
+
+  const b64 = buf.toString("base64");
+
+  // Groq Vision 시도
+  const groqKey = process.env.GROQ_API_KEY;
+  if (groqKey) {
+    try {
+      const resp = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${groqKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "meta-llama/llama-4-scout-17b-16e-instruct",
+          messages: [{ role: "user", content: [
+            { type: "image_url", image_url: { url: `data:image/png;base64,${b64}` } },
+            { type: "text", text: SCREEN_CODE_PROMPT },
+          ]}],
+          max_tokens: 50, temperature: 0,
+        }),
+      });
+      if (resp.ok) {
+        const data = await resp.json() as { choices: Array<{ message: { content: string } }> };
+        const raw = (data.choices[0]?.message?.content ?? "").trim();
+        if (raw !== "NOT_FOUND" && /\d{4,8}/.test(raw)) {
+          const match = raw.match(/\d{4,8}/);
+          if (match) {
+            logger.info({ code: match[0] }, "화면 인증번호 OCR(Groq) 성공");
+            return { code: match[0], imageB64: b64 };
+          }
+        }
+        return { code: null, reason: "화면에서 인증번호를 찾지 못했습니다", imageB64: b64 };
+      }
+      logger.warn({ status: resp.status }, "Groq Vision 화면 OCR 실패");
+    } catch (e) {
+      logger.warn({ err: String(e) }, "Groq Vision 화면 OCR 예외");
+    }
+  }
+
+  // Cloudflare AI 폴백
+  const cfToken = process.env.CLOUDFLARE_API_TOKEN;
+  const cfAccount = process.env.CLOUDFLARE_ACCOUNT_ID;
+  if (cfToken && cfAccount) {
+    try {
+      const url = `https://api.cloudflare.com/client/v4/accounts/${cfAccount}/ai/run/@cf/meta/llama-3.2-11b-vision-instruct`;
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${cfToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          messages: [{ role: "user", content: [
+            { type: "image_url", image_url: { url: `data:image/png;base64,${b64}` } },
+            { type: "text", text: SCREEN_CODE_PROMPT },
+          ]}],
+          max_tokens: 50,
+        }),
+      });
+      if (resp.ok) {
+        const data = await resp.json() as { result?: { response?: string }; choices?: Array<{ message: { content: string } }> };
+        const raw = (data.result?.response ?? data.choices?.[0]?.message?.content ?? "").trim();
+        if (raw !== "NOT_FOUND" && /\d{4,8}/.test(raw)) {
+          const match = raw.match(/\d{4,8}/);
+          if (match) {
+            logger.info({ code: match[0] }, "화면 인증번호 OCR(Cloudflare) 성공");
+            return { code: match[0], imageB64: b64 };
+          }
+        }
+        return { code: null, reason: "화면에서 인증번호를 찾지 못했습니다", imageB64: b64 };
+      }
+    } catch (e) {
+      logger.warn({ err: String(e) }, "Cloudflare AI 화면 OCR 예외");
+    }
+  }
+
+  return { code: null, reason: "GROQ_API_KEY / CLOUDFLARE_API_TOKEN 미설정", imageB64: b64 };
+}
+
 // ============================================================
 // ── 일반 인증 흐름 ──────────────────────────────────────────
 // ============================================================

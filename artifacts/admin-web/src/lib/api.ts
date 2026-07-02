@@ -140,6 +140,12 @@ export interface FinauthConfirmResponse {
   message: string;
 }
 
+export interface FinauthScreenOcrResponse {
+  code: string | null;
+  reason?: string;
+  imageB64?: string;
+}
+
 export interface SmsProbeStatus {
   configured: boolean;
   alertEmailConfigured: boolean;
@@ -216,5 +222,6 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ code }),
     }),
+    screenOcr: () => apiFetch<FinauthScreenOcrResponse>("/api/v1/verify/id-card/setup/screen-ocr"),
   },
 };
