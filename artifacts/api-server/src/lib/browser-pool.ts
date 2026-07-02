@@ -144,7 +144,6 @@ const PROXY_BYPASS = [
 
 const LAUNCH_ARGS = [
   "--no-sandbox",
-  "--disable-setuid-sandbox",
   "--disable-dev-shm-usage",
   "--disable-gpu",
   "--disable-extensions",
