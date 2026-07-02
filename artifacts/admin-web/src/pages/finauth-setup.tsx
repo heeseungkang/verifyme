@@ -42,6 +42,10 @@ export default function FinauthSetupPage() {
 
   const [vncExpanded, setVncExpanded] = useState(false);
 
+  const [completeManualLoading, setCompleteManualLoading] = useState(false);
+  const [completeManualError, setCompleteManualError]     = useState<string | null>(null);
+  const [completeManualDone, setCompleteManualDone]       = useState(false);
+
   // OCR 상태
   const [ocrCode, setOcrCode]         = useState<string | null>(null);
   const [ocrReason, setOcrReason]     = useState<string | null>(null);
@@ -104,6 +108,21 @@ export default function FinauthSetupPage() {
       if (ocrPollRef.current) { clearInterval(ocrPollRef.current); ocrPollRef.current = null; }
     };
   }, [status?.sessionActive, runOcr]);
+
+  const handleCompleteManual = async () => {
+    setCompleteManualLoading(true);
+    setCompleteManualError(null);
+    setCompleteManualDone(false);
+    try {
+      await api.finauth.completeManual();
+      setCompleteManualDone(true);
+      await loadStatus();
+    } catch (e: unknown) {
+      setCompleteManualError(e instanceof Error ? e.message : "완료 처리 실패");
+    } finally {
+      setCompleteManualLoading(false);
+    }
+  };
 
   const handleRequest = async (force = false) => {
     setRequestLoading(true);
@@ -200,6 +219,18 @@ export default function FinauthSetupPage() {
               {requestError}
             </div>
           )}
+          {completeManualError && (
+            <div className="flex items-start gap-2 rounded-lg bg-destructive/10 border border-destructive/20 p-3 text-sm text-destructive">
+              <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
+              수동 완료 오류: {completeManualError}
+            </div>
+          )}
+          {completeManualDone && (
+            <div className="flex items-center gap-2 rounded-lg bg-green-50 border border-green-200 p-3 text-sm text-green-800">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              금융인증서 등록 완료 처리됐습니다.
+            </div>
+          )}
           <div className="flex items-center gap-3 flex-wrap">
             {!status?.isSetup && !status?.sessionActive && (
               <button
@@ -224,7 +255,15 @@ export default function FinauthSetupPage() {
               </button>
             )}
             {status?.sessionActive && !requestLoading && (
-              <span className="text-sm text-muted-foreground">위 OCR 박스에서 인증번호를 확인하세요</span>
+              <button
+                onClick={() => void handleCompleteManual()}
+                disabled={completeManualLoading}
+                className="inline-flex items-center gap-2 rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {completeManualLoading
+                  ? <><Loader2 className="h-4 w-4 animate-spin" />완료 처리 중…</>
+                  : <><CheckCircle2 className="h-4 w-4" />VNC에서 직접 완료했어요</>}
+              </button>
             )}
           </div>
         </div>

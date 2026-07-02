@@ -140,6 +140,11 @@ export interface FinauthConfirmResponse {
   message: string;
 }
 
+export interface FinauthCompleteManualResponse {
+  status: "complete";
+  message: string;
+}
+
 export interface FinauthScreenOcrResponse {
   code: string | null;
   reason?: string;
@@ -223,5 +228,6 @@ export const api = {
       body: JSON.stringify({ code }),
     }),
     screenOcr: () => apiFetch<FinauthScreenOcrResponse>("/api/v1/verify/id-card/setup/screen-ocr"),
+    completeManual: () => apiFetch<FinauthCompleteManualResponse>("/api/v1/verify/id-card/setup/complete-manual", { method: "POST" }),
   },
 };

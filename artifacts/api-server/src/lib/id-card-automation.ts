@@ -1125,6 +1125,30 @@ export async function setupConfirm(smsOtp: string): Promise<void> {
   }
 }
 
+/**
+ * 수동 완료 처리 — VNC에서 PIN을 직접 클릭해 인증서가 저장된 경우
+ * setupConfirm()을 거치지 않고 세션을 종료하고 프로필을 백업한다.
+ */
+export async function completeManualSetup(): Promise<void> {
+  if (!_setupSession) {
+    throw new IdCardError(
+      "진행 중인 설정 세션이 없습니다. 이미 완료됐거나 세션이 만료됐을 수 있습니다.",
+      "NO_SETUP_SESSION",
+    );
+  }
+  const { context } = _setupSession;
+  _pendingOtpCallback = null;
+  try {
+    logger.info({ profileDir: getProfileDir() }, "금융인증서 수동 완료 처리 — 프로필 백업");
+    backupProfileToStorage(getProfileDir()).catch((e) => {
+      logger.error({ err: String(e) }, "금융인증서 프로필 Object Storage 백업 실패 (수동 완료)");
+    });
+  } finally {
+    await context.close().catch(() => {});
+    _setupSession = null;
+  }
+}
+
 /** 설정 세션이 활성화되어 있는지 확인 */
 export function getSetupSessionStatus(): "active" | "expired" | "none" {
   if (!_setupSession) return "none";

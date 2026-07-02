@@ -29,6 +29,7 @@ import {
   verifyIdCard,
   setupRequest,
   setupConfirm,
+  completeManualSetup,
   resetSetup,
   getSetupSessionStatus,
   isProfileSetup,
@@ -199,6 +200,25 @@ router.get(
       const msg = err instanceof Error ? err.message : String(err);
       logger.error({ err: msg }, "screen-ocr 실패");
       res.status(500).json({ code: null, reason: msg });
+    }
+  },
+);
+
+// ===========================================================================
+// POST /v1/verify/id-card/setup/complete-manual — VNC에서 직접 PIN 입력 완료 처리
+// ===========================================================================
+router.post(
+  "/v1/verify/id-card/setup/complete-manual",
+  requireApiKey("id-card"),
+  requireAdmin,
+  async (_req: ApiKeyRequest, res) => {
+    try {
+      await completeManualSetup();
+      res.json({ status: "complete", message: "금융인증서 수동 완료 처리됨. 이제 /request 엔드포인트로 진위확인을 할 수 있습니다." });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.error({ err: msg }, "id-card setup/complete-manual 실패");
+      res.status(500).json({ error: msg });
     }
   },
 );
