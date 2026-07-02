@@ -22,7 +22,12 @@ const TAR_TMP_PATH        = "/tmp/govkr-finauth-backup.tar.gz";
 
 function getBucketId(): string {
   const id = process.env.DEFAULT_OBJECT_STORAGE_BUCKET_ID;
-  if (!id) throw new Error("DEFAULT_OBJECT_STORAGE_BUCKET_ID env var not set");
+  if (!id) {
+    throw new Error(
+      "DEFAULT_OBJECT_STORAGE_BUCKET_ID not set — Object Storage (App Storage)가 프로비저닝되지 않았습니다. " +
+      "에이전트에서 setupObjectStorage()를 실행하거나 Replit Object Storage 탭에서 설정하세요."
+    );
+  }
   return id;
 }
 

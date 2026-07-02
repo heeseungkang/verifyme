@@ -11,9 +11,10 @@ import { stealthInitScript } from "./stealth";
 // screen 크기=0, outerWidth=0 등). xvfb-run (pkgs.xvfb-run)이 설치되어 있으면
 // 가상 디스플레이를 띄우고 headless:false 로 Chromium을 실행해 점수를 높인다.
 //
-// Cloud Run / 컨테이너 환경에서는 Nix가 DISPLAY=:0 을 미리 설정해 두지만
-// 실제 X 서버는 없다. /tmp/.X{N}-lock 파일이 없으면 DISPLAY를 지우고
-// Xvfb 기동을 시도한다. Xvfb도 없으면 headless 모드로 폴백한다.
+// 운영 환경(NODE_ENV=production)에서는 Autoscale(Cloud Run) 호환성을 위해
+// Xvfb를 건너뛰고 headless:true 로 강제 실행한다.
+// VNC 화면 보기는 개발 환경에서만 활성화된다.
+const IS_PROD = process.env.NODE_ENV === "production";
 let xvfbStarted = false;
 
 function isDisplayFunctional(display: string): boolean {
@@ -29,6 +30,7 @@ function isDisplayFunctional(display: string): boolean {
 }
 
 async function ensureXvfb(): Promise<void> {
+  if (IS_PROD) return; // 운영 환경: Xvfb 건너뜀, headless 모드 사용
   if (xvfbStarted) return;
   if (process.env.DISPLAY) {
     if (isDisplayFunctional(process.env.DISPLAY)) {
@@ -175,9 +177,8 @@ class BrowserPool {
       return this.browser;
     }
 
-    // Xvfb 가상 디스플레이가 있으면 headless:false 로 실행해 reCAPTCHA 점수 향상
-    await ensureXvfb();
-    const headless = !process.env.DISPLAY;
+    // 운영: headless 강제. 개발: Xvfb 가상 디스플레이가 있으면 headless:false 로 reCAPTCHA 점수 향상
+    const headless = IS_PROD || (await ensureXvfb(), !process.env.DISPLAY);
     logger.info({ chromiumPath: CHROMIUM_PATH, headless, display: process.env.DISPLAY ?? "none" }, "Launching Chromium");
 
     this.browser = await chromium.launch({
@@ -322,8 +323,7 @@ class BrowserPool {
   async newPersistentPage(
     userDataDir: string,
   ): Promise<{ page: Page; context: BrowserContext }> {
-    await ensureXvfb();
-    const headless = !process.env.DISPLAY;
+    const headless = IS_PROD || (await ensureXvfb(), !process.env.DISPLAY);
 
     // 프록시 풀 초기화 후 랜덤 SOCKS5 선택
     await initLocalProxies();

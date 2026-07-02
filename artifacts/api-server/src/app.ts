@@ -96,11 +96,14 @@ const VNC_HTML = `<!DOCTYPE html>
 </body>
 </html>`;
 
-app.get(["/api/vnc", "/vnc"], (_req, res) => {
-  res.setHeader("Content-Type", "text/html; charset=utf-8");
-  res.setHeader("Cache-Control", "no-store");
-  res.send(VNC_HTML);
-});
+// VNC 뷰어 — 개발 환경에서만 등록 (운영 환경에서는 404)
+if (process.env.NODE_ENV !== "production") {
+  app.get(["/api/vnc", "/vnc"], (_req, res) => {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store");
+    res.send(VNC_HTML);
+  });
+}
 
 // Global error handler — always returns JSON (never HTML)
 // Must be registered AFTER all routes (4 arguments = error middleware)

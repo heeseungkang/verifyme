@@ -14,3 +14,4 @@
 - [SMS forwarding verify harness](sms-forwarding-verify-harness.md) — build-apk.sh fails on leftover __WEBHOOK* placeholders; `verify:sms` tests dex + signed 200/bad-sig 401 against real router (needs dev DB schema pushed).
 - [SMS forwarding probe monitoring](sms-forwarding-probe-monitoring.md) — in-process scheduler probes prod webhook, alerts on transition; gated to prod, needs PROD_DEVICE_ID/SECRET + ALERT_EMAIL.
 - [api-server phantom @workspace/db errors](db-project-ref-stale-dist.md) — standalone tsc --noEmit reads stale lib/db/dist via project refs; rebuild with tsc --build, not a real error.
+- [api-server Autoscale 배포 전략](api-server-autoscale.md) — 운영: IS_PROD 플래그로 Xvfb 건너뜀+headless 강제, VNC 라우트/서버 미등록; 개발: 기존 Xvfb+VNC 유지.

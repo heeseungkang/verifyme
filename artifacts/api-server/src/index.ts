@@ -34,10 +34,12 @@ const server = app.listen(port, (err) => {
   startSmsProbeScheduler();
   startIpWatcherScheduler();
 
-  // VNC 서버 시작 (x11vnc + WebSocket 프록시) — Xvfb DISPLAY가 있을 때만 활성
-  startVncServer(server).catch((e) => {
-    logger.warn({ err: String(e) }, "VNC 서버 시작 실패 (무시)");
-  });
+  // VNC 서버 시작 (x11vnc + WebSocket 프록시) — 개발 환경에서만 활성
+  if (process.env.NODE_ENV !== "production") {
+    startVncServer(server).catch((e) => {
+      logger.warn({ err: String(e) }, "VNC 서버 시작 실패 (무시)");
+    });
+  }
 
   // 금융인증서 브라우저 프로필 복원 (컨테이너 재시작 후 Object Storage에서 복구)
   restoreProfileFromStorage(getProfileDir()).catch((e) => {
