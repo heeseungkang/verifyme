@@ -1,3 +1,7 @@
+// @ts-nocheck
+// stealth.ts — addInitScript 로 직렬화되어 브라우저 컨텍스트에서 실행되는 코드.
+// 브라우저 전용 DOM API(Plugin, MimeType, window, document 등)를 사용하므로
+// Node.js tsconfig 타입체크 범위에서 제외한다.
 import type { Page } from "playwright";
 
 /**

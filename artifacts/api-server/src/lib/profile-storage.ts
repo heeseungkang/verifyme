@@ -38,7 +38,7 @@ function makeStorage(): Storage {
         format: { type: "json", subject_token_field_name: "access_token" },
       },
       universe_domain: "googleapis.com",
-    } as Parameters<typeof Storage>[0]["credentials"],
+    } as NonNullable<ConstructorParameters<typeof Storage>[0]>["credentials"],
     projectId: "",
   });
 }

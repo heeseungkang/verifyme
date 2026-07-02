@@ -19,6 +19,11 @@ export interface CarrierRequestParams {
    */
   portal?: "kt" | "skt" | "lgu";
   /**
+   * 외국인 여부. skt_mpost 인증에서 사용.
+   * true: 외국인 등록번호 기준, false/미설정: 내국인
+   */
+  isForeigner?: boolean;
+  /**
    * 주민번호 뒷 첫 번째 자리 (성별 코드).
    *   1 = 남자 (2000년 이전 출생)
    *   2 = 여자 (2000년 이전 출생)

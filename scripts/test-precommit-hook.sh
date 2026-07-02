@@ -148,6 +148,30 @@ run_commit_case \
 <!-- table-count: 2 -->
 <!-- router-count: 3 -->"
 
+# ── 케이스 6: 스키마 디렉터리 없음 → git commit 차단 ─────────────────────────
+# setup_repo 가 생성한 lib/db/src/schema 를 삭제한 뒤 커밋을 시도한다.
+setup_repo
+rm -rf "$TMPDIR/lib/db/src/schema"
+printf '%s\n' \
+  "# Summary" \
+  "<!-- table-count: 2 -->" \
+  "<!-- router-count: 3 -->" \
+  > "$TMPDIR/PROJECT_SUMMARY.md"
+echo "change-$$" > "$TMPDIR/dummy.txt"
+git -C "$TMPDIR" add .
+
+set +e
+git -C "$TMPDIR" commit -m "test commit" --no-gpg-sign > /dev/null 2>&1
+CASE6_EXIT=$?
+set -e
+
+if [ "$CASE6_EXIT" -ne 0 ]; then
+  pass "스키마 디렉터리 없음 → git commit 차단" "$CASE6_EXIT"
+else
+  fail "스키마 디렉터리 없음인데 git commit 이 통과됨" "expected exit 1, got 0"
+fi
+cleanup_repo
+
 # ── 결과 요약 ─────────────────────────────────────────────────────────────────
 echo ""
 echo "결과: ${PASS}개 통과, ${FAIL}개 실패"

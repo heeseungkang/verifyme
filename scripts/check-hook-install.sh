@@ -95,7 +95,68 @@ else
   fail ".git/hooks/pre-commit is not executable"
 fi
 
-# ── 3. CI-safe: exits 0 when .git/hooks is absent ────────────────────────────
+# ── 3. Functional: installed hook exits non-zero when PROJECT_SUMMARY.md is stale ──
+# Build a synthetic repo with the real scripts plus a stale PROJECT_SUMMARY.md,
+# install the hook via install-hooks.sh, then run the hook directly and assert exit 1.
+TMPDIR_STALE="$(mktemp -d)"
+cleanup_stale() { rm -rf "$TMPDIR_STALE"; }
+trap 'cleanup; cleanup_stale' EXIT
+
+git -C "$TMPDIR_STALE" init -q
+git -C "$TMPDIR_STALE" config user.email "ci@test" 2>/dev/null || true
+git -C "$TMPDIR_STALE" config user.name  "CI"       2>/dev/null || true
+
+mkdir -p "$TMPDIR_STALE/scripts"
+cp "$REPO_ROOT/scripts/install-hooks.sh"          "$TMPDIR_STALE/scripts/"
+cp "$REPO_ROOT/scripts/check-summary-staleness.sh" "$TMPDIR_STALE/scripts/"
+
+# Two schema files → ACTUAL_TABLES=2; stale marker says 99
+mkdir -p "$TMPDIR_STALE/lib/db/src/schema"
+echo 'export const users = pgTable("users", {});'    > "$TMPDIR_STALE/lib/db/src/schema/users.ts"
+echo 'export const sessions = pgTable("sessions", {});' > "$TMPDIR_STALE/lib/db/src/schema/sessions.ts"
+
+# Three router.use() lines
+mkdir -p "$TMPDIR_STALE/artifacts/api-server/src/routes"
+printf 'router.use("/a", a);\nrouter.use("/b", b);\nrouter.use("/c", c);\n' \
+  > "$TMPDIR_STALE/artifacts/api-server/src/routes/index.ts"
+
+# Stale PROJECT_SUMMARY.md: table-count deliberately wrong
+cat > "$TMPDIR_STALE/PROJECT_SUMMARY.md" << 'PSEOF'
+# Summary
+<!-- table-count: 99 -->
+<!-- router-count: 3 -->
+PSEOF
+
+# Make an initial commit so the hook has something to compare timestamps against
+git -C "$TMPDIR_STALE" add .
+git -C "$TMPDIR_STALE" commit -m "initial" --no-gpg-sign -q
+
+# Install the hook
+(cd "$TMPDIR_STALE" && bash scripts/install-hooks.sh > /dev/null 2>&1)
+
+STALE_HOOK="$TMPDIR_STALE/.git/hooks/pre-commit"
+if [ -x "$STALE_HOOK" ]; then
+  pass "pre-commit hook installed in staleness-check synthetic repo"
+else
+  fail "pre-commit hook not created in staleness-check synthetic repo"
+fi
+
+# Run the hook directly (it calls check-summary-staleness.sh --strict)
+set +e
+(cd "$TMPDIR_STALE" && bash "$STALE_HOOK" 2>/dev/null)
+STALE_EXIT=$?
+set -e
+
+if [ "$STALE_EXIT" -ne 0 ]; then
+  pass "installed hook exits non-zero on stale PROJECT_SUMMARY.md (exit=${STALE_EXIT})"
+else
+  fail "installed hook exited 0 on stale PROJECT_SUMMARY.md — staleness check not firing"
+fi
+
+cleanup_stale
+trap 'cleanup' EXIT
+
+# ── 4. CI-safe: exits 0 when .git/hooks is absent ────────────────────────────
 TMPDIR2="$(mktemp -d)"
 cleanup2() { rm -rf "$TMPDIR2"; }
 trap 'cleanup; cleanup2' EXIT

@@ -54,7 +54,7 @@ const CARRIER_VALUES: Record<CarrierCode, string> = {
 export class KtAccountsError extends Error {
   constructor(
     message: string,
-    public readonly code: "CAPTCHA" | "TIMEOUT" | "PAGE_CHANGED" | "FAILED" | "CARRIER_NOT_FOUND",
+    public readonly code: "CAPTCHA" | "TIMEOUT" | "PAGE_CHANGED" | "FAILED" | "CARRIER_NOT_FOUND" | "PORTAL_ERROR",
   ) {
     super(message);
     this.name = "KtAccountsError";

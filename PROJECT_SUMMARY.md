@@ -1,6 +1,6 @@
 # Verifyme.kr — AI 에이전트 온보딩 요약
 
-> 최종 업데이트: 2026-07-01  
+> 최종 업데이트: 2026-07-02  
 > 이 문서는 Remix 후 새 AI 에이전트가 코드베이스 탐색 없이 바로 작업을 시작하기 위한 단일 소스입니다.  
 > 상세 인증/세션 전략: `TOKEN_STRATEGY.md` | 코드 점검 이슈: `CODE_REVIEW.md`
 
@@ -100,6 +100,9 @@
 | `EXPO_PUBLIC_API_BASE_URL` | SMS Receiver Expo 앱 서버 URL | 선택 |
 | `LOG_LEVEL` | pino 로그 레벨 (기본값 `info`) | 선택 |
 | `DOTNAME_GATEWAY_SSH_KEY` | SSH 개인키 raw PEM (SSH_GATEWAY_KEY_B64 대안) | 상황별 |
+| `DEFAULT_OBJECT_STORAGE_BUCKET_ID` | GCS Object Storage 버킷 ID (setupObjectStorage() 후 자동 설정) | 자동 설정 |
+| `PUBLIC_OBJECT_SEARCH_PATHS` | GCS 공개 오브젝트 검색 경로 (자동 설정) | 자동 설정 |
+| `PRIVATE_OBJECT_DIR` | GCS 비공개 오브젝트 디렉터리 (자동 설정) | 자동 설정 |
 
 ---
 
@@ -494,7 +497,7 @@ pnpm --filter @workspace/api-spec run codegen
 
 ---
 
-## 15. 미결 Draft 태스크 목록 (2026-07-01 기준)
+## 15. 미결 Draft 태스크 목록 (2026-07-02 기준)
 
 아래는 현재 백로그에 등록된 태스크 목록입니다.
 
@@ -517,6 +520,8 @@ pnpm --filter @workspace/api-spec run codegen
 | - | Prevent probe alert retries from piling up if Resend is down for multiple cycles | 모니터링 |
 | - | Prevent the api-proxy Worker from silently forwarding to an empty upstream | Workers |
 | - | Confirm the SMS Receiver APK can be rebuilt from scratch on a fresh Remix | APK 빌드 |
+
+> **완료된 태스크 (2026-07-02)**: #65 스키마 디렉터리 없을 때 staleness 검사 경고/차단, #66 훅 설치 검증 스크립트에서 실제 훅 동작 검증 추가
 
 ---
 

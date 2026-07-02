@@ -37,7 +37,16 @@ WARN=0
 # ── 1. DB 테이블 수 비교 ──────────────────────────────────────────────────────
 SCHEMA_DIR="${ROOT}/lib/db/src/schema"
 ACTUAL_TABLES=0
-if [ -d "$SCHEMA_DIR" ]; then
+if [ ! -d "$SCHEMA_DIR" ]; then
+  echo "[check-summary] ⚠ 스키마 디렉터리를 찾을 수 없습니다: ${SCHEMA_DIR}" >&2
+  echo "  디렉터리가 이동·삭제됐거나 경로가 변경된 경우 check-summary-staleness.sh 의" >&2
+  echo "  SCHEMA_DIR 변수를 실제 경로로 수정하세요." >&2
+  WARN=1
+  if [ "$STRICT" -eq 1 ]; then
+    echo "[check-summary] ✗ 스키마 디렉터리 없음으로 커밋 차단" >&2
+    exit 1
+  fi
+else
   ACTUAL_TABLES=$(grep -rl "= pgTable(" "$SCHEMA_DIR" 2>/dev/null | wc -l | tr -d ' ')
 fi
 

@@ -109,10 +109,7 @@ router.post("/auth/forgot-password", async (req, res) => {
 
   const email = parsed.data.email.toLowerCase();
 
-  // 항상 200 응답 (계정 존재 여부 노출 방지)
-  res.status(200).json({ message: "이메일을 확인해 주세요." });
-
-  // 응답 후 비동기로 이메일 처리 (fire-and-forget)
+  // 응답 전에 fire-and-forget 시작 (계정 존재 여부 노출 방지 — 항상 200 반환)
   void (async () => {
     const [user] = await db
       .select({ id: usersTable.id, email: usersTable.email, name: usersTable.name })
@@ -152,6 +149,9 @@ router.post("/auth/forgot-password", async (req, res) => {
       resetToken: rawToken,
     });
   })();
+
+  // 항상 200 반환 (계정 존재 여부 노출 방지)
+  return res.status(200).json({ message: "이메일을 확인해 주세요." });
 });
 
 // ---------------------------------------------------------------------------

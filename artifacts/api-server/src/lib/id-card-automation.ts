@@ -691,7 +691,7 @@ export async function setupRequest(): Promise<void> {
     if (!await verifyPhoneValue()) {
       // ── 방법 B: React nativeInputValueSetter ────────────────────────────
       logger.warn("방법 A 실패 — 방법 B: React nativeInputValueSetter + input/change 이벤트");
-      await frame.evaluate(({ sel, val }: { sel: string; val: string }) => {
+      await (frame as import("playwright").Frame).evaluate(({ sel, val }: { sel: string; val: string }) => {
         const el = document.querySelector(sel) as HTMLInputElement | null;
         if (!el) throw new Error("phone input not found: " + sel);
         el.focus();
@@ -716,7 +716,7 @@ export async function setupRequest(): Promise<void> {
         if (!await verifyPhoneValue()) {
           // ── 방법 D: 한 글자씩 + 각각 input/change 이벤트 ─────────────
           logger.warn("방법 C 실패 — 방법 D: 글자별 JS 이벤트");
-          await frame.evaluate((sel: string) => {
+          await (frame as import("playwright").Frame).evaluate((sel: string) => {
             const el = document.querySelector(sel) as HTMLInputElement | null;
             if (el) {
               const nativeSetter = Object.getOwnPropertyDescriptor(
@@ -727,7 +727,7 @@ export async function setupRequest(): Promise<void> {
             }
           }, phoneSelector);
           for (const ch of phonePlain) {
-            await frame.evaluate(({ sel, ch: c }: { sel: string; ch: string }) => {
+            await (frame as import("playwright").Frame).evaluate(({ sel, ch: c }: { sel: string; ch: string }) => {
               const el = document.querySelector(sel) as HTMLInputElement | null;
               if (!el) return;
               const nativeSetter = Object.getOwnPropertyDescriptor(

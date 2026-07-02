@@ -224,6 +224,7 @@ async function waitForOtpOrRedirect(
 
 export const lguAccountAutomation: CarrierAutomation = {
   carrier: "lgu" as CarrierCode,
+  portalId: "lgu_account",
 
   async requestOtp(
     params: CarrierRequestParams,

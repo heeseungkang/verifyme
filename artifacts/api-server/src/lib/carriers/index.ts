@@ -126,8 +126,8 @@ export async function startCarrierVerification(
     setStep: (step) => setStep(sessionId, step),
   };
 
-  let page: import("playwright").Page;
-  let context: import("playwright").BrowserContext;
+  let page!: import("playwright").Page;
+  let context!: import("playwright").BrowserContext;
 
   // portal 파라미터가 있으면 해당 포털 강제 사용, 없으면 carrier 코드 기반 기본값
   const primaryAutomation = params.portal

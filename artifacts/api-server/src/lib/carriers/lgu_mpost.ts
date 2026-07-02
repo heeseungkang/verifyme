@@ -161,7 +161,7 @@ export const lguMpostAutomation: CarrierAutomation = {
 
       // AJAX 응답 수신
       if (smsAjaxResult !== null) {
-        const r = smsAjaxResult;
+        const r = smsAjaxResult as { status: string; msg?: string };
         smsAjaxResult = null;
 
         if (r.status === "success") {
@@ -233,7 +233,7 @@ export const lguMpostAutomation: CarrierAutomation = {
         await sleep(400);
 
         if (otpResult !== null) {
-          const r = otpResult;
+          const r = otpResult as { status: string; errorMessage?: string };
           otpResult = null;
 
           if (r.status === "same") {
