@@ -1,0 +1,36 @@
+import { test, expect } from '@playwright/test';
+
+test('test', async ({ page }) => {
+  await page.goto('https://www.gov.kr/main?a=AA090UserJuminIsCertApp&img=031');
+  await page.getByRole('button', { name: '인증서 인증하고 진위 확인하기' }).click();
+  await page.getByRole('link', { name: '공동인증서' }).click();
+  await page.getByRole('radio', { name: '인증서찾기' }).click();
+  await page.getByText('인증서 열기').click();
+  await page.getByText('인증서 열기').setInputFiles('cert.p12');
+  await page.getByRole('textbox', { name: '인증서 암호', exact: true }).click();
+  await page.locator('.xkp_sp.xkp35 > img').click();
+  await page.locator('.xkp_sp.xkp19 > img').click();
+  await page.locator('img').nth(3).click();
+  await page.locator('.xkp_sp.xkp28 > img').click();
+  await page.locator('.xkp_sp.xkp35 > img').click();
+  await page.locator('.xkp_sp.xkp19 > img').click();
+  await page.locator('.xkp_sp.xkp12 > img').click();
+  await page.locator('.xkp_sp.xkp22 > img').click();
+  await page.locator('img').nth(3).click();
+  await page.locator('img').nth(4).click();
+  await page.locator('.xkp_sp.xkp99 > img').click();
+  await page.locator('img').nth(5).click();
+  await page.locator('.xkp_sp.xkp66 > img').first().click();
+  await page.locator('.xkp_sp.xkp101 > img').click();
+  await page.getByRole('textbox', { name: '성명 입력' }).click();
+  await page.getByRole('textbox', { name: '성명 입력' }).fill('강희승');
+  await page.getByRole('textbox', { name: '성명 입력' }).press('Tab');
+  await page.getByRole('textbox', { name: '주민 등록번호 앞부분 6자리 입력' }).fill('760201');
+  await page.getByRole('textbox', { name: '주민 등록번호 앞부분 6자리 입력' }).press('Tab');
+  await page.getByRole('textbox', { name: '주민 등록번호 뒷부분 7자리 입력' }).fill('1038038');
+  await page.getByRole('textbox', { name: '발급일자 입력' }).click();
+  await page.getByRole('textbox', { name: '발급일자 입력' }).fill('20090409');
+  await page.getByRole('textbox', { name: '입력확인 숫자 입력란' }).click();
+  await page.getByRole('textbox', { name: '입력확인 숫자 입력란' }).fill('498181');
+  await page.getByRole('button', { name: '확인하기' }).click();
+});

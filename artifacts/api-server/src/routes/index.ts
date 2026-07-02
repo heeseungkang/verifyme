@@ -12,6 +12,7 @@ import historyRouter from "./history";
 import adminRouter from "./admin";
 import apkRouter from "./apk";
 import idCardRouter from "./id-card";
+import driverLicenseRouter from "./driver-license";
 
 const router: IRouter = Router();
 
@@ -28,5 +29,6 @@ router.use(historyRouter);
 router.use(adminRouter);
 router.use(apkRouter);
 router.use(idCardRouter);
+router.use(driverLicenseRouter);
 
 export default router;

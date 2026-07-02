@@ -12,7 +12,7 @@ export const verificationSessionsTable = pgTable(
     apiKeyId: uuid("api_key_id").references(() => apiKeysTable.id, {
       onDelete: "set null",
     }),
-    method: text("method").$type<"carrier" | "sms" | "email" | "id-card">().notNull(),
+    method: text("method").$type<"carrier" | "sms" | "email" | "id-card" | "driver-license">().notNull(),
     status: text("status")
       .$type<"pending" | "awaiting_otp" | "verified" | "failed" | "expired">()
       .notNull()
