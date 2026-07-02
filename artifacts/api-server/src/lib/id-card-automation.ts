@@ -313,18 +313,49 @@ async function enterDigitsViaKeypad(
 // ---------------------------------------------------------------------------
 
 const KEYPAD_OCR_PROMPT =
-  "이 이미지는 숫자 보안 키패드입니다. " +
-  "각 버튼에 표시된 숫자(0~9)의 중심 좌표를 이미지 크기 대비 백분율(0~100)로 반환하세요. " +
-  "반드시 JSON 배열만 출력하고 다른 텍스트 없이: " +
-  '[{"digit":"1","cx":15.5,"cy":25.0},...] ' +
-  "숫자가 아닌 버튼(지우기, 확인, 특수문자 등)은 제외하세요.";
+  "Numeric security keypad image. " +
+  "Return ONLY a JSON array of each digit button (0-9) with its center as % of image size. " +
+  "Format: [{\"d\":\"1\",\"x\":15,\"y\":25},...] " +
+  "Skip non-digit buttons (delete, confirm, icons). Output JSON array only, no other text.";
 
 interface DigitPosition { digit: string; cx: number; cy: number; }
 
 function parseDigitPositions(raw: string): DigitPosition[] {
-  const m = raw.match(/\[[\s\S]*?\]/);
-  if (!m) throw new Error("JSON 배열 파싱 실패");
-  return JSON.parse(m[0]) as DigitPosition[];
+  // 전체 배열 시도
+  const arrMatch = raw.match(/\[[\s\S]*\]/);
+  if (arrMatch) {
+    try {
+      const parsed = JSON.parse(arrMatch[0]) as Array<Record<string, unknown>>;
+      const result = parsed
+        .filter((p) => typeof p === "object" && p !== null)
+        .map((p) => {
+          // {d, x, y} 또는 {digit, cx, cy} 두 가지 형식 모두 지원
+          const digit = String(p["d"] ?? p["digit"] ?? "");
+          const cx    = Number(p["x"] ?? p["cx"] ?? 0);
+          const cy    = Number(p["y"] ?? p["cy"] ?? 0);
+          return { digit, cx, cy };
+        })
+        .filter((p) => /^\d$/.test(p.digit) && p.cx > 0 && p.cy > 0);
+      if (result.length > 0) return result;
+    } catch { /* fall through to object extraction */ }
+  }
+
+  // 배열 파싱 실패 시 개별 객체 추출 (응답이 잘린 경우 대비)
+  const objects: DigitPosition[] = [];
+  const objRe = /\{[^}]*"(?:d|digit)"\s*:\s*"(\d)"[^}]*"(?:x|cx)"\s*:\s*([\d.]+)[^}]*"(?:y|cy)"\s*:\s*([\d.]+)[^}]*\}/g;
+  const objRe2 = /\{[^}]*"(?:x|cx)"\s*:\s*([\d.]+)[^}]*"(?:y|cy)"\s*:\s*([\d.]+)[^}]*"(?:d|digit)"\s*:\s*"(\d)"[^}]*\}/g;
+  let m: RegExpExecArray | null;
+  while ((m = objRe.exec(raw)) !== null) {
+    objects.push({ digit: m[1]!, cx: Number(m[2]), cy: Number(m[3]) });
+  }
+  if (objects.length === 0) {
+    while ((m = objRe2.exec(raw)) !== null) {
+      objects.push({ digit: m[3]!, cx: Number(m[1]), cy: Number(m[2]) });
+    }
+  }
+  if (objects.length > 0) return objects;
+
+  throw new Error("JSON 배열 파싱 실패");
 }
 
 async function getKeypadPositionsFromGemini(imgBuf: Buffer): Promise<DigitPosition[]> {
@@ -339,7 +370,7 @@ async function getKeypadPositionsFromGemini(imgBuf: Buffer): Promise<DigitPositi
         { inline_data: { mime_type: "image/png", data: b64 } },
         { text: KEYPAD_OCR_PROMPT },
       ]}],
-      generationConfig: { maxOutputTokens: 500, temperature: 0.05 },
+      generationConfig: { maxOutputTokens: 1200, temperature: 0 },
     }),
   });
   if (!resp.ok) throw new Error(`Gemini ${resp.status}`);
@@ -360,7 +391,7 @@ async function getKeypadPositionsFromOpenAI(imgBuf: Buffer): Promise<DigitPositi
         { type: "image_url", image_url: { url: `data:image/png;base64,${b64}` } },
         { type: "text", text: KEYPAD_OCR_PROMPT },
       ]}],
-      max_tokens: 500, temperature: 0.05,
+      max_tokens: 1200, temperature: 0,
     }),
   });
   if (!resp.ok) throw new Error(`OpenAI ${resp.status}`);
@@ -381,7 +412,7 @@ async function getKeypadPositionsFromGroq(imgBuf: Buffer): Promise<DigitPosition
         { type: "image_url", image_url: { url: `data:image/png;base64,${b64}` } },
         { type: "text", text: KEYPAD_OCR_PROMPT },
       ]}],
-      max_tokens: 500, temperature: 0.05,
+      max_tokens: 1200, temperature: 0,
     }),
   });
   if (!resp.ok) throw new Error(`Groq ${resp.status}: ${await resp.text().catch(() => "")}`);
@@ -427,13 +458,13 @@ async function getKeypadPositionMap(imgBuf: Buffer): Promise<Map<string, DigitPo
   for (const fn of fns) {
     try {
       const positions = await fn(imgBuf);
-      if (positions.length >= 9) {
+      if (positions.length >= 8) {
         logger.info({ count: positions.length }, "키패드 OCR 성공");
         const map = new Map<string, DigitPosition>();
         for (const p of positions) map.set(p.digit, p);
         return map;
       }
-      logger.warn({ count: positions.length }, "키패드 OCR: 숫자 9개 미만 — 다음 AI 시도");
+      logger.warn({ count: positions.length }, "키패드 OCR: 숫자 8개 미만 — 다음 AI 시도");
     } catch (e) {
       lastErr = e;
       logger.warn({ err: String(e) }, "키패드 OCR AI 실패 — 다음 시도");
