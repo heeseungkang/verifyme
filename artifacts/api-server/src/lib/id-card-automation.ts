@@ -77,7 +77,39 @@ export class IdCardError extends Error {
 async function openPersistentPage(): Promise<{ page: Page; context: BrowserContext }> {
   const profileDir = getProfileDir();
   mkdirSync(profileDir, { recursive: true });
-  return browserPool.newPersistentPage(profileDir);
+
+  // setup 세션이 아직 같은 프로필을 점유 중이면 닫는다
+  if (_setupSession) {
+    logger.warn("openPersistentPage: _setupSession 이 열려 있어 강제 종료");
+    await _setupSession.context.close().catch(() => {});
+    _setupSession = null;
+    _pendingOtpCallback = null;
+    await new Promise((r) => setTimeout(r, 500)); // Chromium이 lock 해제할 시간
+  }
+
+  // Chromium SingletonLock 파일이 남아 있으면 삭제 후 재시도
+  const lockFile = join(profileDir, "SingletonLock");
+  try {
+    if (existsSync(lockFile)) {
+      rmSync(lockFile, { force: true });
+      logger.warn({ lockFile }, "SingletonLock 삭제 후 재시도");
+    }
+  } catch { /* ignore */ }
+
+  // 첫 시도
+  try {
+    return await browserPool.newPersistentPage(profileDir);
+  } catch (e: unknown) {
+    const msg = String(e);
+    // "Opening in existing browser session" 에러인 경우 lock 파일 삭제 후 1회 재시도
+    if (msg.includes("existing browser session") || msg.includes("SingletonLock")) {
+      logger.warn("launchPersistentContext 충돌 — SingletonLock 삭제 후 재시도");
+      try { rmSync(lockFile, { force: true }); } catch { /* ignore */ }
+      await new Promise((r) => setTimeout(r, 800));
+      return await browserPool.newPersistentPage(profileDir);
+    }
+    throw e;
+  }
 }
 
 // ---------------------------------------------------------------------------
