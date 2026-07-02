@@ -14,4 +14,6 @@
 - [SMS forwarding verify harness](sms-forwarding-verify-harness.md) — build-apk.sh fails on leftover __WEBHOOK* placeholders; `verify:sms` tests dex + signed 200/bad-sig 401 against real router (needs dev DB schema pushed).
 - [SMS forwarding probe monitoring](sms-forwarding-probe-monitoring.md) — in-process scheduler probes prod webhook, alerts on transition; gated to prod, needs PROD_DEVICE_ID/SECRET + ALERT_EMAIL.
 - [api-server phantom @workspace/db errors](db-project-ref-stale-dist.md) — standalone tsc --noEmit reads stale lib/db/dist via project refs; rebuild with tsc --build, not a real error.
+- [금융인증서 개인 폼 렌더 타이밍/구조](finauth-form-render-timing.md) — 전화폼은 fincert.html에 직접 렌더(중첩 화면 iframe 없음), SOCKS5 경유 ~12s 소요; 프레임 확정 전 visible UI 폴링 필수.
+- [api-server 단독 브라우저 진단 실행](browser-standalone-test-harness.md) — tsx foreground+unset DISPLAY+`pkill -f "[X]vfb :99"` 브래킷 트릭+temp profile; nohup 백그라운드는 즉사.
 - [api-server Autoscale 배포 전략](api-server-autoscale.md) — 운영: IS_PROD 플래그로 Xvfb 건너뜀+headless 강제, VNC 라우트/서버 미등록; 개발: 기존 Xvfb+VNC 유지.

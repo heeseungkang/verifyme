@@ -128,61 +128,58 @@ type CertFrame = Frame | FrameLocator;
  * 찾지 못해 setup이 멈추는 문제를 이 함수로 해결한다.
  */
 async function resolveUiFrame(page: Page, outerFrame: Frame): Promise<CertFrame> {
-  // inner iframe이 초기화될 시간 확보
-  await page.waitForTimeout(1_200);
+  // ★ 핵심: 금융인증서 폼(전화번호/PIN 키패드)은 SOCKS5 프록시 경유로
+  // outerFrame(fincert.html)에 렌더링되는 데 최대 ~15초가 걸린다.
+  // 렌더링 전에 프레임을 확정하면 이후 셀렉터 탐색이 빈 프레임을 대상으로 하므로
+  // "visible input/button이 실제로 나타날 때까지" 폴링한다.
+  //
+  // 폼은 fincert.html 프레임에 직접 렌더링된다(중첩 화면 iframe 없음).
+  // 다만 SDK 버전에 따라 중첩 iframe 구조일 수 있으므로 inner iframe도 함께 확인한다.
+  const countVisibleUi = () =>
+    Array.from(document.querySelectorAll("input, button")).filter(
+      (el) => (el as HTMLElement).offsetParent !== null,
+    ).length;
 
-  // ① inner iframe 우선 탐색 (FrameLocator — Playwright 녹화 기준 구조)
-  // 외부 YESKEY fincert.html에 닫기 버튼 등이 있어도 내부 iframe에 실제 UI가 있으므로
-  // inner 탐색을 먼저 시도한다.
-  const innerCandidates = [
-    () => outerFrame.frameLocator('iframe[title*="화면"]').first(),
-    () => outerFrame.frameLocator('iframe[title*="인증"]').first(),
-    () => outerFrame.frameLocator("iframe").first(),
-  ];
-  for (const makeFl of innerCandidates) {
-    try {
-      const fl = makeFl();
-      await fl.locator("input, button").first().waitFor({ timeout: 4_000 });
-      logger.info({ parent: outerFrame.url() }, "resolveUiFrame: inner FrameLocator 사용");
-      return fl;
-    } catch { /* try next */ }
-  }
-
-  // ② page.frames()에서 outerFrame의 child frame 탐색
-  const childFrame = page.frames().find((f) => f.parentFrame() === outerFrame);
-  if (childFrame) {
-    const childCount = await childFrame
-      .evaluate(() =>
-        Array.from(document.querySelectorAll("input, button")).filter(
-          (el) => (el as HTMLElement).offsetParent !== null,
-        ).length,
-      )
-      .catch(() => 0);
-    if (childCount > 0) {
-      logger.info(
-        { parent: outerFrame.url(), child: childFrame.url(), childCount },
-        "resolveUiFrame: child Frame 사용",
-      );
-      return childFrame;
+  const deadline = Date.now() + 18_000;
+  let polls = 0;
+  while (Date.now() < deadline) {
+    // ① outerFrame 자체에 visible UI가 렌더링됐으면 사용
+    const directCount = await outerFrame.evaluate(countVisibleUi).catch(() => 0);
+    if (directCount > 0) {
+      logger.info({ url: outerFrame.url(), directCount, polls }, "resolveUiFrame: outerFrame UI 사용");
+      return outerFrame;
     }
-  }
 
-  // ③ outer frame에 전화번호 input이 직접 있으면 그대로 사용
-  const hasPhoneInput = await outerFrame
-    .evaluate(() =>
-      !!document.querySelector(
-        'input[type="tel"], input[name*="phone"], input[name*="Phone"], ' +
-        'input[placeholder*="010"], input[placeholder*="1234"]',
-      ),
-    )
-    .catch(() => false);
-  if (hasPhoneInput) {
-    logger.info({ url: outerFrame.url() }, "resolveUiFrame: outer frame에 전화번호 input 있음");
-    return outerFrame;
+    // ② 중첩 iframe(title*="화면"/"인증")에 UI가 있으면 사용 (구버전 SDK 폴백)
+    for (const title of ["화면", "인증"]) {
+      try {
+        const fl = outerFrame.frameLocator(`iframe[title*="${title}"]`).first();
+        if ((await fl.locator("input, button").count()) > 0) {
+          logger.info({ parent: outerFrame.url(), title, polls }, "resolveUiFrame: inner iframe UI 사용");
+          return fl;
+        }
+      } catch { /* next */ }
+    }
+
+    // ③ page.frames() child frame에 UI가 있으면 사용
+    const childFrame = page.frames().find((f) => f.parentFrame() === outerFrame);
+    if (childFrame) {
+      const childCount = await childFrame.evaluate(countVisibleUi).catch(() => 0);
+      if (childCount > 0) {
+        logger.info(
+          { parent: outerFrame.url(), child: childFrame.url(), childCount, polls },
+          "resolveUiFrame: child Frame 사용",
+        );
+        return childFrame;
+      }
+    }
+
+    polls++;
+    await page.waitForTimeout(1_000);
   }
 
   // ④ 폴백: outer frame 그대로 반환
-  logger.warn({ url: outerFrame.url() }, "resolveUiFrame: inner iframe 없음 — outer frame 폴백");
+  logger.warn({ url: outerFrame.url(), polls }, "resolveUiFrame: UI 미검출(18s) — outerFrame 폴백");
   return outerFrame;
 }
 
