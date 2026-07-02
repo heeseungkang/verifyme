@@ -211,7 +211,7 @@ export const api = {
 
   finauth: {
     status: () => apiFetch<FinauthStatus>("/api/v1/verify/id-card/setup/status"),
-    request: () => apiFetch<FinauthRequestResponse>("/api/v1/verify/id-card/setup/request", { method: "POST" }),
+    request: (opts?: { force?: boolean }) => apiFetch<FinauthRequestResponse>("/api/v1/verify/id-card/setup/request", { method: "POST", body: JSON.stringify(opts ?? {}) }),
     confirm: (code: string) => apiFetch<FinauthConfirmResponse>("/api/v1/verify/id-card/setup/confirm", {
       method: "POST",
       body: JSON.stringify({ code }),

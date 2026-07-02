@@ -29,6 +29,7 @@ import {
   verifyIdCard,
   setupRequest,
   setupConfirm,
+  resetSetup,
   getSetupSessionStatus,
   isProfileSetup,
 } from "../lib/id-card-automation";
@@ -50,6 +51,10 @@ const IdCardRequestBody = z.object({
 
 const SetupConfirmBody = z.object({
   code: z.string().min(4).max(8).regex(/^\d+$/, "OTP는 숫자만 입력"),
+});
+
+const SetupRequestBody = z.object({
+  force: z.boolean().optional().default(false),
 });
 
 // ---------------------------------------------------------------------------
@@ -97,14 +102,30 @@ router.post(
   "/v1/verify/id-card/setup/request",
   requireApiKey("id-card"),
   requireAdmin,
-  async (_req: ApiKeyRequest, res) => {
+  async (req: ApiKeyRequest, res) => {
     const phone = process.env.FINAUTH_PHONE ?? null;
+    const body = SetupRequestBody.safeParse(req.body);
+    const force = body.success ? body.data.force : false;
 
+    // force=true: 기존 프로필 삭제 후 재등록
+    if (force && isProfileSetup()) {
+      try {
+        await resetSetup();
+        logger.info("id-card setup: force 플래그로 기존 프로필 삭제 완료");
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        logger.error({ err: msg }, "id-card setup: 프로필 리셋 실패");
+        res.status(500).json({ error: `프로필 리셋 실패: ${msg}` });
+        return;
+      }
+    }
+
+    // force 없이 이미 등록된 경우
     if (isProfileSetup()) {
       res.json({
         status:  "already_setup",
         phone,
-        message: "금융인증서가 이미 등록되어 있습니다. 재등록하려면 먼저 프로필 디렉터리를 삭제하세요.",
+        message: "금융인증서가 이미 등록되어 있습니다. 재등록하려면 force: true 를 전달하세요.",
       });
       return;
     }

@@ -20,7 +20,7 @@
  * 프로필 저장 위치: FINAUTH_PROFILE_DIR env 또는 ~/govkr-finauth
  */
 
-import { mkdirSync, existsSync } from "fs";
+import { mkdirSync, existsSync, rmSync } from "fs";
 import { join } from "path";
 import { homedir } from "os";
 import { type BrowserContext, type Page, type Frame, type FrameLocator } from "playwright";
@@ -1004,6 +1004,24 @@ export function getSetupSessionStatus(): "active" | "expired" | "none" {
 export function isProfileSetup(): boolean {
   const profileDir = getProfileDir();
   return existsSync(profileDir) && existsSync(join(profileDir, "Default"));
+}
+
+/**
+ * 금융인증서 프로필을 초기화한다 (재등록용).
+ * 실행 중인 세션을 종료하고 로컬 프로필 디렉터리를 삭제한다.
+ * Object Storage 백업은 다음 등록 완료 시 덮어쓴다.
+ */
+export async function resetSetup(): Promise<void> {
+  // 진행 중인 세션 종료
+  if (_setupSession) {
+    await _setupSession.context.close().catch(() => {});
+    _setupSession = null;
+  }
+  _pendingOtpCallback = null;
+  // 로컬 프로필 삭제
+  const profileDir = getProfileDir();
+  rmSync(profileDir, { recursive: true, force: true });
+  logger.info({ profileDir }, "금융인증서 프로필 초기화 완료 (재등록 준비)");
 }
 
 // ============================================================
