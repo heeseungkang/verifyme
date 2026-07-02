@@ -1,5 +1,6 @@
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { execSync, spawn } from "child_process";
+import { existsSync } from "fs";
 import { logger } from "./logger";
 import { initLocalProxies, getRandomLocalProxy } from "./local-proxy";
 import { initSshTunnel, getSshProxy } from "./ssh-tunnel";
@@ -88,7 +89,14 @@ export async function ensureVirtualDisplay(): Promise<void> {
 
 function findChromiumPath(): string {
   const envPath = process.env.CHROMIUM_PATH || process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
-  if (envPath) return envPath;
+  if (envPath) {
+    if (existsSync(envPath)) return envPath;
+    logger.warn(
+      { envPath },
+      "CHROMIUM_PATH/PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH points to a non-existent file " +
+        "(possibly stale Nix store hash); falling back to which chromium"
+    );
+  }
   try {
     return execSync("which chromium", { encoding: "utf8" }).trim();
   } catch {
