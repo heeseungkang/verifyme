@@ -131,20 +131,22 @@ async function resolveUiFrame(page: Page, outerFrame: Frame): Promise<CertFrame>
   // inner iframe이 초기화될 시간 확보
   await page.waitForTimeout(1_200);
 
-  // ① outer frame에 직접 visible input/button이 있으면 그대로 사용
-  const directCount = await outerFrame
-    .evaluate(() =>
-      Array.from(document.querySelectorAll("input, button")).filter(
-        (el) => (el as HTMLElement).offsetParent !== null,
-      ).length,
-    )
-    .catch(() => 0);
-  if (directCount > 0) {
-    logger.info({ url: outerFrame.url(), directCount }, "resolveUiFrame: outer frame에 직접 UI 있음");
-    return outerFrame;
+  // ① inner iframe 우선 탐색 (FrameLocator — Playwright 녹화 기준 구조)
+  // 외부 YESKEY fincert.html에 닫기 버튼 등이 있어도 내부 iframe에 실제 UI가 있으므로
+  // inner 탐색을 먼저 시도한다.
+  const innerCandidates = [
+    () => outerFrame.frameLocator('iframe[title*="화면"]').first(),
+    () => outerFrame.frameLocator('iframe[title*="인증"]').first(),
+    () => outerFrame.frameLocator("iframe").first(),
+  ];
+  for (const makeFl of innerCandidates) {
+    try {
+      const fl = makeFl();
+      await fl.locator("input, button").first().waitFor({ timeout: 4_000 });
+      logger.info({ parent: outerFrame.url() }, "resolveUiFrame: inner FrameLocator 사용");
+      return fl;
+    } catch { /* try next */ }
   }
-
-  logger.info({ url: outerFrame.url() }, "resolveUiFrame: outer frame에 직접 UI 없음 — inner iframe 탐색");
 
   // ② page.frames()에서 outerFrame의 child frame 탐색
   const childFrame = page.frames().find((f) => f.parentFrame() === outerFrame);
@@ -165,23 +167,22 @@ async function resolveUiFrame(page: Page, outerFrame: Frame): Promise<CertFrame>
     }
   }
 
-  // ③ FrameLocator 방식으로 inner iframe 탐색 (cross-origin 포함)
-  const innerCandidates = [
-    () => outerFrame.frameLocator('iframe[title*="화면"]').first(),
-    () => outerFrame.frameLocator('iframe[title*="인증"]').first(),
-    () => outerFrame.frameLocator("iframe").first(),
-  ];
-  for (const makeFl of innerCandidates) {
-    try {
-      const fl = makeFl();
-      await fl.locator("input, button").first().waitFor({ timeout: 4_000 });
-      logger.info({ parent: outerFrame.url() }, "resolveUiFrame: inner FrameLocator 사용");
-      return fl;
-    } catch { /* try next */ }
+  // ③ outer frame에 전화번호 input이 직접 있으면 그대로 사용
+  const hasPhoneInput = await outerFrame
+    .evaluate(() =>
+      !!document.querySelector(
+        'input[type="tel"], input[name*="phone"], input[name*="Phone"], ' +
+        'input[placeholder*="010"], input[placeholder*="1234"]',
+      ),
+    )
+    .catch(() => false);
+  if (hasPhoneInput) {
+    logger.info({ url: outerFrame.url() }, "resolveUiFrame: outer frame에 전화번호 input 있음");
+    return outerFrame;
   }
 
-  // ④ 폴백: outer frame 그대로 반환 (stage2/3에서 재처리)
-  logger.warn({ url: outerFrame.url() }, "resolveUiFrame: inner iframe 없음 — outer frame 반환");
+  // ④ 폴백: outer frame 그대로 반환
+  logger.warn({ url: outerFrame.url() }, "resolveUiFrame: inner iframe 없음 — outer frame 폴백");
   return outerFrame;
 }
 
@@ -853,6 +854,8 @@ export async function setupRequest(): Promise<void> {
     // ※ input[type="tel"]는 생년월일(CLOUD_ID_3)도 해당되므로 단독으로 사용하지 않는다.
     //   대신 tel 타입 중 생년월일 placeholder가 없는 것을 명시적으로 필터링.
     const PHONE_SELECTOR_LIST = [
+      // Playwright 녹화 기준 실제 placeholder: "예) 010 - 1234 - 5678"
+      'input[placeholder*="1234"]',
       'input[placeholder*="010"]',
       'input[placeholder*="핸드폰"]',
       'input[placeholder*="휴대폰"]',
