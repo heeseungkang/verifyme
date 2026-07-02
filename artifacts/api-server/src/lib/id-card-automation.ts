@@ -521,18 +521,21 @@ async function enterPinViaOcrKeypad(
     logger.info({ digit, cx: target.cx, cy: target.cy }, "키패드 OCR 클릭");
 
     // 4) 해당 좌표 클릭
+    // page.mouse.click()은 Playwright의 인터셉터(dialog 오버레이) 검사를 우회한다.
+    // keypadEl.click()은 <div role="dialog"> 가 위에 있으면 30초 timeout으로 실패함.
+    let clicked = false;
     if (keypadEl) {
       const box = await keypadEl.boundingBox();
       if (box) {
-        const relX = (target.cx / 100) * box.width;
-        const relY = (target.cy / 100) * box.height;
-        await keypadEl.click({ position: { x: relX, y: relY } });
-      } else {
-        // bounding box 없는 경우 — role 기반 폴백
-        await frame.getByRole("button", { name: digit, exact: true }).first().click();
+        const absX = box.x + (target.cx / 100) * box.width;
+        const absY = box.y + (target.cy / 100) * box.height;
+        logger.info({ digit, absX: Math.round(absX), absY: Math.round(absY) }, "키패드 마우스 클릭");
+        await page.mouse.click(absX, absY);
+        clicked = true;
       }
-    } else {
-      // keypad 컨테이너 미발견 — 페이지 절대좌표
+    }
+    if (!clicked) {
+      // 컨테이너 box 없음 — 뷰포트 절대좌표로 클릭
       const viewport = page.viewportSize() ?? { width: 1280, height: 720 };
       await page.mouse.click(
         (target.cx / 100) * viewport.width,
@@ -540,7 +543,7 @@ async function enterPinViaOcrKeypad(
       );
     }
 
-    await page.waitForTimeout(250);
+    await page.waitForTimeout(300);
   }
 }
 
