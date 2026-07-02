@@ -75,7 +75,9 @@ export class IdCardError extends Error {
 // ---------------------------------------------------------------------------
 // Persistent context helpers
 // ---------------------------------------------------------------------------
-async function openPersistentPage(): Promise<{ page: Page; context: BrowserContext }> {
+async function openPersistentPage(
+  options?: { headless?: boolean },
+): Promise<{ page: Page; context: BrowserContext }> {
   const profileDir = getProfileDir();
   mkdirSync(profileDir, { recursive: true });
 
@@ -99,7 +101,7 @@ async function openPersistentPage(): Promise<{ page: Page; context: BrowserConte
 
   // 첫 시도
   try {
-    return await browserPool.newPersistentPage(profileDir);
+    return await browserPool.newPersistentPage(profileDir, options);
   } catch (e: unknown) {
     const msg = String(e);
     // "Opening in existing browser session" 에러인 경우 lock 파일 삭제 후 1회 재시도
@@ -107,7 +109,7 @@ async function openPersistentPage(): Promise<{ page: Page; context: BrowserConte
       logger.warn("launchPersistentContext 충돌 — SingletonLock 삭제 후 재시도");
       try { rmSync(lockFile, { force: true }); } catch { /* ignore */ }
       await new Promise((r) => setTimeout(r, 800));
-      return await browserPool.newPersistentPage(profileDir);
+      return await browserPool.newPersistentPage(profileDir, options);
     }
     throw e;
   }
@@ -814,22 +816,34 @@ async function parseResult(page: Page): Promise<{ verified: boolean; message: st
 // gov.kr 초기 진입 (공통)
 // ---------------------------------------------------------------------------
 /**
- * gov.kr → 금융인증서 → 개인용 클릭까지 수행.
- * 클릭 직전 존재하는 모든 frame URL Set을 반환하여 이후 getCertFrame()이
- * 기존 stale 프레임을 제외하고 새로 생성된 YESKEY 프레임만 탐색할 수 있게 한다.
+ * 현재 페이지(이미 gov.kr 진위확인 URL)에서 금융인증서 → 개인용 클릭까지 수행.
+ * goto 없이 클릭만 담당. 고정 sleep 대신 다음 요소 waitFor로 event-driven 진행.
+ * 반환값: 개인용 클릭 직전 frame URL Set (getCertFrame의 stale 프레임 제외용)
+ */
+async function clickThroughYeskeyLinks(page: Page): Promise<Set<string>> {
+  const certBtn = page.getByRole("button", { name: "인증서 인증하고 진위 확인하기" });
+  await certBtn.waitFor({ state: "visible", timeout: 10_000 });
+  await certBtn.click();
+
+  const certLink = page.getByRole("link", { name: "금융인증서" });
+  await certLink.waitFor({ state: "visible", timeout: 5_000 });
+  await certLink.click();
+
+  const personalLink = page.getByRole("link", { name: "개인용" });
+  await personalLink.waitFor({ state: "visible", timeout: 5_000 });
+  const preClickFrameUrls = new Set(page.frames().map((f) => f.url()));
+  await personalLink.click();
+
+  return preClickFrameUrls;
+}
+
+/**
+ * gov.kr 접속 후 금융인증서 → 개인용 클릭까지 수행 (setupRequest 전용).
+ * verifyIdCard는 세션 재사용 체크 때문에 goto를 직접 수행하고 clickThroughYeskeyLinks를 호출.
  */
 async function navigateToGovKrFinancialCert(page: Page): Promise<Set<string>> {
   await page.goto(GOVKR_URL, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
-  await page.waitForTimeout(1_500);
-  await page.getByRole("button", { name: "인증서 인증하고 진위 확인하기" }).click();
-  await page.waitForTimeout(1_000);
-  await page.getByRole("link", { name: "금융인증서" }).click();
-  await page.waitForTimeout(800);
-  // 개인용 클릭 직전 존재하는 frame URL 스냅샷 (stale 프레임 제외용)
-  const preClickFrameUrls = new Set(page.frames().map((f) => f.url()));
-  await page.getByRole("link", { name: "개인용" }).click();
-  await page.waitForTimeout(1_500);
-  return preClickFrameUrls;
+  return clickThroughYeskeyLinks(page);
 }
 
 // ============================================================
@@ -1408,72 +1422,79 @@ export async function verifyIdCard(
   const step = (s: string) => { logger.info({ step: s }, "IdCard step"); onStep?.(s); };
 
   step("브라우저 시작 중");
-  const { page, context: ctx } = await openPersistentPage();
+  // gov.kr 진위확인은 reCAPTCHA 없음 — headless:true 로 Xvfb 오버헤드 제거
+  const { page, context: ctx } = await openPersistentPage({ headless: true });
   if (sessionId) startCapture(sessionId, page);
 
   try {
-    // ── 1. gov.kr 접속 및 금융인증서 선택 ─────────────────────────────
+    // ── 1. gov.kr 접속 (세션 재사용 체크 포함) ───────────────────────
     step("gov.kr 접속 중");
-    const preClickFrameUrls = await navigateToGovKrFinancialCert(page);
+    await page.goto(GOVKR_URL, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
 
-    // ── 2. 금융인증서 iframe 진입 ─────────────────────────────────────
-    step("금융인증서 iframe 진입");
-    const frame = await getCertFrame(page, preClickFrameUrls);
+    // launchPersistentContext(userDataDir)가 쿠키/localStorage를 영속 보관.
+    // gov.kr 세션이 살아있으면 성명 필드가 즉시 보임 → YESKEY 인증 전체 생략.
+    const sessionAlive = await page.getByRole("textbox", { name: /성명/ })
+      .first().waitFor({ state: "visible", timeout: 2_500 })
+      .then(() => true).catch(() => false);
 
-    // ── 3. PIN 입력 (저장된 인증서가 있으면 PIN만 요청) ──────────────
-    step(`PIN 입력 중`);
-    // PIN 키패드 대기 — 숫자 버튼(0-9) 중 하나가 보이면 준비 완료
-    // YESKEY PIN 키패드는 button/td/li 형태로 렌더링되며 generic 컨테이너 클래스가 없음.
-    // 컨테이너 클래스명 탐색(구 방식) 대신 숫자 텍스트 버튼 직접 감지로 교체.
-    {
-      let pinKeypadFound = false;
-      // 1) 빠른 경로: 숫자 버튼 직접 감지 (button|td|li 로 숫자 텍스트 필터)
+    if (sessionAlive) {
+      step("gov.kr 세션 재사용 — 인증 생략");
+      logger.info("gov.kr 기존 세션 유효 — YESKEY 인증 건너뜀");
+    } else {
+      // ── 2. 금융인증서 링크 클릭 → YESKEY iframe 진입 ───────────────
+      step("금융인증서 인증");
+      const preClickFrameUrls = await clickThroughYeskeyLinks(page);
+      const frame = await getCertFrame(page, preClickFrameUrls);
+
+      // ── 3. PIN 입력 ─────────────────────────────────────────────────
+      step("PIN 입력 중");
+      // Promise.any — 4가지 selector를 동시에 감시, 첫 번째 성공한 것으로 진행
       const fastSels = ["button", "td", "li", "[role='button']"];
-      for (const sel of fastSels) {
-        try {
-          await frame
-            .locator(sel)
-            .filter({ hasText: /^[0-9]$/ })
-            .first()
-            .waitFor({ state: "visible", timeout: 10_000 });
-          pinKeypadFound = true;
-          break;
-        } catch { /* 다음 */ }
-      }
-      // 2) 폴백: 구 컨테이너 셀렉터 (타임아웃 단축)
-      if (!pinKeypadFound) {
+      const keypadReady = await Promise.any(
+        fastSels.map((sel) =>
+          frame.locator(sel).filter({ hasText: /^[0-9]$/ }).first()
+            .waitFor({ state: "visible", timeout: 10_000 }),
+        ),
+      ).then(() => true).catch(() => false);
+
+      if (!keypadReady) {
+        // 폴백: 구 컨테이너 셀렉터
+        let found = false;
         for (const sel of KEYPAD_CONTAINER_SELECTORS) {
           try {
             await frame.locator(sel).first().waitFor({ state: "visible", timeout: 1_500 });
-            pinKeypadFound = true;
+            found = true;
             break;
           } catch { /* 다음 */ }
         }
-      }
-      if (!pinKeypadFound) {
-        throw new IdCardError(
+        if (!found) throw new IdCardError(
           "저장된 금융인증서가 없습니다. POST /v1/verify/id-card/setup/request 로 먼저 설정하세요.",
           "SETUP_REQUIRED",
         );
       }
-    }
-    await enterPinViaOcrKeypad(frame, pin, page);
-    // 6자리 PIN 키패드는 마지막 자리 입력 시 자동 제출되는 경우가 많다.
-    // "확인" 버튼이 있으면 마우스 클릭(dialog 인터셉터 우회), 없으면 3초 후 통과.
-    try {
-      const confirmBtn = frame.getByRole("button", { name: "확인" }).first();
-      await confirmBtn.waitFor({ state: "visible", timeout: 3_000 });
-      const cbox = await confirmBtn.boundingBox();
-      if (cbox) {
-        await page.mouse.click(cbox.x + cbox.width / 2, cbox.y + cbox.height / 2);
-      } else {
-        await confirmBtn.click({ timeout: 3_000 });
+
+      await enterPinViaOcrKeypad(frame, pin, page);
+
+      // 마지막 자리 입력 후 자동 제출인 경우도 있고, "확인" 버튼이 있는 경우도 있음
+      try {
+        const confirmBtn = frame.getByRole("button", { name: "확인" }).first();
+        await confirmBtn.waitFor({ state: "visible", timeout: 3_000 });
+        const cbox = await confirmBtn.boundingBox();
+        if (cbox) {
+          await page.mouse.click(cbox.x + cbox.width / 2, cbox.y + cbox.height / 2);
+        } else {
+          await confirmBtn.click({ timeout: 3_000 });
+        }
+        logger.info("PIN 확인 버튼 클릭 완료");
+      } catch {
+        logger.info("확인 버튼 없음 — 6자리 자동 제출로 간주");
       }
-      logger.info("PIN 확인 버튼 클릭 완료");
-    } catch {
-      logger.info("확인 버튼 없음 — 6자리 자동 제출로 간주");
+
+      // 고정 sleep(2000ms) 대신 성명 필드 출현을 event-driven으로 대기
+      step("인증 완료 대기");
+      await page.getByRole("textbox", { name: /성명/ }).first()
+        .waitFor({ state: "visible", timeout: 20_000 });
     }
-    await page.waitForTimeout(2_000);
 
     // ── 4. 성명 입력 ──────────────────────────────────────────────────
     step("성명 입력");
@@ -1499,7 +1520,6 @@ export async function verifyIdCard(
     const issueDateBox = page.getByRole("textbox", { name: /발급일자/ }).first();
     await issueDateBox.waitFor({ state: "visible", timeout: DOM_TIMEOUT });
     await issueDateBox.fill(issueDate);
-    await page.waitForTimeout(300);
 
     // ── 7. 캡차 해결 루프 ─────────────────────────────────────────────
     let captchaSolver: CaptchaSolver = "groq";
@@ -1532,7 +1552,15 @@ export async function verifyIdCard(
 
       step("확인하기 클릭");
       await page.getByRole("button", { name: "확인하기" }).click();
-      await page.waitForTimeout(2_500);
+      // 고정 2500ms sleep 제거 — 결과/캡차 재입력 텍스트가 나타날 때까지 event-driven 대기
+      await page.waitForFunction(
+        () => {
+          const t = (document.body as HTMLElement).innerText;
+          return t.includes("일치합니다") || t.includes("일치하지 않습니다") ||
+                 t.includes("보안문자") || t.includes("입력확인") || t.includes("다시 입력");
+        },
+        { timeout: 10_000 },
+      ).catch(() => { /* 타임아웃 시 다음 bodyText 체크로 진행 */ });
 
       const bodyText = await page.evaluate("document.body.innerText").catch(() => "") as string;
 

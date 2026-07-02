@@ -321,8 +321,10 @@ class BrowserPool {
    */
   async newPersistentPage(
     userDataDir: string,
+    options?: { headless?: boolean },
   ): Promise<{ page: Page; context: BrowserContext }> {
-    const headless = IS_PROD || (await ensureXvfb(), !process.env.DISPLAY);
+    const defaultHeadless = IS_PROD || (await ensureXvfb(), !process.env.DISPLAY);
+    const headless = options?.headless ?? defaultHeadless;
 
     // 프록시 풀 초기화 후 랜덤 SOCKS5 선택
     await initLocalProxies();
