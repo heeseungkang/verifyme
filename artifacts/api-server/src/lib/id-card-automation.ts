@@ -731,7 +731,7 @@ async function solveCaptchaWithGroq(imgBuf: Buffer): Promise<string> {
   });
   if (!resp.ok) throw new IdCardError(`Groq ${resp.status}`, "CAPTCHA_FAILED");
   const data = (await resp.json()) as { choices: Array<{ message: { content: string } }> };
-  return (data.choices[0]?.message?.content ?? "").trim().replace(/\D/g, "");
+  return (data.choices[0]?.message?.content ?? "").trim().replace(/[^a-zA-Z0-9]/g, "");
 }
 
 async function solveCaptchaWithGemini(imgBuf: Buffer): Promise<string> {
@@ -753,7 +753,7 @@ async function solveCaptchaWithGemini(imgBuf: Buffer): Promise<string> {
   const data = (await resp.json()) as {
     candidates: Array<{ content: { parts: Array<{ text?: string }> } }>;
   };
-  return (data.candidates?.[0]?.content?.parts?.[0]?.text ?? "").trim().replace(/\D/g, "");
+  return (data.candidates?.[0]?.content?.parts?.[0]?.text ?? "").trim().replace(/[^a-zA-Z0-9]/g, "");
 }
 
 async function solveCaptchaWithCloudflare(imgBuf: Buffer): Promise<string> {
@@ -775,7 +775,7 @@ async function solveCaptchaWithCloudflare(imgBuf: Buffer): Promise<string> {
   if (!resp.ok) throw new IdCardError(`Cloudflare AI ${resp.status}`, "CAPTCHA_FAILED");
   const data = (await resp.json()) as { result?: { response?: string }; choices?: Array<{ message: { content: string } }> };
   const text = data.result?.response ?? data.choices?.[0]?.message?.content ?? "";
-  return text.trim().replace(/\D/g, "");
+  return text.trim().replace(/[^a-zA-Z0-9]/g, "");
 }
 
 async function solveCaptchaWithOpenAI(imgBuf: Buffer): Promise<string> {
@@ -796,7 +796,7 @@ async function solveCaptchaWithOpenAI(imgBuf: Buffer): Promise<string> {
   });
   if (!resp.ok) throw new IdCardError(`OpenAI ${resp.status}`, "CAPTCHA_FAILED");
   const data = (await resp.json()) as { choices: Array<{ message: { content: string } }> };
-  return (data.choices[0]?.message?.content ?? "").trim().replace(/\D/g, "");
+  return (data.choices[0]?.message?.content ?? "").trim().replace(/[^a-zA-Z0-9]/g, "");
 }
 
 /** 캡차 해결 — 우선순위: Groq(빠름) → Cloudflare(상시 가용) → Gemini → OpenAI */

@@ -23,3 +23,4 @@
 - [XKP 키패드 — 직접 텍스트 입력 우선 시도](xkp-direct-text-entry.md) — 이미지 키패드가 보여도 실제 input이 readonly가 아닐 수 있음; fill()/pressSequentially 먼저 시도 후 실패 시에만 OCR+좌표클릭 폴백.
 - [Secrets vs plaintext userenv migration](secrets-userenv-migration.md) — moving a value from .replit userenv to Secrets needs zero code changes; both surface identically in process.env.
 - [api-server dev는 시작 시 1회만 빌드](api-server-dev-build-once.md) — 라이브러리 코드 수정 후 tsx 격리테스트가 성공해도, 워크플로 재시작 없이는 실서비스(dist 번들)에 반영 안 됨.
+- [CAPTCHA OCR digit-stripping bug](captcha-ocr-digit-stripping-bug.md) — solver 함수가 응답을 `\D`로 필터링해 영문자를 삭제, 영숫자 혼합 캡차가 잘림; 문서화된 문자셋과 다른 정규식 필터는 항상 의심.
