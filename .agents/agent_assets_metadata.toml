@@ -11,3 +11,9 @@ id = "rQEKa1GIBtyQ5x7mm0v4X"
 uri = "file://workers/email-receiver/CLOUDFLARE_SETUP.md"
 type = "text"
 title = "Cloudflare Email Routing + Workers 설정 가이드"
+
+[[outputs]]
+id = "R_VnODszDZ19uvTjnibtT"
+uri = "file://patent_draft/휴대폰인증_특허출원_초안.md"
+type = "text"
+title = "이메일·문자 기반 본인확인 특허출원 초안"
