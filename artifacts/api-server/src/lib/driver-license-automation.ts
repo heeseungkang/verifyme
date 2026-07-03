@@ -7,14 +7,14 @@
  *   2. 이름 + 주민번호 입력
  *   3. 공동인증서(P12) 업로드 + 암호 입력
  *   4. 운전면허번호 / 생년월일 / 암호일련번호 입력
- *   5. AI OCR 캡차 해결 (4개 API 병렬 요청)
+ *   5. AI OCR 캡차 해결 (다중 솔버 순차 시도, 정확도+속도 순)
  *   6. 결과 파싱
  *
  * 환경변수:
  *   CERT_P12_B64 : P12 인증서 Base64 (필수)
  *   CERT_PASS    : 인증서 암호 (필수)
- *   GROQ_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY,
- *   CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID (캡차 솔버)
+ *   GROQ_API_KEY, GITHUB_TOKEN, CEREBRAS_API_KEY, GEMINI_API_KEY,
+ *   OPENAI_API_KEY, CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID (캡차 솔버, 순차 폴백)
  */
 
 import { writeFileSync, unlinkSync, existsSync } from "fs";
@@ -34,9 +34,11 @@ const NAV_TIMEOUT      = 45_000;
 const DOM_TIMEOUT      = 20_000;
 const MAX_CAPTCHA_TRIES = 10;
 
-const GROQ_URL   = "https://api.groq.com/openai/v1/chat/completions";
-const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
-const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
+const GROQ_URL     = "https://api.groq.com/openai/v1/chat/completions";
+const GEMINI_URL   = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+const OPENAI_URL   = "https://api.openai.com/v1/chat/completions";
+const GITHUB_URL   = "https://models.github.ai/inference/chat/completions";
+const CEREBRAS_URL = "https://api.cerebras.ai/v1/chat/completions";
 
 function cfAiUrl(model: string): string {
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
@@ -44,10 +46,30 @@ function cfAiUrl(model: string): string {
   return `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`;
 }
 
+// 주의: 예시 문자열(few-shot)을 넣지 말 것 — 비전 모델이 이미지를 읽지 않고
+// 예시 형식(예: 소문자-대문자-숫자 반복 패턴)에 앵커링되어 할루시네이션하는
+// 현상이 실측으로 확인됨 (groq가 매번 예시와 동일한 문자클래스 패턴을 반환).
 const CAPTCHA_PROMPT =
-  "이 이미지는 웹사이트 보안문자(CAPTCHA)입니다. 이미지에 표시된 영문자와 숫자를 정확히 읽어 주세요. " +
-  "대소문자를 구별하여 보이는 문자만 공백 없이 그대로 출력하세요. 설명은 하지 마세요. " +
-  "예: 'aB3dX7'";
+  "이 이미지는 왜곡된 영문자/숫자로 구성된 웹사이트 보안문자(CAPTCHA)입니다. " +
+  "이미지 픽셀을 주의 깊게 관찰하여 실제로 보이는 문자만 정확히 읽어 주세요. " +
+  "글자 수는 이미지마다 다를 수 있습니다. 대소문자를 구별하고, 보이는 문자만 공백 없이 그대로 출력하세요. " +
+  "이미지를 읽을 수 없거나 확신이 없으면 다른 설명 없이 정확히 'UNKNOWN'만 출력하세요. " +
+  "그 외의 설명, 사과, 부연 텍스트는 절대 출력하지 마세요.";
+
+// 비전 모델이 캡차를 거부/설명하는 경우 흔히 쓰는 표현 — 이런 응답은 우연히
+// 영숫자 6자와 길이가 맞아떨어져도 무조건 무효 처리한다.
+const REFUSAL_PATTERNS = [
+  /unknown/i,
+  /캡차|captcha|보안문자|자동입력\s*방지/i,
+  /죄송|미안|sorry|cannot|can't|unable/i,
+  /이미지|image/i,
+  /설명|explain/i,
+];
+function isRefusal(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (trimmed.length > 12) return true; // 정상 응답은 짧다 — 장문은 항상 설명/거부문
+  return REFUSAL_PATTERNS.some((re) => re.test(trimmed));
+}
 
 // ---------------------------------------------------------------------------
 // 에러 클래스
@@ -171,40 +193,157 @@ async function solveCaptchaWithOpenAI(imgBuf: Buffer): Promise<string> {
   return (data.choices[0]?.message?.content ?? "").trim();
 }
 
+async function solveCaptchaWithGithub(imgBuf: Buffer): Promise<string> {
+  const token = process.env.GITHUB_TOKEN;
+  if (!token) return "";
+  const b64 = imgBuf.toString("base64");
+  const resp = await fetch(GITHUB_URL, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2026-03-10",
+    },
+    body: JSON.stringify({
+      model: "openai/gpt-4o",
+      messages: [{ role: "user", content: [
+        { type: "image_url", image_url: { url: `data:image/png;base64,${b64}` } },
+        { type: "text", text: CAPTCHA_PROMPT },
+      ]}],
+      max_tokens: 20, temperature: 0.0,
+    }),
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!resp.ok) { logger.warn({ status: resp.status }, "GitHub Models 캡차 실패"); return ""; }
+  const data = (await resp.json()) as { choices: Array<{ message: { content: string } }> };
+  return (data.choices[0]?.message?.content ?? "").trim();
+}
+
+async function solveCaptchaWithCerebras(imgBuf: Buffer): Promise<string> {
+  const apiKey = process.env.CEREBRAS_API_KEY;
+  if (!apiKey) return "";
+  const b64 = imgBuf.toString("base64");
+  const resp = await fetch(CEREBRAS_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      // gemma-4-31b는 현재 Cerebras에서 이미지 입력을 지원하는 유일한 모델
+      // (llama-4-scout 등 가속 모델은 텍스트 전용).
+      model: "gemma-4-31b",
+      messages: [{ role: "user", content: [
+        { type: "image_url", image_url: { url: `data:image/png;base64,${b64}` } },
+        { type: "text", text: CAPTCHA_PROMPT },
+      ]}],
+      max_tokens: 20, temperature: 0.0,
+    }),
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!resp.ok) { logger.warn({ status: resp.status }, "Cerebras 캡차 실패"); return ""; }
+  const data = (await resp.json()) as { choices: Array<{ message: { content: string } }> };
+  return (data.choices[0]?.message?.content ?? "").trim();
+}
+
 /**
- * 4개 API 병렬 요청 → 영숫자만 남긴 후 가장 많이 나온 답(합의) 채택.
- * 동수인 경우 최초 유효 응답 사용.
+ * 정확도 + 속도 순으로 정렬된 솔버 체인을 순차 시도한다.
+ * 유효한 응답(영숫자 4자 이상)을 반환하는 첫 솔버의 답을 즉시 채택하고 중단한다.
+ * (병렬 합의 방식은 소수 오답 솔버가 다수결에 끼어들 위험이 있어 순차 방식으로 전환)
+ *
+ * 순서 근거:
+ *   1. groq      — llama-4-scout, 실측상 가장 빠르고 항상 유효 응답 반환
+ *   2. github    — gpt-4o (GitHub Models, 무료), 정확도 높음
+ *   3. cerebras  — gemma-4-31b, 매우 빠른 추론 속도 (프리뷰)
+ *   4. gemini    — gemini-2.5-flash, 정확도 양호하나 rate limit(429) 잦음
+ *   5. openai    — gpt-4o-mini, 정확도 높으나 rate limit(429) 잦음
+ *   6. cloudflare — llama-3.2-11b-vision, 최후 폴백
  */
+const CAPTCHA_SOLVER_CHAIN: Array<{ name: string; solve: (buf: Buffer) => Promise<string> }> = [
+  { name: "groq",       solve: solveCaptchaWithGroq },
+  { name: "github",     solve: solveCaptchaWithGithub },
+  { name: "cerebras",   solve: solveCaptchaWithCerebras },
+  { name: "gemini",     solve: solveCaptchaWithGemini },
+  { name: "openai",     solve: solveCaptchaWithOpenAI },
+  { name: "cloudflare", solve: solveCaptchaWithCloudflare },
+];
+
+// safedriving 캡차는 항상 영문 대소문자+숫자 6자리 (사이트 검증 메시지로 확인됨).
+const CAPTCHA_LENGTH = 6;
+
+// 세션(프로세스) 단위 circuit-breaker: 429/401 등으로 연속 실패한 솔버는
+// 이후 시도에서 건너뛰어 지연을 없앤다. 캡차 시도마다 재생성되는 solveCaptchaMulti
+// 호출 사이에도 유지되도록 모듈 스코프에 둔다.
+const CIRCUIT_BREAKER_THRESHOLD = 2;
+const circuitBreakerFailCount = new Map<string, number>();
+function isCircuitOpen(name: string): boolean {
+  return (circuitBreakerFailCount.get(name) ?? 0) >= CIRCUIT_BREAKER_THRESHOLD;
+}
+function recordSolverOutcome(name: string, ok: boolean): void {
+  if (ok) {
+    circuitBreakerFailCount.set(name, 0);
+    return;
+  }
+  circuitBreakerFailCount.set(name, (circuitBreakerFailCount.get(name) ?? 0) + 1);
+}
+
+// 진단용: 캡차 이미지를 디스크에 저장해 실제 솔버 응답과 육안으로 대조할 수 있게 한다.
+const CAPTCHA_DEBUG_DIR = process.env.CAPTCHA_DEBUG_DIR;
+let captchaDebugCounter = 0;
+function saveDebugCaptchaImage(imgBuf: Buffer): void {
+  if (!CAPTCHA_DEBUG_DIR) return;
+  try {
+    captchaDebugCounter += 1;
+    const path = join(CAPTCHA_DEBUG_DIR, `captcha_${Date.now()}_${captchaDebugCounter}.png`);
+    writeFileSync(path, imgBuf);
+    logger.info({ path }, "캡차 이미지 디버그 저장");
+  } catch (err) {
+    logger.warn({ err: err instanceof Error ? err.message : String(err) }, "캡차 이미지 디버그 저장 실패");
+  }
+}
+
 async function solveCaptchaMulti(imgBuf: Buffer): Promise<string> {
-  const tasks = [
-    solveCaptchaWithGroq(imgBuf),
-    solveCaptchaWithGemini(imgBuf),
-    solveCaptchaWithOpenAI(imgBuf),
-    solveCaptchaWithCloudflare(imgBuf),
-  ];
-  const names = ["groq", "gemini", "openai", "cloudflare"];
-
-  const raws = await Promise.all(tasks.map(t => t.catch(() => "")));
-  const clean = raws.map(r => r.replace(/[^a-zA-Z0-9]/g, "").trim());
-
-  for (let i = 0; i < clean.length; i++) {
-    logger.info({ solver: names[i], raw: raws[i], clean: clean[i] }, "캡차 솔버 응답");
+  saveDebugCaptchaImage(imgBuf);
+  let fallback: { solver: string; text: string } | null = null;
+  for (const solver of CAPTCHA_SOLVER_CHAIN) {
+    if (isCircuitOpen(solver.name)) {
+      logger.debug({ solver: solver.name }, "캡차 솔버 회로 차단 — 건너뜀");
+      continue;
+    }
+    let raw = "";
+    try {
+      raw = await solver.solve(imgBuf);
+    } catch (err) {
+      recordSolverOutcome(solver.name, false);
+      logger.warn(
+        { solver: solver.name, err: err instanceof Error ? err.message : String(err) },
+        "캡차 솔버 예외 — 다음 솔버로 진행",
+      );
+      continue;
+    }
+    if (!raw) {
+      recordSolverOutcome(solver.name, false);
+      continue;
+    }
+    if (isRefusal(raw)) {
+      recordSolverOutcome(solver.name, true); // API 자체는 정상 응답 — 회로 차단 대상 아님
+      logger.info({ solver: solver.name, raw }, "캡차 솔버 거부/설명 응답 — 무효 처리");
+      continue;
+    }
+    recordSolverOutcome(solver.name, true);
+    const clean = raw.replace(/[^a-zA-Z0-9]/g, "").trim();
+    logger.info({ solver: solver.name, raw, clean }, "캡차 솔버 응답");
+    // safedriving 캡차는 정확히 6자리 — 6자리 응답을 최우선으로 즉시 채택.
+    if (clean.length === CAPTCHA_LENGTH) {
+      logger.info({ winner: solver.name, text: clean }, "캡차 솔버 채택 (순차, 정확한 길이)");
+      return clean;
+    }
+    // 길이가 다른(오검출 가능성 높은) 응답은 최후 폴백용으로만 보관하고 다음 솔버 계속 시도.
+    if (clean.length >= 4 && !fallback) fallback = { solver: solver.name, text: clean };
   }
-
-  const valid = clean.filter(c => c.length >= 4);
-  if (valid.length === 0) {
-    throw new DriverLicenseError("모든 캡차 API 유효 응답 없음", "CAPTCHA_FAILED");
+  if (fallback) {
+    logger.warn(fallback, "정확히 6자리인 응답 없음 — 최후 폴백 채택");
+    return fallback.text;
   }
-
-  // 빈도 집계
-  const freq = new Map<string, number>();
-  for (const v of valid) freq.set(v, (freq.get(v) ?? 0) + 1);
-  const sorted = [...freq.entries()].sort((a, b) => b[1] - a[1]);
-  const winner = sorted[0][0];
-  const count  = sorted[0][1];
-
-  logger.info({ winner, count, total: valid.length }, "캡차 합의 결과");
-  return winner;
+  throw new DriverLicenseError("모든 캡차 API 유효 응답 없음", "CAPTCHA_FAILED");
 }
 
 // ---------------------------------------------------------------------------
@@ -636,6 +775,12 @@ export async function verifyDriverLicense(
     for (let attempt = 1; attempt <= MAX_CAPTCHA_TRIES; attempt++) {
       step(`캡차 해결 중 (${attempt}/${MAX_CAPTCHA_TRIES})`);
 
+      // 캡차 촬영 전 잔여 안내 팝업(시스템 점검 공지 등) 제거.
+      // 이 팝업이 캡차 이미지와 같은 화면 영역에 남아있으면 element.screenshot()이
+      // 캡차 대신 팝업 텍스트를 캡처해버려 AI 솔버가 애초에 캡차를 볼 수 없게 됨
+      // (실측으로 확인된 근본 원인 — 단순 OCR 정확도 문제가 아니었음).
+      await dismissAnyModal(page);
+
       // 캡차 이미지 캡처
       const captchaImg = await screenshotCaptcha(page);
 
@@ -689,9 +834,18 @@ export async function verifyDriverLicense(
         { timeout: 12_000 },
       ).catch(() => {});
 
-      const bodyText = await page.evaluate("document.body.innerText").catch(() => "") as string;
+      // 결과 페이지로 네비게이션하는 도중(페이지 이동으로 실행 컨텍스트가 파괴되는 순간)에
+      // 읽으면 bodyText가 빈 문자열로 나올 수 있음 — 즉시 "예상치 못한 상태"로 단정하지
+      // 말고 페이지 로드 완료를 기다린 뒤 최대 몇 차례 재확인한다(성공 판정 페이지를 놓치는
+      // 것을 방지).
+      let bodyText = "";
+      for (let i = 0; i < 4; i++) {
+        await page.waitForLoadState("domcontentloaded", { timeout: 5_000 }).catch(() => {});
+        bodyText = await page.evaluate("document.body.innerText").catch(() => "") as string;
+        if (bodyText.trim()) break;
+        await page.waitForTimeout(1_500);
+      }
       logger.info({ bodyText: bodyText.slice(0, 200) }, "캡차 제출 후 페이지 상태");
-      logger.info({ fullBodyText: bodyText }, "[DIAG] 전체 bodyText");
 
       // 캡차 오류 → 재시도 (명시적 오류 문구)
       // "자동입력 방지 문자가 일치하지 않습니다"처럼 캡차 거부 문구에도 "일치하지 않습니다"가
@@ -734,8 +888,11 @@ export async function verifyDriverLicense(
         continue;
       }
 
-      logger.warn({ bodyText: bodyText.slice(0, 300) }, "예상치 못한 페이지 상태");
-      break;
+      logger.warn({ bodyText: bodyText.slice(0, 300) }, "예상치 못한 페이지 상태 — 중단");
+      throw new DriverLicenseError(
+        "예상치 못한 페이지 상태로 확인 불가 (캡차/결과 문구 없음)",
+        "UNEXPECTED_PAGE_STATE",
+      );
     }
 
     throw new DriverLicenseError("캡차 최대 시도 횟수 초과", "CAPTCHA_FAILED");

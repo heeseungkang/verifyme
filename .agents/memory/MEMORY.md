@@ -19,4 +19,4 @@
 - [api-server 단독 브라우저 진단 실행](browser-standalone-test-harness.md) — tsx foreground+unset DISPLAY+`pkill -f "[X]vfb :99"` 브래킷 트릭+temp profile; nohup 백그라운드는 즉사.
 - [api-server Autoscale 배포 전략](api-server-autoscale.md) — 운영: IS_PROD 플래그로 Xvfb 건너뜀+headless 강제, VNC 라우트/서버 미등록; 개발: 기존 Xvfb+VNC 유지.
 - [ANYSIGN safedriving.or.kr 공동인증서 흐름](anysign-safedriving-flow.md) — memorystorage P12 업로드: subPw=xwup_inputpasswd_tek_input1(pressSequentially), xwup_ok→모달 자동 닫힘+DL폼 전환.
-- [safedriving DL 모달 차단 + 서비스 중단](safedriving-dl-modal-and-outage.md) — static-backdrop 모달이 "다음" 클릭 가로챔; boundingBox()엔 짧은 timeout 필수; 사이트 자체가 점검으로 일시 중단될 수 있음.
+- [safedriving DL 모달/네비게이션 타이밍](safedriving-dl-modal-and-outage.md) — 모달이 클릭 가로채기뿐 아니라 캡차 스크린샷을 오염시킴(촬영 직전에도 닫아야 함); 제출 후 bodyText 빈 값은 네비게이션 중이니 재확인 필요; 사이트 자체 점검으로 일시 중단될 수 있음.
