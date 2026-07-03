@@ -22,3 +22,4 @@
 - [safedriving DL 모달/네비게이션 타이밍](safedriving-dl-modal-and-outage.md) — 모달이 클릭 가로채기뿐 아니라 캡차 스크린샷을 오염시킴(촬영 직전에도 닫아야 함); 제출 후 bodyText 빈 값은 네비게이션 중이니 재확인 필요; 사이트 자체 점검으로 일시 중단될 수 있음.
 - [XKP 키패드 — 직접 텍스트 입력 우선 시도](xkp-direct-text-entry.md) — 이미지 키패드가 보여도 실제 input이 readonly가 아닐 수 있음; fill()/pressSequentially 먼저 시도 후 실패 시에만 OCR+좌표클릭 폴백.
 - [Secrets vs plaintext userenv migration](secrets-userenv-migration.md) — moving a value from .replit userenv to Secrets needs zero code changes; both surface identically in process.env.
+- [api-server dev는 시작 시 1회만 빌드](api-server-dev-build-once.md) — 라이브러리 코드 수정 후 tsx 격리테스트가 성공해도, 워크플로 재시작 없이는 실서비스(dist 번들)에 반영 안 됨.
