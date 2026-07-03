@@ -303,12 +303,16 @@ async function dismissAnyModal(page: Page): Promise<boolean> {
   const modalText = await modal.innerText().catch(() => "");
   logger.warn({ modalText: modalText.slice(0, 200) }, "팝업 모달 감지 — 닫기 시도");
 
+  // "확인"을 누르면 외부 사이트(교통민원24 등)로 이동해버리는 안내성 모달이 있으므로
+  // "취소"/"닫기"를 최우선으로 시도해 현재 페이지에 머무르게 한다. "확인"은 다른
+  // 종류의 모달(취소/닫기가 없는 단순 alert)을 위한 최후 폴백으로만 사용한다.
   const candidates = [
-    modal.locator("button:has-text('확인')"),
+    modal.locator("button:has-text('취소')"),
     modal.locator("button:has-text('닫기')"),
-    modal.locator("button:has-text('동의')"),
     modal.locator("button[data-bs-dismiss='modal']"),
     modal.locator(".btn-close"),
+    modal.locator("button:has-text('동의')"),
+    modal.locator("button:has-text('확인')"),
     modal.locator("button"),
   ];
   for (const btn of candidates) {
@@ -363,20 +367,23 @@ const ANYSIGN_MODAL_CHECK_FN = () => {
  *
  * 실측 결과 SDK(AnySignProp) 로드가 끝난 뒤 "공동인증서" 링크를 한 번 클릭해도
  * ANYSIGN 모달이 뜨지 않는 경우가 있다 (sign() 핸들러 내부 초기화가 최초 클릭
- * 시점에 완전히 안정화되지 않은 것으로 보임). 이 경우 ~16초 시점에 동일 링크를
- * 한 번 더 클릭하면 모달이 정상적으로 뜬다 (기존 세션에서 확인됨). 따라서
+ * 시점에 완전히 안정화되지 않은 것으로 보임). 이 경우 동일 링크를 한 번 더
+ * 클릭하면 모달이 정상적으로 뜬다 (기존 세션에서 확인됨). 재클릭 자체는
+ * idempotent 하므로(모달을 다시 열 뿐) 첫 대기 시간을 길게 줄 필요가 없다 —
+ * 실측 결과 재클릭 후 모달 등장까지는 ~7~9초면 충분하므로, 첫 대기를 16초 →
+ * 5초로 단축해 재클릭을 더 빨리 시도한다 (전체 소요시간 ~23초 → ~12초로 단축).
  * SDK 로드 대기(waitForAnySignSDK)로 "AnySignProp is not defined" 예외는 막되,
  * 그 이후에도 필요하면 재클릭을 1회 시도한다.
  */
 async function waitForAnysignModal(page: Page): Promise<void> {
   try {
     await page.waitForFunction(ANYSIGN_MODAL_CHECK_FN, undefined, {
-      timeout: 16_000,
-      polling: 300,
+      timeout: 5_000,
+      polling: 200,
     });
     return;
   } catch {
-    logger.warn("ANYSIGN 모달 16초 내 미출현 — 공동인증서 링크 재클릭 시도");
+    logger.warn("ANYSIGN 모달 5초 내 미출현 — 공동인증서 링크 재클릭 시도");
   }
 
   await page
@@ -388,8 +395,8 @@ async function waitForAnysignModal(page: Page): Promise<void> {
     });
 
   await page.waitForFunction(ANYSIGN_MODAL_CHECK_FN, undefined, {
-    timeout: 19_000,
-    polling: 300,
+    timeout: 15_000,
+    polling: 200,
   });
 }
 
@@ -509,7 +516,7 @@ export async function verifyDriverLicense(
       await waitForAnysignModal(page);
       logger.info({ ms: Date.now() - t0 }, "ANYSIGN 모달 안정화 완료");
     } catch {
-      throw new DriverLicenseError("ANYSIGN 공동인증서 모달 안정화 실패 (35초 초과)", "CERT_DIALOG_FAILED");
+      throw new DriverLicenseError("ANYSIGN 공동인증서 모달 안정화 실패 (25초 초과)", "CERT_DIALOG_FAILED");
     }
 
     // ── 4. memorystorage 선택 + P12 파일 업로드 ─────────────────────────
@@ -597,12 +604,15 @@ export async function verifyDriverLicense(
     // DL 폼 이름 필드가 보일 때까지 대기
     const dlNameInput = page.locator("[placeholder='이름을 입력해주세요']").first();
     await dlNameInput.waitFor({ state: "visible", timeout: DOM_TIMEOUT });
-    await dlNameInput.fill(params.name);
 
-    await page.locator("[placeholder='생년월일을 입력해주세요']").first().fill(params.rrnFront);
-    await page.locator("[placeholder='운전면허번호를 입력해주세요']").first().fill(params.licenseNumber);
-    await page.locator("[placeholder='암호일련번호를 입력해주세요']").first().fill(params.serialNumber);
-    logger.info("운전면허 정보 입력 완료");
+    const fillDlForm = async (): Promise<void> => {
+      await dlNameInput.fill(params.name);
+      await page.locator("[placeholder='생년월일을 입력해주세요']").first().fill(params.rrnFront);
+      await page.locator("[placeholder='운전면허번호를 입력해주세요']").first().fill(params.licenseNumber);
+      await page.locator("[placeholder='암호일련번호를 입력해주세요']").first().fill(params.serialNumber);
+      logger.info("운전면허 정보 입력 완료");
+    };
+    await fillDlForm();
 
     // ── 9. 캡차 해결 루프 (병렬 4-API) ──────────────────────────────────
     step("캡차 해결 중");
@@ -650,8 +660,10 @@ export async function verifyDriverLicense(
       await captchaTextInput.fill(captchaText);
 
       // 다음 버튼 클릭 (텍스트: "다음" 또는 "다음 >")
-      // data-bs-backdrop="static" 안내/오류 모달이 떠 있으면 클릭이 가로채이므로
-      // 먼저 확인 후 닫고 진행
+      // data-bs-backdrop="static" 안내/오류 모달(면허증 진위여부 서비스 일시 중단 안내)이
+      // 떠 있으면 클릭이 가로채이므로 먼저 확인 후 닫고 진행. 이 모달은 "취소"/"닫기" 클릭 시
+      // fnPopupClose()로 팝업만 숨기고 페이지에는 영향이 없음(확인 정상 확인됨) — 실제 재시도가
+      // 필요한 원인은 모달이 아니라 캡차 오답 시 서버가 폼을 초기화된 상태로 재표시하는 것.
       await dismissAnyModal(page);
       const nextBtn = page.getByRole("button", { name: /다음/ }).first();
       try {
@@ -669,9 +681,8 @@ export async function verifyDriverLicense(
           const t = (document.body as HTMLElement).innerText;
           return (
             t.includes("일치합니다") || t.includes("일치하지 않습니다") ||
-            t.includes("정상적으로 등록") || t.includes("진위") ||
             t.includes("보안문자") || t.includes("문자가 일치") ||
-            t.includes("오류") || t.includes("다시")
+            t.includes("암호일련번호를 입력해주세요")
           );
         },
         undefined,
@@ -680,7 +691,23 @@ export async function verifyDriverLicense(
 
       const bodyText = await page.evaluate("document.body.innerText").catch(() => "") as string;
       logger.info({ bodyText: bodyText.slice(0, 200) }, "캡차 제출 후 페이지 상태");
+      logger.info({ fullBodyText: bodyText }, "[DIAG] 전체 bodyText");
 
+      // 캡차 오류 → 재시도 (명시적 오류 문구)
+      // "자동입력 방지 문자가 일치하지 않습니다"처럼 캡차 거부 문구에도 "일치하지 않습니다"가
+      // 포함되므로, 면허정보 일치/불일치 판정보다 반드시 먼저 확인해야 함(순서 중요).
+      if (
+        bodyText.includes("자동입력 방지") ||
+        bodyText.includes("보안문자") ||
+        bodyText.includes("문자를 다시") ||
+        bodyText.includes("CAPTCHA") ||
+        bodyText.includes("다시 입력")
+      ) {
+        logger.warn({ attempt, captchaText }, "캡차 거부 — 재시도");
+        await page.locator("button:has-text('확인')").first().click({ timeout: 2_000 }).catch(() => {});
+        await refreshCaptcha();
+        continue;
+      }
       // 성공
       if (
         bodyText.includes("일치합니다") ||
@@ -697,15 +724,13 @@ export async function verifyDriverLicense(
       ) {
         return { verified: false, message: bodyText.slice(0, 120).trim() };
       }
-      // 캡차 오류 → 재시도
-      if (
-        bodyText.includes("보안문자") ||
-        bodyText.includes("문자를 다시") ||
-        bodyText.includes("CAPTCHA") ||
-        bodyText.includes("다시 입력")
-      ) {
-        logger.warn({ attempt, captchaText }, "캡차 거부 — 재시도");
-        await refreshCaptcha();
+
+      // 캡차 오답 시 서버가 별도 오류 문구 없이 입력 폼을 초기화된 상태로 재표시하는 경우가
+      // 있음 — 이름 입력란이 다시 보이면 캡차가 거부된 것으로 간주하고 폼을 재입력 후 재시도
+      const formWasReset = await dlNameInput.isVisible({ timeout: 1_000 }).catch(() => false);
+      if (formWasReset) {
+        logger.warn({ attempt, captchaText }, "캡차 거부로 폼 초기화 감지 — 재입력 후 재시도");
+        await fillDlForm();
         continue;
       }
 
