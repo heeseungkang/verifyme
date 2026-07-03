@@ -235,9 +235,9 @@ async function screenshotCaptcha(page: Page): Promise<Buffer> {
   for (const sel of PRIMARY_SELECTORS) {
     try {
       const el = page.locator(sel).first();
-      const box = await el.boundingBox().catch(() => null);
+      const box = await el.boundingBox({ timeout: 800 }).catch(() => null);
       if (!box || box.width < 20 || box.height < 10) continue;
-      const buf = await el.screenshot();
+      const buf = await el.screenshot({ timeout: 800 });
       if (buf.length > 300) {
         logger.info({ sel, w: box.width, h: box.height }, "캡차 이미지 캡처 성공 (primary)");
         return buf;
@@ -253,9 +253,9 @@ async function screenshotCaptcha(page: Page): Promise<Buffer> {
       if (!src) continue;
       const lower = src.toLowerCase();
       if (lower.includes("captcha") || lower.includes("verif") || lower.includes("secur")) {
-        const box = await img.boundingBox().catch(() => null);
+        const box = await img.boundingBox({ timeout: 800 }).catch(() => null);
         if (!box || box.width < 20 || box.height < 10) continue;
-        const buf = await img.screenshot();
+        const buf = await img.screenshot({ timeout: 800 });
         if (buf.length > 300) {
           logger.info({ src, w: box.width, h: box.height }, "캡차 이미지 캡처 성공 (src match)");
           return buf;
@@ -275,9 +275,9 @@ async function screenshotCaptcha(page: Page): Promise<Buffer> {
         "tr:has([placeholder='문자를 입력해주세요']) img, " +
         "div:has([placeholder='문자를 입력해주세요']) img",
       ).first();
-      const box = await parentImg.boundingBox().catch(() => null);
+      const box = await parentImg.boundingBox({ timeout: 800 }).catch(() => null);
       if (box && box.width > 20) {
-        const buf = await parentImg.screenshot();
+        const buf = await parentImg.screenshot({ timeout: 800 });
         if (buf.length > 300) {
           logger.info({ w: box.width, h: box.height }, "캡차 이미지 캡처 성공 (neighbor img)");
           return buf;
@@ -289,6 +289,44 @@ async function screenshotCaptcha(page: Page): Promise<Buffer> {
   // ── 폴백: 전체 페이지 스크린샷 ───────────────────────────────────────
   logger.warn("캡차 이미지 원소 미발견 — 전체 페이지 스크린샷 사용 (AI 정확도 저하 우려)");
   return page.screenshot({ fullPage: false });
+}
+
+// ---------------------------------------------------------------------------
+// 안내/오류 팝업 모달 닫기 — data-bs-backdrop="static" 모달은 배경 클릭으로
+// 닫히지 않고 하위 버튼 클릭도 가로채므로, "다음" 버튼 클릭 전에 확인해야 함
+// ---------------------------------------------------------------------------
+async function dismissAnyModal(page: Page): Promise<boolean> {
+  const modal = page.locator(".modal.show, [role='dialog'][aria-modal='true']").first();
+  const visible = await modal.isVisible().catch(() => false);
+  if (!visible) return false;
+
+  const modalText = await modal.innerText().catch(() => "");
+  logger.warn({ modalText: modalText.slice(0, 200) }, "팝업 모달 감지 — 닫기 시도");
+
+  const candidates = [
+    modal.locator("button:has-text('확인')"),
+    modal.locator("button:has-text('닫기')"),
+    modal.locator("button:has-text('동의')"),
+    modal.locator("button[data-bs-dismiss='modal']"),
+    modal.locator(".btn-close"),
+    modal.locator("button"),
+  ];
+  for (const btn of candidates) {
+    try {
+      const first = btn.first();
+      if (await first.isVisible({ timeout: 500 }).catch(() => false)) {
+        await first.click({ timeout: 2_000 });
+        await page.waitForTimeout(300);
+        const stillVisible = await modal.isVisible().catch(() => false);
+        if (!stillVisible) {
+          logger.info("팝업 모달 닫기 완료");
+          return true;
+        }
+      }
+    } catch { /* 다음 후보 */ }
+  }
+  logger.warn("팝업 모달 닫기 실패 — 닫기 버튼 미발견");
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -308,21 +346,65 @@ function writeCertTempFile(): string {
 // 이벤트 기반 대기 헬퍼
 // ---------------------------------------------------------------------------
 
-/** ANYSIGN 모달 양쪽 버튼이 모두 visible 될 때까지 대기 (polling 300ms) */
+const ANYSIGN_MODAL_CHECK_FN = () => {
+  const ok  = document.querySelector<HTMLElement>("#xwup_OkButton");
+  const mem = document.querySelector<HTMLElement>("#xwup_media_memorystorage");
+  if (!ok || !mem) return false;
+  const s1 = window.getComputedStyle(ok);
+  const s2 = window.getComputedStyle(mem);
+  return (
+    s1.display !== "none" && s1.visibility !== "hidden" && ok.offsetParent !== null &&
+    s2.display !== "none" && s2.visibility !== "hidden" && mem.offsetParent !== null
+  );
+};
+
+/**
+ * ANYSIGN 모달 양쪽 버튼이 모두 visible 될 때까지 대기 (polling 300ms).
+ *
+ * 실측 결과 SDK(AnySignProp) 로드가 끝난 뒤 "공동인증서" 링크를 한 번 클릭해도
+ * ANYSIGN 모달이 뜨지 않는 경우가 있다 (sign() 핸들러 내부 초기화가 최초 클릭
+ * 시점에 완전히 안정화되지 않은 것으로 보임). 이 경우 ~16초 시점에 동일 링크를
+ * 한 번 더 클릭하면 모달이 정상적으로 뜬다 (기존 세션에서 확인됨). 따라서
+ * SDK 로드 대기(waitForAnySignSDK)로 "AnySignProp is not defined" 예외는 막되,
+ * 그 이후에도 필요하면 재클릭을 1회 시도한다.
+ */
 async function waitForAnysignModal(page: Page): Promise<void> {
+  try {
+    await page.waitForFunction(ANYSIGN_MODAL_CHECK_FN, undefined, {
+      timeout: 16_000,
+      polling: 300,
+    });
+    return;
+  } catch {
+    logger.warn("ANYSIGN 모달 16초 내 미출현 — 공동인증서 링크 재클릭 시도");
+  }
+
+  await page
+    .getByRole("link", { name: /공동인증서/ })
+    .first()
+    .click({ timeout: 5_000 })
+    .catch((err) => {
+      logger.warn({ err }, "공동인증서 링크 재클릭 실패 — 모달 대기 계속 진행");
+    });
+
+  await page.waitForFunction(ANYSIGN_MODAL_CHECK_FN, undefined, {
+    timeout: 19_000,
+    polling: 300,
+  });
+}
+
+/**
+ * ANYSIGN SDK(전역 AnySignProp) 비동기 로드 완료 대기.
+ * anySign4PCInterface.js 등은 페이지 진입 후 백그라운드로 로드되며(관측상 ~20초+),
+ * 로드 완료 전에 "공동인증서" 링크를 클릭하면 클릭 핸들러(sign())가
+ * "AnySignProp is not defined" 예외를 던지며 이후 ANYSIGN 모달이 절대 뜨지 않는다.
+ * 반드시 클릭 전에 SDK 로드를 확인해야 한다 (근본 원인 수정).
+ */
+async function waitForAnySignSDK(page: Page): Promise<void> {
   await page.waitForFunction(
-    () => {
-      const ok  = document.querySelector<HTMLElement>("#xwup_OkButton");
-      const mem = document.querySelector<HTMLElement>("#xwup_media_memorystorage");
-      if (!ok || !mem) return false;
-      const s1 = window.getComputedStyle(ok);
-      const s2 = window.getComputedStyle(mem);
-      return (
-        s1.display !== "none" && s1.visibility !== "hidden" && ok.offsetParent !== null &&
-        s2.display !== "none" && s2.visibility !== "hidden" && mem.offsetParent !== null
-      );
-    },
-    { timeout: 35_000, polling: 300 },
+    () => typeof (window as unknown as { AnySignProp?: unknown }).AnySignProp !== "undefined",
+    undefined,
+    { timeout: 40_000, polling: 300 },
   );
 }
 
@@ -336,6 +418,7 @@ async function waitForPasswordField(page: Page): Promise<void> {
         el && window.getComputedStyle(el).display !== "none" && el.offsetParent !== null;
       return chk(sub) || chk(main);
     },
+    undefined,
     { timeout: 8_000, polling: 200 },
   ).catch(() => { /* 필드 없으면 계속 */ });
 }
@@ -352,6 +435,7 @@ async function waitForCertComplete(page: Page): Promise<void> {
       const s = window.getComputedStyle(ok);
       return s.display === "none" || s.visibility === "hidden" || ok.offsetParent === null;
     },
+    undefined,
     { timeout: 20_000, polling: 300 },
   ).catch(() => { /* 타임아웃 → 계속 진행 */ });
 }
@@ -404,23 +488,21 @@ export async function verifyDriverLicense(
     await page.getByRole("textbox", { name: /주민등록번호.*앞/ }).first().fill(params.rrnFront);
     await page.getByRole("textbox", { name: /주민등록번호.*뒷/ }).first().fill(params.rrnBack);
 
-    // ── 3. 공동인증서 링크 클릭 + ANYSIGN 모달 안정화 대기 ──────────────
-    // ANYSIGN SDK 초기화 ~22초 소요. 15초 후 링크가 아직 보이면 재클릭(타이머).
+    // ── 3. ANYSIGN SDK 로드 대기 → 공동인증서 링크 클릭 + 모달 안정화 대기 ──
+    // 근본 원인: anySign4PCInterface.js(전역 AnySignProp 정의)는 페이지 진입 후
+    // 백그라운드로 비동기 로드되며(관측상 ~20초+ 소요, 네트워크 상태에 따라 변동).
+    // 로드 완료 전에 링크를 클릭하면 클릭 핸들러(sign())가 참조하는 AnySignProp이
+    // 아직 존재하지 않아 "AnySignProp is not defined" 예외가 발생하고, 이후
+    // ANYSIGN 모달이 절대 뜨지 않는다. 따라서 클릭 전 SDK 로드 완료를 명시적으로
+    // 확인한다 (이전의 "15초 후 무조건 재클릭" 타이머는 근본 원인을 해결하지 못하고
+    // 15초 시점에도 SDK가 아직 로드 전일 수 있어 제거함).
     step("공동인증서 방식 선택 중");
+    try {
+      await waitForAnySignSDK(page);
+    } catch {
+      logger.warn("ANYSIGN SDK(AnySignProp) 로드 대기 타임아웃 — 클릭 강행");
+    }
     await page.getByRole("link", { name: /공동인증서/ }).first().click({ timeout: 5_000 });
-
-    // 15초 후 재클릭 타이머 (첫 클릭이 무시된 경우 대비)
-    let retryHandle: ReturnType<typeof setTimeout> | null = setTimeout(() => {
-      page.getByRole("link", { name: /공동인증서/ }).first()
-        .isVisible().then(v => {
-          if (v) {
-            page.getByRole("link", { name: /공동인증서/ }).first()
-              .click({ timeout: 3_000 })
-              .then(() => logger.info("공동인증서 링크 재클릭 (15s 타이머)"))
-              .catch(() => {});
-          }
-        }).catch(() => {});
-    }, 15_000);
 
     try {
       const t0 = Date.now();
@@ -428,8 +510,6 @@ export async function verifyDriverLicense(
       logger.info({ ms: Date.now() - t0 }, "ANYSIGN 모달 안정화 완료");
     } catch {
       throw new DriverLicenseError("ANYSIGN 공동인증서 모달 안정화 실패 (35초 초과)", "CERT_DIALOG_FAILED");
-    } finally {
-      if (retryHandle) { clearTimeout(retryHandle); retryHandle = null; }
     }
 
     // ── 4. memorystorage 선택 + P12 파일 업로드 ─────────────────────────
@@ -439,6 +519,7 @@ export async function verifyDriverLicense(
     // input[type='file'] 등장 대기
     await page.waitForFunction(
       "document.querySelectorAll(\"input[type='file']\").length > 0",
+      undefined,
       { timeout: 8_000 },
     ).catch(() => {});
 
@@ -497,6 +578,7 @@ export async function verifyDriverLicense(
             const btn = document.querySelector<HTMLElement>("#xTsign_sign_ok");
             return !btn || window.getComputedStyle(btn).display === "none";
           },
+          undefined,
           { timeout: 5_000, polling: 300 },
         ).catch(() => {});
         break;
@@ -568,7 +650,18 @@ export async function verifyDriverLicense(
       await captchaTextInput.fill(captchaText);
 
       // 다음 버튼 클릭 (텍스트: "다음" 또는 "다음 >")
-      await page.getByRole("button", { name: /다음/ }).first().click();
+      // data-bs-backdrop="static" 안내/오류 모달이 떠 있으면 클릭이 가로채이므로
+      // 먼저 확인 후 닫고 진행
+      await dismissAnyModal(page);
+      const nextBtn = page.getByRole("button", { name: /다음/ }).first();
+      try {
+        await nextBtn.click({ timeout: 8_000 });
+      } catch (e) {
+        logger.warn({ err: String(e) }, "다음 버튼 클릭 실패 — 모달 재확인 후 재시도");
+        const dismissed = await dismissAnyModal(page);
+        if (!dismissed) throw e;
+        await nextBtn.click();
+      }
 
       // 결과 또는 캡차 오류 대기
       await page.waitForFunction(
@@ -581,6 +674,7 @@ export async function verifyDriverLicense(
             t.includes("오류") || t.includes("다시")
           );
         },
+        undefined,
         { timeout: 12_000 },
       ).catch(() => {});
 
