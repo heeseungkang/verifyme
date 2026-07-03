@@ -24,7 +24,7 @@ import { mkdirSync, existsSync, rmSync } from "fs";
 import { join } from "path";
 import { homedir } from "os";
 import { createHash } from "crypto";
-import { type BrowserContext, type Page, type Frame, type FrameLocator } from "playwright";
+import { type BrowserContext, type Page, type Frame, type FrameLocator, type Locator } from "playwright";
 import { logger } from "./logger";
 import { browserPool } from "./browser-pool";
 import { backupProfileToStorage } from "./profile-storage";
@@ -1749,6 +1749,61 @@ export function isSharedCertAvailable(): boolean {
 // ============================================================
 
 /**
+ * XKP 이미지 키패드 좌표 클릭 대신, 비밀번호 입력창에 직접 텍스트 입력을
+ * 시도한다. XKP는 보통 보안상 readonly 처리된 필드라 직접 입력이 막혀 있는
+ * 경우가 많지만, 사이트/세션에 따라 허용되는 경우도 있어 우선 시도해볼
+ * 가치가 있다 — 성공하면 매번 랜덤 배치되는 키패드를 OCR로 읽어 좌표를
+ * 클릭하는 불안정한 경로를 완전히 생략할 수 있다.
+ *
+ * 1) fill() 시도 — 가장 빠르지만 필드가 readonly/disabled면 즉시 예외 발생.
+ * 2) 실패 시 pressSequentially()로 실제 keydown/keyup 이벤트 시퀀스를 보내
+ *    본다 — 일부 구현은 readonly는 아니고 이미지 키패드만 위에 겹쳐 보여줄
+ *    뿐이라 실제 키 입력이 그대로 반영되는 경우가 있다.
+ * 두 방법 모두 입력 후 inputValue() 길이로 실제 반영 여부를 검증하고,
+ * 검증에 실패하면 필드를 비운 뒤 false를 반환해 호출부가 기존 OCR+클릭
+ * 방식으로 폴백하도록 한다.
+ */
+async function tryDirectPasswordEntry(
+  page: Page,
+  pwdInput: Locator,
+  password: string,
+): Promise<boolean> {
+  const verifyValue = async (): Promise<boolean> => {
+    await page.waitForTimeout(250);
+    const value = await pwdInput.inputValue().catch(() => "");
+    return value.length === password.length;
+  };
+
+  // 1) fill()
+  try {
+    await pwdInput.fill(password, { timeout: 3_000 });
+    if (await verifyValue()) {
+      logger.info("인증서 비밀번호: 텍스트 입력창 직접 입력(fill) 성공 — 키패드 클릭 생략");
+      return true;
+    }
+    logger.info("인증서 비밀번호: fill() 후 값 불일치 — pressSequentially 시도");
+  } catch (e) {
+    logger.info({ err: String(e) }, "인증서 비밀번호: fill() 실패(필드가 readonly일 가능성) — pressSequentially 시도");
+  }
+  await pwdInput.fill("").catch(() => {});
+
+  // 2) 실제 키 입력 이벤트 시퀀스
+  try {
+    await pwdInput.click({ timeout: 2_000 });
+    await pwdInput.pressSequentially(password, { delay: 60, timeout: 5_000 });
+    if (await verifyValue()) {
+      logger.info("인증서 비밀번호: 텍스트 입력창 직접 입력(pressSequentially) 성공 — 키패드 클릭 생략");
+      return true;
+    }
+    logger.info("인증서 비밀번호: pressSequentially() 후에도 값 불일치 — XKP 키패드 클릭으로 폴백");
+  } catch (e) {
+    logger.info({ err: String(e) }, "인증서 비밀번호: pressSequentially() 실패 — XKP 키패드 클릭으로 폴백");
+  }
+  await pwdInput.fill("").catch(() => {});
+  return false;
+}
+
+/**
  * 공동인증서 비밀번호 XKP 키패드 입력.
  * XKP = INISOFT 가상 키보드. `.xkp_sp.xkpNN > img` 스프라이트 방식으로
  * 매 세션마다 숫자 배치가 랜덤으로 변경된다 → OCR로 위치 파악 후 클릭.
@@ -1933,15 +1988,21 @@ export async function verifyIdCardWithSharedCert(
     }
     await page.waitForTimeout(800);
 
-    // ── 6. 비밀번호 입력 — XKP 가상 키패드 ───────────────────────────────
-    step("인증서 비밀번호 입력 (XKP)");
-    // 비밀번호 입력창 클릭 → XKP 팝업 활성화
+    // ── 6. 비밀번호 입력 — 텍스트 직접 입력 우선, 실패 시 XKP 가상 키패드 ──
+    step("인증서 비밀번호 입력");
     const pwdInput = page.getByRole("textbox", { name: /인증서\s*암호/ }).first();
     await pwdInput.waitFor({ state: "visible", timeout: 10_000 });
-    await pwdInput.click();
-    await page.waitForTimeout(500);
 
-    await enterPasswordViaXkpKeypad(page, certPass);
+    // 이미지 키패드 좌표 클릭(OCR)은 매번 랜덤 배치를 읽어야 해 불안정하므로,
+    // 먼저 입력창에 직접 텍스트 입력이 통하는지 시도해보고 실패할 때만
+    // 기존 XKP 키패드 클릭 방식으로 폴백한다.
+    const directOk = await tryDirectPasswordEntry(page, pwdInput, certPass);
+    if (!directOk) {
+      // 비밀번호 입력창 클릭 → XKP 팝업 활성화
+      await pwdInput.click();
+      await page.waitForTimeout(500);
+      await enterPasswordViaXkpKeypad(page, certPass);
+    }
     await page.waitForTimeout(600);
 
     // ── 7. 인증서 확인 버튼 (XKP OK 이후 별도 "확인" 버튼이 있을 수 있음) ─
