@@ -8,9 +8,12 @@
  *   - 서비스 로그인/가입에도 쓰이는 앱(NAVER_CLIENT_ID/SECRET)의 자격증명을 재사용한다.
  *
  * 네이버 본인인증 패널 (탭: "네이버 본인인증"):
- *   - 위와 동일한 흐름이지만 /v1/verify/naver-idverify/* 엔드포인트를 사용하며,
- *     로그인용 앱과는 완전히 별도로 네이버 개발자센터에 등록한 전용 애플리케이션
- *     (NAVER_IDVERIFY_CLIENT_ID/SECRET)의 자격증명으로 동작한다.
+ *   - /v1/verify/naver-idverify/* 엔드포인트를 사용하는 2단계 체인 플로우.
+ *     1단계: 로그인용 앱과 별도로 등록된 "네이버 인증서" 전용 앱(NAVER_IDVERIFY_CLIENT_ID/SECRET)으로
+ *            인증서 기반 본인확인을 진행한다 (이 앱은 이름/휴대폰/생년월일 프로필 조회 권한이 없음).
+ *     2단계: 1단계 성공 시 곧바로 네이버 로그인 앱(NAVER_CLIENT_ID/SECRET)으로 다시 리디렉션되어
+ *            이름·휴대폰번호·생년월일을 조회하고 대조한다.
+ *   - 사용자에게는 네이버 화면이 연속으로 두 번(인증서 인증 → 로그인 동의) 표시된다.
  *   - 참고: https://developers.naver.com/docs/login/profile/profile.md
  *
  * 카카오 패널: 준비 중 (다음 단계에서 구현)
@@ -355,8 +358,8 @@ function NaverIdverifyPanel() {
     <NaverStylePanel
       apiSlug="naver-idverify"
       methodParam="naver_idverify"
-      description="네이버 본인인증 전용 애플리케이션으로 이름·휴대폰번호·생년월일을 검증합니다. 로그인에 쓰이는 앱과는
-        별도로 등록된 자격증명을 사용하며, 흐름과 검증 방식은 네이버 로그인 탭과 동일합니다."
+      description="네이버 인증서로 강화된 본인확인을 진행한 뒤, 네이버 로그인 앱으로 이름·휴대폰번호·생년월일을
+        조회해 검증합니다. 인증서 인증 → 로그인 동의, 네이버 화면이 순서대로 두 번 표시됩니다."
       actionLabel="네이버 본인인증 진행하기"
     />
   );

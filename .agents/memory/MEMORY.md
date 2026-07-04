@@ -25,3 +25,4 @@
 - [api-server dev는 시작 시 1회만 빌드](api-server-dev-build-once.md) — 라이브러리 코드 수정 후 tsx 격리테스트가 성공해도, 워크플로 재시작 없이는 실서비스(dist 번들)에 반영 안 됨.
 - [CAPTCHA OCR digit-stripping bug](captcha-ocr-digit-stripping-bug.md) — solver 함수가 응답을 `\D`로 필터링해 영문자를 삭제, 영숫자 혼합 캡차가 잘림; 문서화된 문자셋과 다른 정규식 필터는 항상 의심.
 - [code_execution sandbox Node quirks](code-execution-sandbox-node-quirks.md) — process.env/bare hoisted-package imports don't work there; find real `.pnpm` path for ad-hoc scripts, prefer real UI login over hand-crafted JWTs for e2e checks.
+- [네이버 프로필 필드는 앱 단위 스코프](naver-idverify-profile-scope.md) — 이름/휴대폰/생년은 그 code를 발급한 앱의 콘솔 설정에만 종속; 다른 앱 자격증명으론 못 받음, 2단계 OAuth 체인 필요.
