@@ -26,3 +26,4 @@
 - [CAPTCHA OCR digit-stripping bug](captcha-ocr-digit-stripping-bug.md) — solver 함수가 응답을 `\D`로 필터링해 영문자를 삭제, 영숫자 혼합 캡차가 잘림; 문서화된 문자셋과 다른 정규식 필터는 항상 의심.
 - [code_execution sandbox Node quirks](code-execution-sandbox-node-quirks.md) — process.env/bare hoisted-package imports don't work there; find real `.pnpm` path for ad-hoc scripts, prefer real UI login over hand-crafted JWTs for e2e checks.
 - [네이버 프로필 필드는 앱 단위 스코프](naver-idverify-profile-scope.md) — 이름/휴대폰/생년은 그 code를 발급한 앱의 콘솔 설정에만 종속; 다른 앱 자격증명으론 못 받음, 2단계 OAuth 체인 필요.
+- [OAuth 기능은 verify.me.kr(운영)에서 테스트](oauth-testing-needs-prod-domain.md) — 콜백 URL이 운영 도메인 전용이고, 퍼블리시 전 운영 도메인은 구버전 서빙; dev에선 폼/API콜만, 실제 리디렉션은 배포 후.
