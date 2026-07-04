@@ -180,6 +180,9 @@ pending → awaiting_otp → verified
 | POST | `/v1/verify/naver/start` | JWT | 간편인증(네이버)용 인증 세션 생성 + authorize URL 발급 |
 | GET | `/v1/verify/naver/callback` | 없음(공개, 네이버가 리디렉션) | 간편인증(네이버) OAuth 콜백 → 이름/휴대폰/생년월일 매칭 |
 | GET | `/v1/verify/naver/status/:sessionId` | JWT | 간편인증(네이버) 세션 상태 폴링 |
+| POST | `/v1/verify/naver-idverify/start` | JWT | 네이버 본인인증(전용 앱, `NAVER_IDVERIFY_CLIENT_ID/SECRET`) 인증 세션 생성 + authorize URL 발급 |
+| GET | `/v1/verify/naver-idverify/callback` | 없음(공개, 네이버가 리디렉션) | 네이버 본인인증 OAuth 콜백 → 이름/휴대폰/생년월일 매칭 |
+| GET | `/v1/verify/naver-idverify/status/:sessionId` | JWT | 네이버 본인인증 세션 상태 폴링 |
 | GET/POST | `/v1/id-card/*` | API Key | 신분증 진위확인/OCR (9개 엔드포인트, `routes/id-card.ts` 참고) |
 | POST/GET | `/v1/driver-license/*` | API Key | 운전면허 진위확인 (3개 엔드포인트, `routes/driver-license.ts` 참고) |
 | GET | `/admin/users` | Admin IP + Admin JWT | 사용자 목록 |
@@ -197,7 +200,7 @@ pending → awaiting_otp → verified
 | GET | `/admin/server-info` | Admin IP + Admin JWT | 서버 정보 |
 | GET/GET | `/api/vnc`, `/vnc` | 없음 | noVNC 디버깅 뷰어 |
 
-<!-- router-count: 16 -->
+<!-- router-count: 17 -->
 
 > **주의**: `adminRouter` 이후에 등록된 라우트는 모두 Admin IP + Admin JWT 가드를 상속한다 (→ `.agents/memory/api-router-admin-shadowing.md`).
 
@@ -503,6 +506,7 @@ pnpm --filter @workspace/api-spec run codegen
 | 인증 세션 라우트 | `artifacts/api-server/src/routes/verify.ts` |
 | 네이버 로그인/회원가입 라우트 | `artifacts/api-server/src/routes/naver-auth.ts` |
 | 네이버 간편인증(검증) 라우트 | `artifacts/api-server/src/routes/naver.ts` |
+| 네이버 본인인증(전용 앱) 라우트 | `artifacts/api-server/src/routes/naver-idverify.ts` |
 | APK 다운로드 라우트 | `artifacts/api-server/src/routes/apk.ts` |
 | 신분증 진위확인 라우트 | `artifacts/api-server/src/routes/id-card.ts` |
 | 운전면허 진위확인 라우트 | `artifacts/api-server/src/routes/driver-license.ts` |
