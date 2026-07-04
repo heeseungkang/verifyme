@@ -4,7 +4,7 @@ export function Footer() {
       <div className="container mx-auto max-w-screen-xl px-4 py-12 md:py-16">
         <div className="grid grid-cols-2 gap-8 md:grid-cols-4">
           <div className="col-span-2">
-            <span className="text-lg font-bold tracking-tight text-primary flex items-center gap-2 mb-4">
+            <span className="text-lg font-logo font-semibold tracking-tight text-primary flex items-center gap-2 mb-4">
               Verifyme.kr
             </span>
             <p className="text-sm text-muted-foreground max-w-xs leading-relaxed">
