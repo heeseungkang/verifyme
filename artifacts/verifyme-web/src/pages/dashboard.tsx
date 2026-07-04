@@ -19,6 +19,7 @@ import {
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { VerifyTestSection } from "@/components/verify-test-panel";
+import { EasyAuthTestSection } from "@/components/easy-auth-test-panel";
 
 export default function Dashboard() {
   const { isAuthenticated } = useAuth();
@@ -27,7 +28,9 @@ export default function Dashboard() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [newKeyName, setNewKeyName] = useState("");
-  const [activeTab, setActiveTab] = useState("overview");
+  const [activeTab, setActiveTab] = useState(
+    () => new URLSearchParams(window.location.search).get("tab") || "overview",
+  );
   const [historyOffset, setHistoryOffset] = useState(0);
   const [jumpPageInput, setJumpPageInput] = useState("");
   const [chartMode, setChartMode] = useState<"method" | "status">("method");
@@ -182,6 +185,12 @@ export default function Dashboard() {
               className={`flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${activeTab === "verify" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground hover:text-foreground"}`}
             >
               <FlaskConical className="h-4 w-4" /> 인증 테스트
+            </button>
+            <button
+              onClick={() => setActiveTab("easy-auth")}
+              className={`flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${activeTab === "easy-auth" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground hover:text-foreground"}`}
+            >
+              <UserIcon className="h-4 w-4" /> 간편인증테스트
             </button>
             <button
               onClick={() => setActiveTab("history")}
@@ -425,6 +434,20 @@ export default function Dashboard() {
                 </CardHeader>
                 <CardContent>
                   <VerifyTestSection apiKeys={apiKeys ?? []} />
+                </CardContent>
+              </Card>
+            )}
+
+            {activeTab === "easy-auth" && (
+              <Card>
+                <CardHeader>
+                  <CardTitle>간편인증테스트</CardTitle>
+                  <CardDescription>
+                    네이버·카카오 등 소셜 로그인으로 이름·휴대폰번호·생년월일을 검증하는 간편인증을 테스트합니다.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <EasyAuthTestSection />
                 </CardContent>
               </Card>
             )}

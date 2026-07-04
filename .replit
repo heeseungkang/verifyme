@@ -115,7 +115,7 @@ FINAUTH_NAME = "강희승"
 SSH_TUNNEL_PORT = "65122"
 
 [userenv.development]
-APP_DOMAIN = "5c9d88a8-835c-4741-9a54-2c30636070ad-00-1tkjpm53usob6.sisko.replit.dev:3000"
+APP_DOMAIN = "ea94ab86-14cf-4c64-8077-faabfc701ce6-00-2uf9qlv51uooy.sisko.replit.dev"
 
 [userenv.production]
 APP_DOMAIN = "verifyme.kr"

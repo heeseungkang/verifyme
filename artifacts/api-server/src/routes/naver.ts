@@ -27,6 +27,11 @@ const router = Router();
 const NAVER_CLIENT_ID = process.env.NAVER_CLIENT_ID;
 const NAVER_CLIENT_SECRET = process.env.NAVER_CLIENT_SECRET;
 
+// 프록시를 거치면 원래 host/proto가 유실되므로(Vite dev proxy는 x-forwarded-* 를 채우지 않음),
+// 요청 헤더 대신 이메일 발송 로직(lib/email.ts)과 동일한 방식으로 공개 도메인을 고정한다.
+// 네이버 개발자센터의 "Callback URL"에는 이 값과 정확히 일치하는 주소를 등록해야 한다.
+const APP_DOMAIN = process.env.APP_DOMAIN ?? process.env.REPLIT_DEV_DOMAIN ?? "verifyme.kr";
+
 const StartBody = z.object({
   name: z.string().min(1),
   phone: z.string().min(10).max(11),
@@ -35,15 +40,13 @@ const StartBody = z.object({
 });
 
 /**
- * 요청이 도착한 origin 기준으로 콜백 URL을 구성한다.
- * 개발환경(Replit dev domain)과 배포환경(api.verify.me.kr) 모두
+ * 고정된 APP_DOMAIN 기준으로 콜백 URL을 구성한다 (요청 헤더의 host는 Vite dev
+ * proxy를 거치면 localhost로 바뀌어 신뢰할 수 없다).
  * 이 값과 정확히 일치하는 URL이 네이버 개발자센터의 "Callback URL"에 등록되어 있어야 한다.
  */
 function getCallbackUrl(req: Request): string {
-  const proto = (req.headers["x-forwarded-proto"] as string | undefined)?.split(",")[0] ?? req.protocol;
-  const host = (req.headers["x-forwarded-host"] as string | undefined)?.split(",")[0] ?? req.get("host");
   const prefix = req.originalUrl.startsWith("/api/") ? "/api" : "";
-  return `${proto}://${host}${prefix}/v1/verify/naver/callback`;
+  return `https://${APP_DOMAIN}${prefix}/v1/verify/naver/callback`;
 }
 
 function normalizePhone(raw: string | undefined | null): string {
@@ -108,7 +111,7 @@ router.get("/v1/verify/naver/callback", async (req, res) => {
   const naverError = req.query["error"] as string | undefined;
 
   // 프론트엔드로 돌려보낼 기본 경로 (대시보드 간편인증 탭)
-  const redirectBase = "/dashboard?panel=easy-auth&method=naver";
+  const redirectBase = "/dashboard?tab=easy-auth&method=naver";
 
   if (naverError || !code || !state) {
     res.redirect(`${redirectBase}&naver_result=error`);
