@@ -10,16 +10,43 @@ import { useLogin } from "@workspace/api-client-react";
 import { useAuth } from "@/hooks/use-auth";
 import { ShieldCheck, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { NaverLoginButton } from "@/components/naver-login-button";
+import { useEffect } from "react";
 
 const formSchema = z.object({
   email: z.string().email({ message: "올바른 이메일 주소를 입력해 주세요." }),
   password: z.string().min(1, { message: "비밀번호를 입력해 주세요." }),
 });
 
+const NAVER_ERROR_MESSAGES: Record<string, string> = {
+  email_exists: "이미 이메일/비밀번호로 가입된 계정입니다. 해당 방식으로 로그인해 주세요.",
+  invalid_state: "네이버 인증 요청이 만료되었습니다. 다시 시도해 주세요.",
+  server_error: "네이버 로그인 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
+};
+
 export default function Login() {
   const [, setLocation] = useLocation();
   const { login: setAuthToken } = useAuth();
   const { toast } = useToast();
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const naverError = params.get("naver_error");
+    if (naverError) {
+      window.history.replaceState({}, "", window.location.pathname);
+      // Toaster의 리스너 구독이 마운트 시점 effect로 등록되는데, 이 effect가
+      // 형제 컴포넌트보다 먼저 실행되어 toast()가 유실될 수 있다.
+      // 다음 tick으로 미뤄 Toaster 구독이 끝난 뒤 호출되도록 한다.
+      setTimeout(() => {
+        toast({
+          title: "네이버 로그인 실패",
+          description: NAVER_ERROR_MESSAGES[naverError] ?? "네이버 로그인 중 오류가 발생했습니다.",
+          variant: "destructive",
+        });
+      }, 0);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const loginMutation = useLogin({
     mutation: {
@@ -110,6 +137,17 @@ export default function Login() {
                   {loginMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                   로그인
                 </Button>
+
+                <div className="relative py-2">
+                  <div className="absolute inset-0 flex items-center">
+                    <span className="w-full border-t border-border" />
+                  </div>
+                  <div className="relative flex justify-center text-xs uppercase">
+                    <span className="bg-card px-2 text-muted-foreground">또는</span>
+                  </div>
+                </div>
+
+                <NaverLoginButton label="네이버로 로그인" />
               </form>
             </Form>
           </div>

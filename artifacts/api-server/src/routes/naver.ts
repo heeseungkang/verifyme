@@ -179,6 +179,11 @@ router.get("/v1/verify/naver/callback", async (req, res) => {
         mobile?: string;
         birthyear?: string;
         birthday?: string; // MM-DD
+        nickname?: string;
+        email?: string;
+        profile_image?: string;
+        gender?: string; // "M" | "F" | "U"
+        age?: string; // "20-29" 형태의 범위
       };
     };
 
@@ -209,6 +214,13 @@ router.get("/v1/verify/naver/callback", async (req, res) => {
           phoneMatch,
           birthdateMatch,
           error: verified ? undefined : "MISMATCH",
+          profile: {
+            nickname: p.nickname ?? null,
+            email: p.email ?? null,
+            profileImage: p.profile_image ?? null,
+            gender: p.gender ?? null,
+            age: p.age ?? null,
+          },
         }),
       })
       .where(eq(verificationSessionsTable.id, dbSession.id));
@@ -266,6 +278,7 @@ router.get("/v1/verify/naver/status/:sessionId", requireJwt, async (req: AuthReq
     nameMatch: meta["nameMatch"] ?? null,
     phoneMatch: meta["phoneMatch"] ?? null,
     birthdateMatch: meta["birthdateMatch"] ?? null,
+    profile: meta["profile"] ?? null,
   });
 });
 

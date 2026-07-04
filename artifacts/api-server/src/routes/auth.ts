@@ -75,6 +75,13 @@ router.post("/auth/login", async (req, res) => {
     return res.status(401).json({ error: "Invalid email or password" });
   }
 
+  // 네이버 등 소셜 로그인으로만 가입한 계정은 비밀번호가 없다.
+  if (!user.passwordHash) {
+    return res.status(401).json({
+      error: "이 계정은 네이버 로그인으로 가입되었습니다. 네이버로 로그인해 주세요.",
+    });
+  }
+
   const valid = await bcrypt.compare(password, user.passwordHash);
   if (!valid) {
     return res.status(401).json({ error: "Invalid email or password" });

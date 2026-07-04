@@ -22,12 +22,32 @@ import {
 
 type EasyAuthMethod = "naver" | "kakao";
 
+interface NaverProfileExtra {
+  nickname: string | null;
+  email: string | null;
+  profileImage: string | null;
+  gender: string | null;
+  age: string | null;
+}
+
+function formatGender(gender: string | null): string | null {
+  if (gender === "M") return "남성";
+  if (gender === "F") return "여성";
+  return null;
+}
+
 type NaverPhase =
   | { kind: "idle" }
   | { kind: "requesting" }
   | { kind: "redirecting" }
   | { kind: "checking" }
-  | { kind: "verified"; name: string; birthdate: string; verifiedAt: string }
+  | {
+      kind: "verified";
+      name: string;
+      birthdate: string;
+      verifiedAt: string;
+      profile: NaverProfileExtra | null;
+    }
   | { kind: "mismatch" }
   | { kind: "expired" }
   | { kind: "error"; message: string };
@@ -92,6 +112,7 @@ function NaverPanel() {
       name: string | null;
       birthdate: string | null;
       verifiedAt: string | null;
+      profile: NaverProfileExtra | null;
     }>(`/api/v1/verify/naver/status/${sessionId}`, { headers })
       .then((data) => {
         if (data.status === "verified") {
@@ -100,6 +121,7 @@ function NaverPanel() {
             name: data.name ?? "",
             birthdate: data.birthdate ?? "",
             verifiedAt: data.verifiedAt ?? new Date().toISOString(),
+            profile: data.profile ?? null,
           });
         } else if (data.status === "expired") {
           setPhase({ kind: "expired" });
@@ -224,6 +246,33 @@ function NaverPanel() {
               <span className="font-mono">{new Date(phase.verifiedAt).toLocaleTimeString("ko-KR")}</span>
             </p>
           </div>
+
+          {phase.profile && (
+            <div className="rounded-md border border-border bg-background/60 p-3 flex items-start gap-3">
+              {phase.profile.profileImage ? (
+                <img
+                  src={phase.profile.profileImage}
+                  alt="네이버 프로필 이미지"
+                  className="h-12 w-12 rounded-full object-cover flex-shrink-0"
+                />
+              ) : (
+                <div className="h-12 w-12 rounded-full bg-muted flex-shrink-0" />
+              )}
+              <div className="space-y-1 text-sm">
+                <p className="font-medium">
+                  {phase.profile.nickname ?? "네이버 프로필 정보"}
+                </p>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+                  {phase.profile.email && <span>이메일: {phase.profile.email}</span>}
+                  {formatGender(phase.profile.gender) && (
+                    <span>성별: {formatGender(phase.profile.gender)}</span>
+                  )}
+                  {phase.profile.age && <span>연령대: {phase.profile.age}</span>}
+                </div>
+              </div>
+            </div>
+          )}
+
           <Button variant="outline" size="sm" onClick={reset} className="gap-1.5">
             <RefreshCw className="h-3.5 w-3.5" />다시 테스트
           </Button>

@@ -46,10 +46,34 @@ function ImpersonationHandler() {
   return null;
 }
 
+/**
+ * /v1/auth/naver/callback 이 로그인/가입 성공 시 ?naver_token=<jwt>로
+ * /login으로 리디렉션한다. (실패 시엔 naver_token 없이 ?naver_error=...만 붙는데,
+ * 이는 login.tsx가 직접 처리한다.) 이 컴포넌트는 성공 케이스만 감지하여:
+ * 1. localStorage에 verifyme_token 으로 저장
+ * 2. URL 파라미터 제거 후 /dashboard 로 이동
+ */
+function NaverLoginHandler() {
+  const [, navigate] = useLocation();
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const naverToken = params.get("naver_token");
+    if (naverToken) {
+      localStorage.setItem("verifyme_token", naverToken);
+      window.history.replaceState({}, "", window.location.pathname);
+      navigate("/dashboard");
+    }
+  }, [navigate]);
+
+  return null;
+}
+
 function Router() {
   return (
     <>
       <ImpersonationHandler />
+      <NaverLoginHandler />
       <Switch>
         <Route path="/" component={Landing} />
         <Route path="/docs" component={Docs} />

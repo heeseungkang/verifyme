@@ -10,6 +10,7 @@ import { useSignup } from "@workspace/api-client-react";
 import { useAuth } from "@/hooks/use-auth";
 import { ShieldCheck, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { NaverLoginButton } from "@/components/naver-login-button";
 
 const formSchema = z.object({
   name: z.string().min(2, { message: "이름을 입력해 주세요." }),
@@ -135,6 +136,17 @@ export default function Signup() {
                   {signupMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                   계정 만들기
                 </Button>
+
+                <div className="relative py-2">
+                  <div className="absolute inset-0 flex items-center">
+                    <span className="w-full border-t border-border" />
+                  </div>
+                  <div className="relative flex justify-center text-xs uppercase">
+                    <span className="bg-card px-2 text-muted-foreground">또는</span>
+                  </div>
+                </div>
+
+                <NaverLoginButton label="네이버로 회원가입" />
               </form>
             </Form>
           </div>

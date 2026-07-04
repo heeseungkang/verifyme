@@ -4,6 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Layout } from "@/components/layout/layout";
 import { ShieldCheck, Smartphone, Mail, Code2, Zap, Lock, Server, FileText } from "lucide-react";
 import { SiReact, SiPython, SiNodedotjs, SiGo } from "react-icons/si";
+import { NaverLoginButton } from "@/components/naver-login-button";
 
 export default function Landing() {
   return (
@@ -36,6 +37,9 @@ export default function Landing() {
                   API 문서 보기
                 </Button>
               </Link>
+            </div>
+            <div className="mx-auto mt-4 max-w-xs">
+              <NaverLoginButton label="네이버로 3초만에 시작하기" />
             </div>
           </div>
         </div>

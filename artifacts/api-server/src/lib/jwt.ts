@@ -24,3 +24,15 @@ export function signToken(payload: JwtPayload, expiresIn: Expiry = JWT_EXPIRES_I
 export function verifyToken(token: string): JwtPayload {
   return jwt.verify(token, JWT_SECRET) as JwtPayload;
 }
+
+/**
+ * OAuth state/CSRF 토큰용 범용 sign/verify (로그인 전이라 userId가 없는 상태에서도 사용 가능).
+ * 짧은 만료시간으로 발급하여 authorize 요청 ↔ callback 사이의 위조를 방지한다.
+ */
+export function signStatePayload(payload: Record<string, unknown>, expiresIn: Expiry = "10m"): string {
+  return jwt.sign(payload, JWT_SECRET, { expiresIn });
+}
+
+export function verifyStatePayload<T = Record<string, unknown>>(token: string): T {
+  return jwt.verify(token, JWT_SECRET) as T;
+}
