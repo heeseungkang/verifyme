@@ -113,7 +113,7 @@
 
 | 테이블 | 역할 |
 |---|---|
-| `users` | 사용자 계정 (email, passwordHash, name, company, planId, isAdmin, naverId + 네이버 프로필 6종: nickname/gender/birthday/birthyear/mobile/profileImage, kakaoId + 카카오 프로필 6종: nickname/gender/birthday/birthyear/mobile/profileImage) |
+| `users` | 사용자 계정 (email, passwordHash, name, company, planId, isAdmin, birthDate/phone/gender(회원가입 직접 입력), naverId + 네이버 프로필 6종: nickname/gender/birthday/birthyear/mobile/profileImage, kakaoId + 카카오 프로필 6종: nickname/gender/birthday/birthyear/mobile/profileImage) |
 | `api_keys` | API 키 (keyHash만 저장, prefix 16자, isActive, lastUsedAt) |
 | `billing_plans` | 플랜 정의 (starter/growth/scale, 월정액, 포함 건수, 초과 단가) |
 | `usage_logs` | 인증 요청 로그 (method, status, userId, apiKeyId) |

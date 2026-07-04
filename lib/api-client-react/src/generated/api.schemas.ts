@@ -18,12 +18,25 @@ export interface SuccessResponse {
   message?: string;
 }
 
+export type SignupInputGender = typeof SignupInputGender[keyof typeof SignupInputGender];
+
+
+export const SignupInputGender = {
+  male: 'male',
+  female: 'female',
+} as const;
+
 export interface SignupInput {
   email: string;
   /** @minLength 8 */
   password: string;
   name: string;
   company: string;
+  /** YYYY-MM-DD 형식 */
+  birthDate: string;
+  /** 휴대폰 번호 (예: 01012345678) */
+  phone: string;
+  gender: SignupInputGender;
 }
 
 export interface LoginInput {
@@ -39,6 +52,14 @@ export const UserPlan = {
   starter: 'starter',
   growth: 'growth',
   scale: 'scale',
+} as const;
+
+export type UserGender = typeof UserGender[keyof typeof UserGender] | null;
+
+
+export const UserGender = {
+  male: 'male',
+  female: 'female',
 } as const;
 
 export interface NaverProfile {
@@ -60,6 +81,10 @@ export interface User {
   company: string;
   plan: UserPlan;
   isAdmin?: boolean;
+  /** YYYY-MM-DD 형식 */
+  birthDate?: string | null;
+  phone?: string | null;
+  gender?: UserGender;
   createdAt: string;
   /** 네이버 로그인으로 연동된 계정인지 여부 */
   naverLinked?: boolean;

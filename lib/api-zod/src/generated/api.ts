@@ -29,7 +29,10 @@ export const SignupBody = zod.object({
   "email": zod.string().email(),
   "password": zod.string().min(signupBodyPasswordMin),
   "name": zod.string(),
-  "company": zod.string()
+  "company": zod.string(),
+  "birthDate": zod.string().describe('YYYY-MM-DD 형식'),
+  "phone": zod.string().describe('휴대폰 번호 (예: 01012345678)'),
+  "gender": zod.enum(['male', 'female'])
 })
 
 
@@ -51,6 +54,9 @@ export const LoginResponse = zod.object({
   "company": zod.string(),
   "plan": zod.enum(['free', 'starter', 'growth', 'scale']),
   "isAdmin": zod.boolean().optional(),
+  "birthDate": zod.string().nullish().describe('YYYY-MM-DD 형식'),
+  "phone": zod.string().nullish(),
+  "gender": zod.enum(['male', 'female']).nullish(),
   "createdAt": zod.coerce.date(),
   "naverLinked": zod.boolean().optional().describe('네이버 로그인으로 연동된 계정인지 여부'),
   "naverProfile": zod.object({
@@ -76,6 +82,9 @@ export const GetMeResponse = zod.object({
   "company": zod.string(),
   "plan": zod.enum(['free', 'starter', 'growth', 'scale']),
   "isAdmin": zod.boolean().optional(),
+  "birthDate": zod.string().nullish().describe('YYYY-MM-DD 형식'),
+  "phone": zod.string().nullish(),
+  "gender": zod.enum(['male', 'female']).nullish(),
   "createdAt": zod.coerce.date(),
   "naverLinked": zod.boolean().optional().describe('네이버 로그인으로 연동된 계정인지 여부'),
   "naverProfile": zod.object({

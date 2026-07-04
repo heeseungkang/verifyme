@@ -6,6 +6,7 @@ import { Layout } from "@/components/layout/layout";
 import { Button } from "@/components/ui/button";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useSignup } from "@workspace/api-client-react";
 import { useAuth } from "@/hooks/use-auth";
 import { ShieldCheck, Loader2 } from "lucide-react";
@@ -18,6 +19,13 @@ const formSchema = z.object({
   company: z.string().min(2, { message: "회사명을 입력해 주세요." }),
   email: z.string().email({ message: "올바른 이메일 주소를 입력해 주세요." }),
   password: z.string().min(8, { message: "비밀번호는 8자 이상이어야 합니다." }),
+  birthDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, { message: "생년월일을 입력해 주세요." }),
+  phone: z
+    .string()
+    .regex(/^01[0-9]\d{7,8}$/, { message: "올바른 휴대폰 번호를 입력해 주세요. (예: 01012345678)" }),
+  gender: z.enum(["male", "female"], { errorMap: () => ({ message: "성별을 선택해 주세요." }) }),
 });
 
 export default function Signup() {
@@ -47,7 +55,7 @@ export default function Signup() {
 
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
-    defaultValues: { name: "", company: "", email: "", password: "" },
+    defaultValues: { name: "", company: "", email: "", password: "", birthDate: "", phone: "", gender: undefined },
   });
 
   function onSubmit(values: z.infer<typeof formSchema>) {
@@ -123,6 +131,56 @@ export default function Signup() {
                       <FormControl>
                         <Input type="password" placeholder="••••••••" {...field} data-testid="input-password" />
                       </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                <FormField
+                  control={form.control}
+                  name="birthDate"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>생년월일</FormLabel>
+                      <FormControl>
+                        <Input type="date" {...field} data-testid="input-birth-date" />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                <FormField
+                  control={form.control}
+                  name="phone"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>휴대폰 번호</FormLabel>
+                      <FormControl>
+                        <Input placeholder="01012345678" {...field} data-testid="input-phone" />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                <FormField
+                  control={form.control}
+                  name="gender"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>성별</FormLabel>
+                      <Select onValueChange={field.onChange} value={field.value}>
+                        <FormControl>
+                          <SelectTrigger data-testid="select-gender">
+                            <SelectValue placeholder="선택해 주세요" />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent>
+                          <SelectItem value="male">남성</SelectItem>
+                          <SelectItem value="female">여성</SelectItem>
+                        </SelectContent>
+                      </Select>
                       <FormMessage />
                     </FormItem>
                   )}

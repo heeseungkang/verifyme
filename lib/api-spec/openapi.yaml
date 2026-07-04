@@ -717,7 +717,7 @@ components:
 
     SignupInput:
       type: object
-      required: [email, password, name, company]
+      required: [email, password, name, company, birthDate, phone, gender]
       properties:
         email:
           type: string
@@ -729,6 +729,15 @@ components:
           type: string
         company:
           type: string
+        birthDate:
+          type: string
+          description: "YYYY-MM-DD 형식"
+        phone:
+          type: string
+          description: "휴대폰 번호 (예: 01012345678)"
+        gender:
+          type: string
+          enum: [male, female]
 
     LoginInput:
       type: object
@@ -757,6 +766,17 @@ components:
           enum: [free, starter, growth, scale]
         isAdmin:
           type: boolean
+        birthDate:
+          type: string
+          nullable: true
+          description: "YYYY-MM-DD 형식"
+        phone:
+          type: string
+          nullable: true
+        gender:
+          type: string
+          nullable: true
+          enum: [male, female]
         createdAt:
           type: string
           format: date-time

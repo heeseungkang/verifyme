@@ -23,6 +23,9 @@ function userToDto(user: typeof usersTable.$inferSelect) {
     plan: user.planId,
     isAdmin: user.isAdmin ?? false,
     createdAt: user.createdAt.toISOString(),
+    birthDate: user.birthDate,
+    phone: user.phone,
+    gender: user.gender as "male" | "female" | null,
     naverLinked: !!user.naverId,
     naverProfile: user.naverId
       ? {
@@ -42,7 +45,7 @@ router.post("/auth/signup", async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({ error: "Invalid request body" });
   }
-  const { email, password, name, company } = parsed.data;
+  const { email, password, name, company, birthDate, phone, gender } = parsed.data;
 
   const [existing] = await db
     .select({ id: usersTable.id })
@@ -63,6 +66,9 @@ router.post("/auth/signup", async (req, res) => {
       name,
       company,
       planId: "starter",
+      birthDate,
+      phone,
+      gender,
     })
     .returning();
 

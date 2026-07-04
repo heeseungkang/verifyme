@@ -33,3 +33,14 @@ Bearer JWT (the operator is admin) and the operator's IP is whitelisted.
 - Adding `requireAdmin` (the `requireApiKey.ts` one) directly on admin-only
   routes like the cert setup endpoints is still worthwhile defense-in-depth: it
   keeps the intent explicit and survives any future router reordering.
+
+**Trap when debugging a mystery 403:** `routes/auth.ts` (email/password
+signup/login) registers paths WITHOUT a `/v1` prefix (e.g. `/auth/signup`,
+mounted at `/api/auth/signup` in dev), unlike most other routers (kakao-auth,
+naver-auth, verify, carrier, etc.) which hardcode `/v1/...` in their own route
+strings. Calling `/api/v1/auth/signup` (guessed by analogy with the other
+routers) doesn't 404 — it falls through every router, lands in adminRouter's
+path-less IP guard, and returns `{"error":"Access denied: your IP is not
+authorized."}`, which looks exactly like a real IP allowlist problem. Always
+confirm the exact route string in the source file before assuming a 403 is a
+whitelist issue.

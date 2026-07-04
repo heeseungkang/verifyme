@@ -9,6 +9,10 @@ export const usersTable = pgTable("users", {
   company: text("company").notNull(),
   planId: text("plan_id").notNull().default("starter"),
   isAdmin: boolean("is_admin").notNull().default(false),
+  // 회원가입 시 직접 입력받는 프로필 정보 (기존 계정은 마이그레이션 이전 데이터라 null일 수 있음)
+  birthDate: text("birth_date"), // YYYY-MM-DD
+  phone: text("phone"),
+  gender: text("gender"), // "male" | "female"
   // 네이버 로그인으로 가입/연동된 경우 네이버 회원번호(response.id) 저장
   naverId: text("naver_id").unique(),
   // 네이버 로그인 프로필 정보 (네이버 개발자센터 API 설정 심사용 — 로그인/재로그인 시마다 최신값으로 갱신)
