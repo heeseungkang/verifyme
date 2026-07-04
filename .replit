@@ -118,5 +118,5 @@ SSH_TUNNEL_PORT = "65122"
 APP_DOMAIN = "ea94ab86-14cf-4c64-8077-faabfc701ce6-00-2uf9qlv51uooy.sisko.replit.dev"
 
 [userenv.production]
-APP_DOMAIN = "verifyme.kr"
+APP_DOMAIN = "verify.me.kr"
 ALERT_EMAIL = "daniel@dotname.co.kr"
