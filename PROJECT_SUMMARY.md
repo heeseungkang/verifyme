@@ -113,7 +113,7 @@
 
 | 테이블 | 역할 |
 |---|---|
-| `users` | 사용자 계정 (email, passwordHash, name, company, planId, isAdmin, naverId + 네이버 프로필 6종: nickname/gender/birthday/birthyear/mobile/profileImage) |
+| `users` | 사용자 계정 (email, passwordHash, name, company, planId, isAdmin, naverId + 네이버 프로필 6종: nickname/gender/birthday/birthyear/mobile/profileImage, kakaoId + 카카오 프로필 6종: nickname/gender/birthday/birthyear/mobile/profileImage) |
 | `api_keys` | API 키 (keyHash만 저장, prefix 16자, isActive, lastUsedAt) |
 | `billing_plans` | 플랜 정의 (starter/growth/scale, 월정액, 포함 건수, 초과 단가) |
 | `usage_logs` | 인증 요청 로그 (method, status, userId, apiKeyId) |
@@ -184,6 +184,11 @@ pending → awaiting_otp → verified
 | GET | `/v1/verify/naver-idverify/callback` | 없음(공개, 네이버가 리디렉션) | 1단계 콜백(인증서 본인확인만 수행, 프로필 조회 불가) → 2단계 authorize로 재리디렉션 |
 | GET | `/v1/verify/naver-idverify/profile-callback` | 없음(공개, 네이버가 리디렉션) | 2단계 콜백(로그인 앱, `NAVER_CLIENT_ID/SECRET`) → 이름/휴대폰/생년월일/성별 조회 및 매칭 |
 | GET | `/v1/verify/naver-idverify/status/:sessionId` | JWT | 네이버 본인인증 세션 상태 폴링 |
+| GET | `/v1/auth/kakao/start` | 없음 | 카카오 로그인/회원가입 authorize URL로 리디렉션 |
+| GET | `/v1/auth/kakao/callback` | 없음(공개, 카카오가 리디렉션) | 카카오 OAuth 콜백 → 계정 생성/로그인 + 프로필(닉네임/성별/생일/출생연도/휴대폰) 저장 후 JWT 발급 |
+| POST | `/v1/verify/kakao/start` | JWT | 간편인증(카카오)용 인증 세션 생성 + authorize URL 발급 |
+| GET | `/v1/verify/kakao/callback` | 없음(공개, 카카오가 리디렉션) | 간편인증(카카오) OAuth 콜백 → 이름/휴대폰/생년월일/성별 매칭 |
+| GET | `/v1/verify/kakao/status/:sessionId` | JWT | 간편인증(카카오) 세션 상태 폴링 |
 | GET/POST | `/v1/id-card/*` | API Key | 신분증 진위확인/OCR (9개 엔드포인트, `routes/id-card.ts` 참고) |
 | POST/GET | `/v1/driver-license/*` | API Key | 운전면허 진위확인 (3개 엔드포인트, `routes/driver-license.ts` 참고) |
 | GET | `/admin/users` | Admin IP + Admin JWT | 사용자 목록 |
@@ -201,7 +206,7 @@ pending → awaiting_otp → verified
 | GET | `/admin/server-info` | Admin IP + Admin JWT | 서버 정보 |
 | GET/GET | `/api/vnc`, `/vnc` | 없음 | noVNC 디버깅 뷰어 |
 
-<!-- router-count: 17 -->
+<!-- router-count: 19 -->
 
 > **주의**: `adminRouter` 이후에 등록된 라우트는 모두 Admin IP + Admin JWT 가드를 상속한다 (→ `.agents/memory/api-router-admin-shadowing.md`).
 
@@ -508,6 +513,8 @@ pnpm --filter @workspace/api-spec run codegen
 | 네이버 로그인/회원가입 라우트 | `artifacts/api-server/src/routes/naver-auth.ts` |
 | 네이버 간편인증(검증) 라우트 | `artifacts/api-server/src/routes/naver.ts` |
 | 네이버 본인인증(전용 앱) 라우트 | `artifacts/api-server/src/routes/naver-idverify.ts` |
+| 카카오 로그인/회원가입 라우트 | `artifacts/api-server/src/routes/kakao-auth.ts` |
+| 카카오 간편인증(검증) 라우트 | `artifacts/api-server/src/routes/kakao.ts` |
 | APK 다운로드 라우트 | `artifacts/api-server/src/routes/apk.ts` |
 | 신분증 진위확인 라우트 | `artifacts/api-server/src/routes/id-card.ts` |
 | 운전면허 진위확인 라우트 | `artifacts/api-server/src/routes/driver-license.ts` |

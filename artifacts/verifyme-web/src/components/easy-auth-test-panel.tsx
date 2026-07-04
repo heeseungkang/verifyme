@@ -16,7 +16,12 @@
  *   - 사용자에게는 네이버 화면이 연속으로 두 번(인증서 인증 → 로그인 동의) 표시된다.
  *   - 참고: https://developers.naver.com/docs/login/profile/profile.md
  *
- * 카카오 패널: 준비 중 (다음 단계에서 구현)
+ * 카카오 로그인 패널 (탭: "카카오 로그인"):
+ *   - 이름/휴대폰번호/생년월일(YYYYMMDD)/성별 입력 → /v1/verify/kakao/start 호출 → 카카오 로그인으로 리디렉션
+ *   - 카카오가 /v1/verify/kakao/callback으로 리디렉션 후 대시보드(?tab=easy-auth&kakao_result=...)로 복귀
+ *   - 복귀 시 /v1/verify/kakao/status/:sessionId 로 최종 결과 확인
+ *   - 서비스 로그인/가입에도 쓰이는 앱(KAKAO_CLIENT_ID/SECRET)의 자격증명을 재사용한다.
+ *   - 이름/휴대폰번호/생일/출생연도/성별은 카카오 "선택 동의" 항목이라 콘솔에서 활성화되어 있어야 한다.
  */
 
 import { useState, useEffect, useCallback } from "react";
@@ -91,15 +96,17 @@ function getAuthHeaders(): Record<string, string> | null {
 // (엔드포인트 경로와 리디렉션 method 파라미터만 다르고 흐름은 동일하다)
 // ---------------------------------------------------------------------------
 interface NaverStylePanelProps {
-  /** 백엔드 라우트 경로 세그먼트: "naver" 또는 "naver-idverify" */
-  apiSlug: "naver" | "naver-idverify";
+  /** 백엔드 라우트 경로 세그먼트: "naver", "naver-idverify" 또는 "kakao" */
+  apiSlug: "naver" | "naver-idverify" | "kakao";
   /** 콜백이 대시보드로 돌아올 때 실어 보내는 ?method= 값 */
-  methodParam: "naver" | "naver_idverify";
+  methodParam: "naver" | "naver_idverify" | "kakao";
+  /** 화면 문구에 쓰이는 서비스명: "네이버" 또는 "카카오" */
+  providerLabel: string;
   description: string;
   actionLabel: string;
 }
 
-function NaverStylePanel({ apiSlug, methodParam, description, actionLabel }: NaverStylePanelProps) {
+function NaverStylePanel({ apiSlug, methodParam, providerLabel, description, actionLabel }: NaverStylePanelProps) {
   const search = useSearch();
   const [, setLocation] = useLocation();
   const [name, setName] = useState("");
@@ -127,7 +134,7 @@ function NaverStylePanel({ apiSlug, methodParam, description, actionLabel }: Nav
       return;
     }
     if (result === "error" || !sessionId) {
-      setPhase({ kind: "error", message: "네이버 인증 중 오류가 발생했습니다." });
+      setPhase({ kind: "error", message: `${providerLabel} 인증 중 오류가 발생했습니다.` });
       return;
     }
 
@@ -282,7 +289,7 @@ function NaverStylePanel({ apiSlug, methodParam, description, actionLabel }: Nav
       {phase.kind === "checking" && (
         <div className="rounded-lg border border-border bg-muted/30 p-4 flex items-center gap-2">
           <Loader2 className="h-4 w-4 animate-spin text-primary" />
-          <span className="text-sm">네이버 인증 결과 확인 중…</span>
+          <span className="text-sm">{providerLabel} 인증 결과 확인 중…</span>
         </div>
       )}
 
@@ -318,7 +325,7 @@ function NaverStylePanel({ apiSlug, methodParam, description, actionLabel }: Nav
               {phase.profile.profileImage ? (
                 <img
                   src={phase.profile.profileImage}
-                  alt="네이버 프로필 이미지"
+                  alt={`${providerLabel} 프로필 이미지`}
                   className="h-12 w-12 rounded-full object-cover flex-shrink-0"
                 />
               ) : (
@@ -326,7 +333,7 @@ function NaverStylePanel({ apiSlug, methodParam, description, actionLabel }: Nav
               )}
               <div className="space-y-1 text-sm">
                 <p className="font-medium">
-                  {phase.profile.nickname ?? "네이버 프로필 정보"}
+                  {phase.profile.nickname ?? `${providerLabel} 프로필 정보`}
                 </p>
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
                   {phase.profile.email && <span>이메일: {phase.profile.email}</span>}
@@ -352,7 +359,7 @@ function NaverStylePanel({ apiSlug, methodParam, description, actionLabel }: Nav
             <span className="font-medium text-destructive">인증 실패</span>
           </div>
           <p className="text-sm text-muted-foreground">
-            네이버 프로필의 이름·휴대폰번호·생년월일·성별 중 일부가 입력한 정보와 일치하지 않습니다.
+            {providerLabel} 프로필의 이름·휴대폰번호·생년월일·성별 중 일부가 입력한 정보와 일치하지 않습니다.
           </p>
           <Button variant="outline" size="sm" onClick={reset} className="gap-1.5">
             <RefreshCw className="h-3.5 w-3.5" />다시 시도
@@ -394,6 +401,7 @@ function NaverPanel() {
     <NaverStylePanel
       apiSlug="naver"
       methodParam="naver"
+      providerLabel="네이버"
       description="네이버 로그인으로 이름·휴대폰번호·생년월일·성별을 검증합니다. 검증할 정보를 입력하고 네이버 로그인을 진행하면,
         네이버 프로필과 대조하여 일치 여부를 확인합니다."
       actionLabel="네이버로 인증하기"
@@ -406,6 +414,7 @@ function NaverIdverifyPanel() {
     <NaverStylePanel
       apiSlug="naver-idverify"
       methodParam="naver_idverify"
+      providerLabel="네이버"
       description="네이버 인증서로 강화된 본인확인을 진행한 뒤, 네이버 로그인 앱으로 이름·휴대폰번호·생년월일·성별을
         조회해 검증합니다. 인증서 인증 → 로그인 동의, 네이버 화면이 순서대로 두 번 표시됩니다."
       actionLabel="네이버 본인인증 진행하기"
@@ -414,13 +423,18 @@ function NaverIdverifyPanel() {
 }
 
 // ---------------------------------------------------------------------------
-// KakaoPanel — placeholder (다음 단계에서 구현)
+// KakaoPanel — "카카오 로그인" 간편인증 (NaverStylePanel과 동일한 흐름을 재사용)
 // ---------------------------------------------------------------------------
 function KakaoPanel() {
   return (
-    <div className="rounded-lg border border-dashed border-border bg-muted/20 p-8 text-center">
-      <p className="text-sm text-muted-foreground">카카오 로그인 간편인증은 준비 중입니다.</p>
-    </div>
+    <NaverStylePanel
+      apiSlug="kakao"
+      methodParam="kakao"
+      providerLabel="카카오"
+      description="카카오 로그인으로 이름·휴대폰번호·생년월일·성별을 검증합니다. 검증할 정보를 입력하고 카카오 로그인을 진행하면,
+        카카오 프로필과 대조하여 일치 여부를 확인합니다."
+      actionLabel="카카오로 인증하기"
+    />
   );
 }
 

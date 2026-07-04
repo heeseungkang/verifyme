@@ -18,6 +18,15 @@ export const usersTable = pgTable("users", {
   naverBirthyear: text("naver_birthyear"),
   naverMobile: text("naver_mobile"),
   naverProfileImage: text("naver_profile_image"),
+  // 카카오 로그인으로 가입/연동된 경우 카카오 회원번호(id) 저장
+  kakaoId: text("kakao_id").unique(),
+  // 카카오 로그인 프로필 정보 (동의항목 설정에 따라 값이 없을 수 있음 — 로그인/재로그인 시마다 최신값으로 갱신)
+  kakaoNickname: text("kakao_nickname"),
+  kakaoGender: text("kakao_gender"),
+  kakaoBirthday: text("kakao_birthday"),
+  kakaoBirthyear: text("kakao_birthyear"),
+  kakaoMobile: text("kakao_mobile"),
+  kakaoProfileImage: text("kakao_profile_image"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 

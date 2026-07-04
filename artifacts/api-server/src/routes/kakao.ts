@@ -1,0 +1,320 @@
+/**
+ * 카카오 로그인 기반 "간편인증" (이름/전화번호/생년월일/성별 검증)
+ *
+ * POST /v1/verify/kakao/start          — 세션 생성 + 카카오 로그인 authorize URL 발급 (JWT 필요)
+ * GET  /v1/verify/kakao/callback       — 카카오 OAuth 콜백 (공개, state로 세션 조회, 헤더 인증 불가)
+ * GET  /v1/verify/kakao/status/:sessionId — 세션 상태 폴링 (JWT 필요)
+ *
+ * 흐름:
+ *   1. 대시보드에서 이름/전화번호/생년월일/성별을 입력하고 /start 호출 → 세션(state) 생성, authUrl 반환
+ *   2. 브라우저를 authUrl로 리디렉션 → 사용자가 카카오 로그인 진행
+ *   3. 카카오가 /callback으로 code+state와 함께 리디렉션
+ *   4. code → access_token 교환 → 카카오 프로필(v2/user/me) 조회
+ *   5. 프로필의 이름/휴대폰번호/생년월일/성별을 세션에 저장된 기대값과 비교하여 검증 처리
+ *   6. 프론트엔드로 리디렉션 (성공/실패 + sessionId)
+ *
+ * 참고: 카카오 동의항목 중 이름/전화번호/생일/출생연도/성별은 "선택 동의" 항목이며,
+ * 카카오 디벨로퍼스 콘솔에서 활성화되어 있어야 실제 값이 내려온다.
+ */
+
+import { Router, type Request } from "express";
+import { z } from "zod";
+import crypto from "crypto";
+import { eq } from "drizzle-orm";
+import { db, verificationSessionsTable } from "@workspace/db";
+import { requireJwt, type AuthRequest } from "../middlewares/requireJwt";
+import { logger } from "../lib/logger";
+
+const router = Router();
+
+const KAKAO_CLIENT_ID = process.env.KAKAO_CLIENT_ID;
+const KAKAO_CLIENT_SECRET = process.env.KAKAO_CLIENT_SECRET;
+
+const KAKAO_SCOPE = "profile_nickname,gender,birthday,birthyear,phone_number";
+
+// 프록시를 거치면 원래 host/proto가 유실되므로(Vite dev proxy는 x-forwarded-* 를 채우지 않음),
+// naver.ts와 동일한 방식으로 공개 도메인을 고정한다.
+// 카카오 디벨로퍼스의 "Redirect URI"에는 이 값과 정확히 일치하는 주소를 등록해야 한다.
+const APP_DOMAIN = process.env.APP_DOMAIN ?? process.env.REPLIT_DEV_DOMAIN ?? "verifyme.kr";
+
+const StartBody = z.object({
+  name: z.string().min(1),
+  phone: z.string().min(10).max(11),
+  /** YYYYMMDD (8자리) */
+  birthdate: z.string().regex(/^\d{8}$/),
+  gender: z.enum(["M", "F"]),
+});
+
+/** 카카오 프로필의 "male"/"female" 표기를 verification_sessions.verified_gender 컬럼 값으로 변환 */
+function normalizeGender(kakaoGender: string | undefined): "male" | "female" | "unknown" {
+  if (kakaoGender === "male") return "male";
+  if (kakaoGender === "female") return "female";
+  return "unknown";
+}
+
+/** 카카오 프로필의 "male"/"female" 표기를 세션 입력값("M"/"F")과 동일한 형식으로 변환 */
+function toMF(kakaoGender: string | undefined): "M" | "F" | null {
+  if (kakaoGender === "male") return "M";
+  if (kakaoGender === "female") return "F";
+  return null;
+}
+
+function getCallbackUrl(req: Request): string {
+  const prefix = req.originalUrl.startsWith("/api/") ? "/api" : "";
+  return `https://${APP_DOMAIN}${prefix}/v1/verify/kakao/callback`;
+}
+
+function normalizePhone(raw: string | undefined | null): string {
+  return (raw ?? "").replace(/[^0-9]/g, "");
+}
+
+/** "+82 10-1234-5678" 같은 카카오 표기를 "01012345678"로 정규화 */
+function normalizeKakaoPhone(raw: string | undefined | null): string {
+  if (!raw) return "";
+  let s = raw.trim();
+  if (s.startsWith("+82")) {
+    s = s.slice(3).replace(/[^0-9]/g, "");
+    if (s && !s.startsWith("0")) s = `0${s}`;
+  } else {
+    s = s.replace(/[^0-9]/g, "");
+  }
+  return s;
+}
+
+// ---------------------------------------------------------------------------
+// POST /v1/verify/kakao/start
+// ---------------------------------------------------------------------------
+router.post("/v1/verify/kakao/start", requireJwt, async (req: AuthRequest, res) => {
+  if (!KAKAO_CLIENT_ID) {
+    res.status(503).json({ error: "카카오 로그인이 아직 설정되지 않았습니다 (KAKAO_CLIENT_ID 누락)" });
+    return;
+  }
+
+  const parsed = StartBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid request" });
+    return;
+  }
+  const { name, phone, birthdate, gender } = parsed.data;
+
+  const sessionId = crypto.randomUUID();
+  const state = crypto.randomBytes(16).toString("hex");
+  const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+
+  await db.insert(verificationSessionsTable).values({
+    id: sessionId,
+    userId: req.userId!,
+    method: "kakao",
+    status: "pending",
+    phone: normalizePhone(phone),
+    metadata: JSON.stringify({
+      state,
+      expectedName: name,
+      expectedBirthdate: birthdate,
+      expectedGender: gender,
+    }),
+    expiresAt,
+  });
+
+  const callbackUrl = getCallbackUrl(req);
+  const authUrl =
+    "https://kauth.kakao.com/oauth/authorize" +
+    `?response_type=code` +
+    `&client_id=${encodeURIComponent(KAKAO_CLIENT_ID)}` +
+    `&redirect_uri=${encodeURIComponent(callbackUrl)}` +
+    `&state=${encodeURIComponent(state)}` +
+    `&scope=${encodeURIComponent(KAKAO_SCOPE)}`;
+
+  res.status(202).json({
+    sessionId,
+    authUrl,
+    expiresAt: expiresAt.toISOString(),
+  });
+});
+
+// ---------------------------------------------------------------------------
+// GET /v1/verify/kakao/callback  (공개 — 카카오가 브라우저를 리디렉션)
+// ---------------------------------------------------------------------------
+router.get("/v1/verify/kakao/callback", async (req, res) => {
+  const code = String(req.query["code"] ?? "");
+  const state = String(req.query["state"] ?? "");
+  const kakaoError = req.query["error"] as string | undefined;
+
+  // 프론트엔드로 돌려보낼 기본 경로 (대시보드 간편인증 탭)
+  const redirectBase = "/dashboard?tab=easy-auth&method=kakao";
+
+  if (kakaoError || !code || !state) {
+    res.redirect(`${redirectBase}&naver_result=error`);
+    return;
+  }
+
+  const sessions = await db
+    .select()
+    .from(verificationSessionsTable)
+    .where(eq(verificationSessionsTable.method, "kakao"));
+
+  const dbSession = sessions.find((s) => {
+    if (!s.metadata) return false;
+    try {
+      return (JSON.parse(s.metadata) as { state?: string }).state === state;
+    } catch {
+      return false;
+    }
+  });
+
+  if (!dbSession) {
+    res.redirect(`${redirectBase}&naver_result=error&reason=session_not_found`);
+    return;
+  }
+
+  if (new Date() > new Date(dbSession.expiresAt)) {
+    await db
+      .update(verificationSessionsTable)
+      .set({ status: "expired" })
+      .where(eq(verificationSessionsTable.id, dbSession.id))
+      .catch(() => {});
+    res.redirect(`${redirectBase}&naver_result=expired&sessionId=${dbSession.id}`);
+    return;
+  }
+
+  const meta = JSON.parse(dbSession.metadata ?? "{}") as {
+    state?: string;
+    expectedName?: string;
+    expectedBirthdate?: string;
+    expectedGender?: string;
+  };
+
+  try {
+    const callbackUrl = getCallbackUrl(req);
+    const tokenRes = await fetch("https://kauth.kakao.com/oauth/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: KAKAO_CLIENT_ID ?? "",
+        ...(KAKAO_CLIENT_SECRET ? { client_secret: KAKAO_CLIENT_SECRET } : {}),
+        redirect_uri: callbackUrl,
+        code,
+      }),
+    });
+    const tokenData = (await tokenRes.json()) as { access_token?: string; error?: string };
+    if (!tokenData.access_token) {
+      throw new Error(tokenData.error ?? "TOKEN_EXCHANGE_FAILED");
+    }
+
+    const profileRes = await fetch("https://kapi.kakao.com/v2/user/me", {
+      headers: { Authorization: `Bearer ${tokenData.access_token}` },
+    });
+    const profileData = (await profileRes.json()) as {
+      id?: number;
+      kakao_account?: {
+        profile?: { nickname?: string; profile_image_url?: string };
+        email?: string;
+        name?: string;
+        gender?: "male" | "female";
+        birthday?: string; // MMDD
+        birthyear?: string; // YYYY
+        phone_number?: string;
+      };
+    };
+
+    if (!profileData.id) {
+      throw new Error("PROFILE_FETCH_FAILED");
+    }
+
+    const p = profileData.kakao_account ?? {};
+    const kakaoPhone = normalizeKakaoPhone(p.phone_number);
+    const kakaoBirthdate = p.birthyear && p.birthday ? `${p.birthyear}${p.birthday}` : "";
+
+    const nameMatch = !!p.name && p.name.trim() === (meta.expectedName ?? "").trim();
+    const phoneMatch = !!kakaoPhone && kakaoPhone === dbSession.phone;
+    const birthdateMatch = !!kakaoBirthdate && kakaoBirthdate === (meta.expectedBirthdate ?? "");
+    const genderMatch = !!p.gender && toMF(p.gender) === (meta.expectedGender ?? "");
+    const verified = nameMatch && phoneMatch && birthdateMatch && genderMatch;
+
+    await db
+      .update(verificationSessionsTable)
+      .set({
+        status: verified ? "verified" : "failed",
+        verifiedAt: verified ? new Date() : undefined,
+        verifiedName: p.name ?? null,
+        verifiedBirthdate: kakaoBirthdate || null,
+        verifiedGender: normalizeGender(p.gender),
+        metadata: JSON.stringify({
+          ...meta,
+          nameMatch,
+          phoneMatch,
+          birthdateMatch,
+          genderMatch,
+          error: verified ? undefined : "MISMATCH",
+          profile: {
+            nickname: p.profile?.nickname ?? null,
+            email: p.email ?? null,
+            profileImage: p.profile?.profile_image_url ?? null,
+            gender: toMF(p.gender),
+            age: null,
+          },
+        }),
+      })
+      .where(eq(verificationSessionsTable.id, dbSession.id));
+
+    res.redirect(
+      `${redirectBase}&naver_result=${verified ? "success" : "mismatch"}&sessionId=${dbSession.id}`,
+    );
+  } catch (err: unknown) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    logger.error({ sessionId: dbSession.id, errMsg }, "카카오 OAuth 콜백 실패");
+    await db
+      .update(verificationSessionsTable)
+      .set({ status: "failed", metadata: JSON.stringify({ ...meta, error: "AUTOMATION_ERROR", detail: errMsg }) })
+      .where(eq(verificationSessionsTable.id, dbSession.id))
+      .catch(() => {});
+    res.redirect(`${redirectBase}&naver_result=error&sessionId=${dbSession.id}`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// GET /v1/verify/kakao/status/:sessionId
+// ---------------------------------------------------------------------------
+router.get("/v1/verify/kakao/status/:sessionId", requireJwt, async (req: AuthRequest, res) => {
+  const sessionId = String(req.params["sessionId"] ?? "");
+  if (!sessionId.match(/^[0-9a-f-]{36}$/i)) {
+    res.status(400).json({ error: "Invalid sessionId" });
+    return;
+  }
+
+  const [dbSession] = await db
+    .select()
+    .from(verificationSessionsTable)
+    .where(eq(verificationSessionsTable.id, sessionId))
+    .limit(1);
+
+  if (!dbSession) {
+    res.status(404).json({ error: "Session not found" });
+    return;
+  }
+  if (dbSession.userId !== req.userId!) {
+    res.status(403).json({ error: "Forbidden" });
+    return;
+  }
+
+  const isExpired = new Date() > new Date(dbSession.expiresAt);
+  const meta = dbSession.metadata ? (JSON.parse(dbSession.metadata) as Record<string, unknown>) : {};
+
+  res.json({
+    sessionId,
+    status: isExpired && dbSession.status === "pending" ? "expired" : dbSession.status,
+    name: dbSession.verifiedName ?? null,
+    birthdate: dbSession.verifiedBirthdate ?? null,
+    gender: dbSession.verifiedGender ?? null,
+    verifiedAt: dbSession.verifiedAt,
+    error: (meta["error"] as string | undefined) ?? null,
+    nameMatch: meta["nameMatch"] ?? null,
+    phoneMatch: meta["phoneMatch"] ?? null,
+    birthdateMatch: meta["birthdateMatch"] ?? null,
+    genderMatch: meta["genderMatch"] ?? null,
+    profile: meta["profile"] ?? null,
+  });
+});
+
+export default router;

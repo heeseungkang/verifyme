@@ -39,7 +39,7 @@ export function Footer() {
         <div className="pt-8 border-t border-border/40 flex flex-col md:flex-row items-center justify-between text-sm text-muted-foreground">
           <p>© {new Date().getFullYear()} Verifyme.kr. All rights reserved.</p>
           <div className="flex space-x-6 mt-4 md:mt-0">
-            <a href="#" className="hover:text-foreground transition-colors">개인정보처리방침</a>
+            <a href="/privacy" className="hover:text-foreground transition-colors">개인정보처리방침</a>
             <a href="#" className="hover:text-foreground transition-colors">이용약관</a>
             <a href="#" className="hover:text-foreground transition-colors">보안정책</a>
           </div>

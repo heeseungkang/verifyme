@@ -11,6 +11,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { ShieldCheck, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { NaverLoginButton } from "@/components/naver-login-button";
+import { KakaoLoginButton } from "@/components/kakao-login-button";
 import { useEffect } from "react";
 
 const formSchema = z.object({
@@ -24,6 +25,12 @@ const NAVER_ERROR_MESSAGES: Record<string, string> = {
   server_error: "네이버 로그인 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
 };
 
+const KAKAO_ERROR_MESSAGES: Record<string, string> = {
+  email_exists: "이미 이메일/비밀번호로 가입된 계정입니다. 해당 방식으로 로그인해 주세요.",
+  invalid_state: "카카오 인증 요청이 만료되었습니다. 다시 시도해 주세요.",
+  server_error: "카카오 로그인 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
+};
+
 export default function Login() {
   const [, setLocation] = useLocation();
   const { login: setAuthToken } = useAuth();
@@ -32,17 +39,26 @@ export default function Login() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const naverError = params.get("naver_error");
-    if (naverError) {
+    const kakaoError = params.get("kakao_error");
+    if (naverError || kakaoError) {
       window.history.replaceState({}, "", window.location.pathname);
       // Toaster의 리스너 구독이 마운트 시점 effect로 등록되는데, 이 effect가
       // 형제 컴포넌트보다 먼저 실행되어 toast()가 유실될 수 있다.
       // 다음 tick으로 미뤄 Toaster 구독이 끝난 뒤 호출되도록 한다.
       setTimeout(() => {
-        toast({
-          title: "네이버 로그인 실패",
-          description: NAVER_ERROR_MESSAGES[naverError] ?? "네이버 로그인 중 오류가 발생했습니다.",
-          variant: "destructive",
-        });
+        if (naverError) {
+          toast({
+            title: "네이버 로그인 실패",
+            description: NAVER_ERROR_MESSAGES[naverError] ?? "네이버 로그인 중 오류가 발생했습니다.",
+            variant: "destructive",
+          });
+        } else if (kakaoError) {
+          toast({
+            title: "카카오 로그인 실패",
+            description: KAKAO_ERROR_MESSAGES[kakaoError] ?? "카카오 로그인 중 오류가 발생했습니다.",
+            variant: "destructive",
+          });
+        }
       }, 0);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -148,6 +164,7 @@ export default function Login() {
                 </div>
 
                 <NaverLoginButton label="네이버로 로그인" />
+                <KakaoLoginButton label="카카오로 로그인" />
               </form>
             </Form>
           </div>

@@ -11,6 +11,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { ShieldCheck, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { NaverLoginButton } from "@/components/naver-login-button";
+import { KakaoLoginButton } from "@/components/kakao-login-button";
 
 const formSchema = z.object({
   name: z.string().min(2, { message: "이름을 입력해 주세요." }),
@@ -147,6 +148,7 @@ export default function Signup() {
                 </div>
 
                 <NaverLoginButton label="네이버로 회원가입" />
+                <KakaoLoginButton label="카카오로 회원가입" />
               </form>
             </Form>
           </div>

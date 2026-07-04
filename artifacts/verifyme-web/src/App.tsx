@@ -13,6 +13,7 @@ import Dashboard from "@/pages/dashboard";
 import Admin from "@/pages/admin";
 import ForgotPassword from "@/pages/forgot-password";
 import ResetPassword from "@/pages/reset-password";
+import Privacy from "@/pages/privacy";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -69,11 +70,35 @@ function NaverLoginHandler() {
   return null;
 }
 
+/**
+ * /v1/auth/kakao/callback 이 로그인/가입 성공 시 ?kakao_token=<jwt>로
+ * /login으로 리디렉션한다. (실패 시엔 kakao_token 없이 ?kakao_error=...만 붙는데,
+ * 이는 login.tsx가 직접 처리한다.) 이 컴포넌트는 성공 케이스만 감지하여:
+ * 1. localStorage에 verifyme_token 으로 저장
+ * 2. URL 파라미터 제거 후 /dashboard 로 이동
+ */
+function KakaoLoginHandler() {
+  const [, navigate] = useLocation();
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const kakaoToken = params.get("kakao_token");
+    if (kakaoToken) {
+      localStorage.setItem("verifyme_token", kakaoToken);
+      window.history.replaceState({}, "", window.location.pathname);
+      navigate("/dashboard");
+    }
+  }, [navigate]);
+
+  return null;
+}
+
 function Router() {
   return (
     <>
       <ImpersonationHandler />
       <NaverLoginHandler />
+      <KakaoLoginHandler />
       <Switch>
         <Route path="/" component={Landing} />
         <Route path="/docs" component={Docs} />
@@ -83,6 +108,7 @@ function Router() {
         <Route path="/admin" component={Admin} />
         <Route path="/forgot-password" component={ForgotPassword} />
         <Route path="/reset-password" component={ResetPassword} />
+        <Route path="/privacy" component={Privacy} />
         <Route component={NotFound} />
       </Switch>
     </>
