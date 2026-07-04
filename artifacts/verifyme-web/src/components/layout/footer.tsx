@@ -44,6 +44,10 @@ export function Footer() {
             <a href="#" className="hover:text-foreground transition-colors">보안정책</a>
           </div>
         </div>
+        <div className="pt-6 mt-2 border-t border-border/40 text-xs text-muted-foreground leading-relaxed text-center md:text-left">
+          <p>㈜닷네임코리아 사업자등록번호 214-86-57203 · 대표 강희승 · 통신판매업신고 강남-10168호</p>
+          <p>서울 강남구 도곡로 112, 2층 · T. 060-300-2254</p>
+        </div>
       </div>
     </footer>
   );

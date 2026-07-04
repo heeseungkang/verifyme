@@ -1,10 +1,18 @@
 /**
- * 간편인증테스트 — 네이버/카카오 로그인으로 이름·휴대폰번호·생년월일을 검증하는 테스트 패널.
+ * 간편인증테스트 — 네이버 계정으로 이름·휴대폰번호·생년월일을 검증하는 테스트 패널.
  *
- * 네이버 패널:
+ * 네이버 로그인 패널 (탭: "네이버 로그인"):
  *   - 이름/휴대폰번호/생년월일(YYYYMMDD) 입력 → /v1/verify/naver/start 호출 → 네이버 로그인으로 리디렉션
  *   - 네이버가 /v1/verify/naver/callback으로 리디렉션 후 대시보드(?tab=easy-auth&naver_result=...)로 복귀
  *   - 복귀 시 /v1/verify/naver/status/:sessionId 로 최종 결과 확인
+ *   - 서비스 로그인/가입에도 쓰이는 앱(NAVER_CLIENT_ID/SECRET)의 자격증명을 재사용한다.
+ *
+ * 네이버 본인인증 패널 (탭: "네이버 본인인증"):
+ *   - 위와 동일한 흐름이지만 /v1/verify/naver-idverify/* 엔드포인트를 사용하며,
+ *     로그인용 앱과는 완전히 별도로 네이버 개발자센터에 등록한 전용 애플리케이션
+ *     (NAVER_IDVERIFY_CLIENT_ID/SECRET)의 자격증명으로 동작한다.
+ *   - 참고: https://developers.naver.com/docs/login/profile/profile.md
+ *
  * 카카오 패널: 준비 중 (다음 단계에서 구현)
  */
 
@@ -20,7 +28,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 
-type EasyAuthMethod = "naver" | "kakao";
+type EasyAuthMethod = "naver" | "naver_idverify" | "kakao";
 
 interface NaverProfileExtra {
   nickname: string | null;
@@ -68,9 +76,19 @@ function getAuthHeaders(): Record<string, string> | null {
 }
 
 // ---------------------------------------------------------------------------
-// NaverPanel
+// NaverStylePanel — "네이버 로그인" / "네이버 본인인증" 공통 UI
+// (엔드포인트 경로와 리디렉션 method 파라미터만 다르고 흐름은 동일하다)
 // ---------------------------------------------------------------------------
-function NaverPanel() {
+interface NaverStylePanelProps {
+  /** 백엔드 라우트 경로 세그먼트: "naver" 또는 "naver-idverify" */
+  apiSlug: "naver" | "naver-idverify";
+  /** 콜백이 대시보드로 돌아올 때 실어 보내는 ?method= 값 */
+  methodParam: "naver" | "naver_idverify";
+  description: string;
+  actionLabel: string;
+}
+
+function NaverStylePanel({ apiSlug, methodParam, description, actionLabel }: NaverStylePanelProps) {
   const search = useSearch();
   const [, setLocation] = useLocation();
   const [name, setName] = useState("");
@@ -83,7 +101,7 @@ function NaverPanel() {
     const params = new URLSearchParams(search);
     const method = params.get("method");
     const result = params.get("naver_result");
-    if (method !== "naver" || !result) return;
+    if (method !== methodParam || !result) return;
 
     const sessionId = params.get("sessionId");
     setLocation("/dashboard?tab=easy-auth", { replace: true });
@@ -113,7 +131,7 @@ function NaverPanel() {
       birthdate: string | null;
       verifiedAt: string | null;
       profile: NaverProfileExtra | null;
-    }>(`/api/v1/verify/naver/status/${sessionId}`, { headers })
+    }>(`/api/v1/verify/${apiSlug}/status/${sessionId}`, { headers })
       .then((data) => {
         if (data.status === "verified") {
           setPhase({
@@ -144,7 +162,7 @@ function NaverPanel() {
     setPhase({ kind: "requesting" });
     try {
       const res = await apiFetch<{ authUrl: string; sessionId: string }>(
-        "/api/v1/verify/naver/start",
+        `/api/v1/verify/${apiSlug}/start`,
         {
           method: "POST",
           headers: { ...headers, "Content-Type": "application/json" },
@@ -156,7 +174,7 @@ function NaverPanel() {
     } catch (err: unknown) {
       setPhase({ kind: "error", message: err instanceof Error ? err.message : "알 수 없는 오류" });
     }
-  }, [name, phone, birthdate]);
+  }, [apiSlug, name, phone, birthdate]);
 
   const reset = () => {
     setName("");
@@ -174,10 +192,7 @@ function NaverPanel() {
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">
-        네이버 로그인으로 이름·휴대폰번호·생년월일을 검증합니다. 검증할 정보를 입력하고 네이버 로그인을 진행하면,
-        네이버 프로필과 대조하여 일치 여부를 확인합니다.
-      </p>
+      <p className="text-sm text-muted-foreground">{description}</p>
 
       {(phase.kind === "idle" || formBusy) && (
         <div className="space-y-3 max-w-sm">
@@ -214,7 +229,7 @@ function NaverPanel() {
           </div>
           <Button onClick={() => void startVerify()} disabled={!canSubmit || formBusy} className="gap-2">
             {formBusy && <Loader2 className="h-4 w-4 animate-spin" />}
-            네이버로 인증하기
+            {actionLabel}
           </Button>
         </div>
       )}
@@ -323,6 +338,30 @@ function NaverPanel() {
   );
 }
 
+function NaverPanel() {
+  return (
+    <NaverStylePanel
+      apiSlug="naver"
+      methodParam="naver"
+      description="네이버 로그인으로 이름·휴대폰번호·생년월일을 검증합니다. 검증할 정보를 입력하고 네이버 로그인을 진행하면,
+        네이버 프로필과 대조하여 일치 여부를 확인합니다."
+      actionLabel="네이버로 인증하기"
+    />
+  );
+}
+
+function NaverIdverifyPanel() {
+  return (
+    <NaverStylePanel
+      apiSlug="naver-idverify"
+      methodParam="naver_idverify"
+      description="네이버 본인인증 전용 애플리케이션으로 이름·휴대폰번호·생년월일을 검증합니다. 로그인에 쓰이는 앱과는
+        별도로 등록된 자격증명을 사용하며, 흐름과 검증 방식은 네이버 로그인 탭과 동일합니다."
+      actionLabel="네이버 본인인증 진행하기"
+    />
+  );
+}
+
 // ---------------------------------------------------------------------------
 // KakaoPanel — placeholder (다음 단계에서 구현)
 // ---------------------------------------------------------------------------
@@ -342,6 +381,7 @@ export function EasyAuthTestSection() {
 
   const TABS: { id: EasyAuthMethod; label: string }[] = [
     { id: "naver", label: "네이버 로그인" },
+    { id: "naver_idverify", label: "네이버 본인인증" },
     { id: "kakao", label: "카카오 로그인" },
   ];
 
@@ -363,7 +403,11 @@ export function EasyAuthTestSection() {
         ))}
       </div>
 
-      <div className="pt-2">{method === "naver" ? <NaverPanel /> : <KakaoPanel />}</div>
+      <div className="pt-2">
+        {method === "naver" && <NaverPanel />}
+        {method === "naver_idverify" && <NaverIdverifyPanel />}
+        {method === "kakao" && <KakaoPanel />}
+      </div>
     </div>
   );
 }
