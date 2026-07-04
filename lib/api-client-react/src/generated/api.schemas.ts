@@ -41,6 +41,18 @@ export const UserPlan = {
   scale: 'scale',
 } as const;
 
+export interface NaverProfile {
+  nickname?: string | null;
+  /** M(남성) | F(여성) | U(미확인) */
+  gender?: string | null;
+  /** MM-DD 형식 */
+  birthday?: string | null;
+  /** YYYY 형식 */
+  birthyear?: string | null;
+  mobile?: string | null;
+  profileImage?: string | null;
+}
+
 export interface User {
   id: string;
   email: string;
@@ -49,6 +61,10 @@ export interface User {
   plan: UserPlan;
   isAdmin?: boolean;
   createdAt: string;
+  /** 네이버 로그인으로 연동된 계정인지 여부 */
+  naverLinked?: boolean;
+  /** 네이버 로그인으로 연동된 계정일 경우 제공되는 네이버 프로필 정보 */
+  naverProfile?: NaverProfile | null;
 }
 
 export interface AuthResponse {

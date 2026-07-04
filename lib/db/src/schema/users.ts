@@ -11,6 +11,13 @@ export const usersTable = pgTable("users", {
   isAdmin: boolean("is_admin").notNull().default(false),
   // 네이버 로그인으로 가입/연동된 경우 네이버 회원번호(response.id) 저장
   naverId: text("naver_id").unique(),
+  // 네이버 로그인 프로필 정보 (네이버 개발자센터 API 설정 심사용 — 로그인/재로그인 시마다 최신값으로 갱신)
+  naverNickname: text("naver_nickname"),
+  naverGender: text("naver_gender"),
+  naverBirthday: text("naver_birthday"),
+  naverBirthyear: text("naver_birthyear"),
+  naverMobile: text("naver_mobile"),
+  naverProfileImage: text("naver_profile_image"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 

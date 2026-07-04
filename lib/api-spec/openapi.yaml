@@ -760,6 +760,39 @@ components:
         createdAt:
           type: string
           format: date-time
+        naverLinked:
+          type: boolean
+          description: 네이버 로그인으로 연동된 계정인지 여부
+        naverProfile:
+          nullable: true
+          description: 네이버 로그인으로 연동된 계정일 경우 제공되는 네이버 프로필 정보
+          allOf:
+            - $ref: "#/components/schemas/NaverProfile"
+
+    NaverProfile:
+      type: object
+      properties:
+        nickname:
+          type: string
+          nullable: true
+        gender:
+          type: string
+          nullable: true
+          description: "M(남성) | F(여성) | U(미확인)"
+        birthday:
+          type: string
+          nullable: true
+          description: "MM-DD 형식"
+        birthyear:
+          type: string
+          nullable: true
+          description: "YYYY 형식"
+        mobile:
+          type: string
+          nullable: true
+        profileImage:
+          type: string
+          nullable: true
 
     AuthResponse:
       type: object

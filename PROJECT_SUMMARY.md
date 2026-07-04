@@ -1,6 +1,6 @@
 # Verifyme.kr — AI 에이전트 온보딩 요약
 
-> 최종 업데이트: 2026-07-02  
+> 최종 업데이트: 2026-07-04  
 > 이 문서는 Remix 후 새 AI 에이전트가 코드베이스 탐색 없이 바로 작업을 시작하기 위한 단일 소스입니다.  
 > 상세 인증/세션 전략: `TOKEN_STRATEGY.md` | 코드 점검 이슈: `CODE_REVIEW.md`
 
@@ -113,7 +113,7 @@
 
 | 테이블 | 역할 |
 |---|---|
-| `users` | 사용자 계정 (email, passwordHash, name, company, planId, isAdmin) |
+| `users` | 사용자 계정 (email, passwordHash, name, company, planId, isAdmin, naverId + 네이버 프로필 6종: nickname/gender/birthday/birthyear/mobile/profileImage) |
 | `api_keys` | API 키 (keyHash만 저장, prefix 16자, isActive, lastUsedAt) |
 | `billing_plans` | 플랜 정의 (starter/growth/scale, 월정액, 포함 건수, 초과 단가) |
 | `usage_logs` | 인증 요청 로그 (method, status, userId, apiKeyId) |
@@ -175,6 +175,13 @@ pending → awaiting_otp → verified
 | POST | `/v1/email/inbound` | HMAC(EMAIL_INBOUND_SECRET) | CF Worker → 서버 이메일 전달 |
 | POST | `/v1/email/inbound/resend` | HMAC | 이메일 재전달 |
 | GET | `/v1/sms-receiver.apk` | 없음 | APK 다운로드 |
+| GET | `/v1/auth/naver/start` | 없음 | 네이버 로그인/회원가입 authorize URL로 리디렉션 |
+| GET | `/v1/auth/naver/callback` | 없음(공개, 네이버가 리디렉션) | 네이버 OAuth 콜백 → 계정 생성/로그인 + 프로필(닉네임/성별/생일/출생연도/휴대폰) 저장 후 JWT 발급 |
+| POST | `/v1/verify/naver/start` | JWT | 간편인증(네이버)용 인증 세션 생성 + authorize URL 발급 |
+| GET | `/v1/verify/naver/callback` | 없음(공개, 네이버가 리디렉션) | 간편인증(네이버) OAuth 콜백 → 이름/휴대폰/생년월일 매칭 |
+| GET | `/v1/verify/naver/status/:sessionId` | JWT | 간편인증(네이버) 세션 상태 폴링 |
+| GET/POST | `/v1/id-card/*` | API Key | 신분증 진위확인/OCR (9개 엔드포인트, `routes/id-card.ts` 참고) |
+| POST/GET | `/v1/driver-license/*` | API Key | 운전면허 진위확인 (3개 엔드포인트, `routes/driver-license.ts` 참고) |
 | GET | `/admin/users` | Admin IP + Admin JWT | 사용자 목록 |
 | GET | `/admin/stats` | Admin IP + Admin JWT | 통계 |
 | GET | `/admin/sessions` | Admin IP + Admin JWT | 세션 목록 |
@@ -190,7 +197,7 @@ pending → awaiting_otp → verified
 | GET | `/admin/server-info` | Admin IP + Admin JWT | 서버 정보 |
 | GET/GET | `/api/vnc`, `/vnc` | 없음 | noVNC 디버깅 뷰어 |
 
-<!-- router-count: 14 -->
+<!-- router-count: 16 -->
 
 > **주의**: `adminRouter` 이후에 등록된 라우트는 모두 Admin IP + Admin JWT 가드를 상속한다 (→ `.agents/memory/api-router-admin-shadowing.md`).
 
@@ -494,6 +501,11 @@ pnpm --filter @workspace/api-spec run codegen
 | Email 웹훅 라우트 | `artifacts/api-server/src/routes/email.ts` |
 | 관리자 라우트 | `artifacts/api-server/src/routes/admin.ts` |
 | 인증 세션 라우트 | `artifacts/api-server/src/routes/verify.ts` |
+| 네이버 로그인/회원가입 라우트 | `artifacts/api-server/src/routes/naver-auth.ts` |
+| 네이버 간편인증(검증) 라우트 | `artifacts/api-server/src/routes/naver.ts` |
+| APK 다운로드 라우트 | `artifacts/api-server/src/routes/apk.ts` |
+| 신분증 진위확인 라우트 | `artifacts/api-server/src/routes/id-card.ts` |
+| 운전면허 진위확인 라우트 | `artifacts/api-server/src/routes/driver-license.ts` |
 
 ---
 

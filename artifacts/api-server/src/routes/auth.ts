@@ -23,6 +23,17 @@ function userToDto(user: typeof usersTable.$inferSelect) {
     plan: user.planId,
     isAdmin: user.isAdmin ?? false,
     createdAt: user.createdAt.toISOString(),
+    naverLinked: !!user.naverId,
+    naverProfile: user.naverId
+      ? {
+          nickname: user.naverNickname,
+          gender: user.naverGender,
+          birthday: user.naverBirthday,
+          birthyear: user.naverBirthyear,
+          mobile: user.naverMobile,
+          profileImage: user.naverProfileImage,
+        }
+      : null,
   };
 }
 

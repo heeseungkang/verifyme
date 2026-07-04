@@ -51,7 +51,16 @@ export const LoginResponse = zod.object({
   "company": zod.string(),
   "plan": zod.enum(['free', 'starter', 'growth', 'scale']),
   "isAdmin": zod.boolean().optional(),
-  "createdAt": zod.coerce.date()
+  "createdAt": zod.coerce.date(),
+  "naverLinked": zod.boolean().optional().describe('네이버 로그인으로 연동된 계정인지 여부'),
+  "naverProfile": zod.object({
+  "nickname": zod.string().nullish(),
+  "gender": zod.string().nullish().describe('M(남성) | F(여성) | U(미확인)'),
+  "birthday": zod.string().nullish().describe('MM-DD 형식'),
+  "birthyear": zod.string().nullish().describe('YYYY 형식'),
+  "mobile": zod.string().nullish(),
+  "profileImage": zod.string().nullish()
+}).nullish().describe('네이버 로그인으로 연동된 계정일 경우 제공되는 네이버 프로필 정보')
 })
 })
 
@@ -67,7 +76,16 @@ export const GetMeResponse = zod.object({
   "company": zod.string(),
   "plan": zod.enum(['free', 'starter', 'growth', 'scale']),
   "isAdmin": zod.boolean().optional(),
-  "createdAt": zod.coerce.date()
+  "createdAt": zod.coerce.date(),
+  "naverLinked": zod.boolean().optional().describe('네이버 로그인으로 연동된 계정인지 여부'),
+  "naverProfile": zod.object({
+  "nickname": zod.string().nullish(),
+  "gender": zod.string().nullish().describe('M(남성) | F(여성) | U(미확인)'),
+  "birthday": zod.string().nullish().describe('MM-DD 형식'),
+  "birthyear": zod.string().nullish().describe('YYYY 형식'),
+  "mobile": zod.string().nullish(),
+  "profileImage": zod.string().nullish()
+}).nullish().describe('네이버 로그인으로 연동된 계정일 경우 제공되는 네이버 프로필 정보')
 })
 
 

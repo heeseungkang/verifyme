@@ -107,6 +107,11 @@ router.get("/v1/auth/naver/callback", async (req, res) => {
         email?: string;
         name?: string;
         nickname?: string;
+        gender?: string; // "M" | "F" | "U"
+        birthday?: string; // MM-DD
+        birthyear?: string; // YYYY
+        mobile?: string;
+        profile_image?: string;
       };
     };
 
@@ -116,11 +121,26 @@ router.get("/v1/auth/naver/callback", async (req, res) => {
 
     const p = profileData.response;
     const naverId = p.id!;
+    const naverProfileFields = {
+      naverNickname: p.nickname ?? null,
+      naverGender: p.gender ?? null,
+      naverBirthday: p.birthday ?? null,
+      naverBirthyear: p.birthyear ?? null,
+      naverMobile: p.mobile ?? null,
+      naverProfileImage: p.profile_image ?? null,
+    };
 
-    // 1) 이미 네이버로 연동된 계정이 있으면 그대로 로그인
+    // 1) 이미 네이버로 연동된 계정이 있으면 그대로 로그인 (프로필은 매번 최신값으로 갱신)
     let [user] = await db.select().from(usersTable).where(eq(usersTable.naverId, naverId)).limit(1);
 
-    if (!user) {
+    if (user) {
+      const [updated] = await db
+        .update(usersTable)
+        .set(naverProfileFields)
+        .where(eq(usersTable.id, user.id))
+        .returning();
+      user = updated;
+    } else {
       // 2) 같은 이메일의 기존(이메일/비번) 계정이 있으면 자동 연동하지 않고 안내만 한다
       //    (네이버 측 이메일 검증 여부를 신뢰할 수 없어 계정 탈취 방지 차원에서 자동 연동 금지)
       if (p.email) {
@@ -146,6 +166,7 @@ router.get("/v1/auth/naver/callback", async (req, res) => {
           company: "",
           planId: "starter",
           naverId,
+          ...naverProfileFields,
         })
         .returning();
       user = created;

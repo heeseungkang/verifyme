@@ -221,6 +221,58 @@ export default function Dashboard() {
 
             {activeTab === "overview" && (
               <>
+                {user?.naverLinked && user.naverProfile && (
+                  <Card className="border-[#03C75A]/30">
+                    <CardHeader>
+                      <CardTitle className="flex items-center gap-2">
+                        <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-[#03C75A] text-[11px] font-bold text-white">
+                          N
+                        </span>
+                        네이버 계정 정보
+                      </CardTitle>
+                      <CardDescription>네이버 로그인으로 연동되어 제공받은 회원 정보입니다.</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                        <div>
+                          <dt className="text-xs text-muted-foreground">회원이름</dt>
+                          <dd className="font-medium">{user.name || "-"}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-xs text-muted-foreground">닉네임</dt>
+                          <dd className="font-medium">{user.naverProfile.nickname || "-"}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-xs text-muted-foreground">성별</dt>
+                          <dd className="font-medium">
+                            {user.naverProfile.gender === "M"
+                              ? "남성"
+                              : user.naverProfile.gender === "F"
+                                ? "여성"
+                                : "-"}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-xs text-muted-foreground">생일</dt>
+                          <dd className="font-medium">{user.naverProfile.birthday || "-"}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-xs text-muted-foreground">출생연도</dt>
+                          <dd className="font-medium">{user.naverProfile.birthyear || "-"}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-xs text-muted-foreground">휴대전화번호</dt>
+                          <dd className="font-medium">{user.naverProfile.mobile || "-"}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-xs text-muted-foreground">이메일 주소</dt>
+                          <dd className="font-medium">{user.email || "-"}</dd>
+                        </div>
+                      </dl>
+                    </CardContent>
+                  </Card>
+                )}
+
                 <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
                   <Card>
                     <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
