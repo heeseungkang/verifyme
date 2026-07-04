@@ -1797,10 +1797,10 @@ function IdCardTestPanel({
   getAuthHeaders: () => Record<string, string> | null;
   isAdmin: boolean;
 }) {
-  const [name, setName]           = useState("");
-  const [rrnFront, setRrnFront]   = useState("");
+  const [name, setName]           = useState("김민수");
+  const [rrnFront, setRrnFront]   = useState("850101");
   const [rrnBack, setRrnBack]     = useState("");
-  const [issueDate, setIssueDate] = useState("");
+  const [issueDate, setIssueDate] = useState("20151201");
   const [phase, setPhase]         = useState<IdCardPhase>({ kind: "idle" });
   const [shot, setShot]           = useState<{ image: string | null; step: string | null; done: boolean }>({ image: null, step: null, done: false });
   const pollRef    = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -2166,7 +2166,7 @@ function IdCardTestPanel({
             <div className="space-y-1.5">
               <p className="text-xs font-medium text-muted-foreground">발급일자 (YYYYMMDD)</p>
               <Input
-                placeholder="20090409"
+                placeholder="20151201"
                 value={issueDate}
                 onChange={(e) => setIssueDate(e.target.value.replace(/\D/g, "").slice(0, 8))}
                 maxLength={8}
@@ -2180,7 +2180,7 @@ function IdCardTestPanel({
             <p className="text-xs font-medium text-muted-foreground">주민등록번호</p>
             <div className="flex items-center gap-2">
               <Input
-                placeholder="760201"
+                placeholder="850101"
                 value={rrnFront}
                 onChange={(e) => setRrnFront(e.target.value.replace(/\D/g, "").slice(0, 6))}
                 maxLength={6}
@@ -2318,11 +2318,11 @@ function DriverLicenseTestPanel({
 }: {
   getAuthHeaders: () => Record<string, string> | null;
 }) {
-  const [name, setName]                   = useState("");
-  const [rrnFront, setRrnFront]           = useState("");
+  const [name, setName]                   = useState("이영희");
+  const [rrnFront, setRrnFront]           = useState("920305");
   const [rrnBack, setRrnBack]             = useState("");
-  const [licenseNumber, setLicenseNumber] = useState("");
-  const [serialNumber, setSerialNumber]   = useState("");
+  const [licenseNumber, setLicenseNumber] = useState("12-22-02234001-90");
+  const [serialNumber, setSerialNumber]   = useState("B7A3C2");
   const [phase, setPhase]                 = useState<DriverLicensePhase>({ kind: "idle" });
   const [shot, setShot]                   = useState<{ image: string | null; step: string | null; done: boolean }>({
     image: null, step: null, done: false,
@@ -2458,7 +2458,7 @@ function DriverLicenseTestPanel({
             <div className="space-y-1.5">
               <p className="text-xs font-medium text-muted-foreground">운전면허번호</p>
               <Input
-                placeholder="11-05-06204941"
+                placeholder="12-22-02234001-90"
                 value={licenseNumber}
                 onChange={(e) => setLicenseNumber(e.target.value)}
                 maxLength={20}
@@ -2473,7 +2473,7 @@ function DriverLicenseTestPanel({
             <p className="text-xs font-medium text-muted-foreground">주민등록번호 (생년월일 = 앞 6자리)</p>
             <div className="flex items-center gap-2">
               <Input
-                placeholder="760201"
+                placeholder="920305"
                 value={rrnFront}
                 onChange={(e) => setRrnFront(e.target.value.replace(/\D/g, "").slice(0, 6))}
                 maxLength={6}
@@ -2482,7 +2482,7 @@ function DriverLicenseTestPanel({
               />
               <span className="text-muted-foreground font-bold shrink-0">―</span>
               <Input
-                placeholder="1●●●●●●"
+                placeholder="2●●●●●●"
                 value={rrnBack}
                 onChange={(e) => setRrnBack(e.target.value.replace(/\D/g, "").slice(0, 7))}
                 maxLength={7}
@@ -2497,7 +2497,7 @@ function DriverLicenseTestPanel({
           <div className="space-y-1.5">
             <p className="text-xs font-medium text-muted-foreground">암호일련번호</p>
             <Input
-              placeholder="2GF988"
+              placeholder="B7A3C2"
               value={serialNumber}
               onChange={(e) => setSerialNumber(e.target.value.toUpperCase().slice(0, 10))}
               maxLength={10}
