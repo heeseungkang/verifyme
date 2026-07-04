@@ -1,8 +1,8 @@
 /**
- * 간편인증테스트 — 네이버 계정으로 이름·휴대폰번호·생년월일을 검증하는 테스트 패널.
+ * 간편인증테스트 — 네이버 계정으로 이름·휴대폰번호·생년월일·성별을 검증하는 테스트 패널.
  *
  * 네이버 로그인 패널 (탭: "네이버 로그인"):
- *   - 이름/휴대폰번호/생년월일(YYYYMMDD) 입력 → /v1/verify/naver/start 호출 → 네이버 로그인으로 리디렉션
+ *   - 이름/휴대폰번호/생년월일(YYYYMMDD)/성별 입력 → /v1/verify/naver/start 호출 → 네이버 로그인으로 리디렉션
  *   - 네이버가 /v1/verify/naver/callback으로 리디렉션 후 대시보드(?tab=easy-auth&naver_result=...)로 복귀
  *   - 복귀 시 /v1/verify/naver/status/:sessionId 로 최종 결과 확인
  *   - 서비스 로그인/가입에도 쓰이는 앱(NAVER_CLIENT_ID/SECRET)의 자격증명을 재사용한다.
@@ -10,9 +10,9 @@
  * 네이버 본인인증 패널 (탭: "네이버 본인인증"):
  *   - /v1/verify/naver-idverify/* 엔드포인트를 사용하는 2단계 체인 플로우.
  *     1단계: 로그인용 앱과 별도로 등록된 "네이버 인증서" 전용 앱(NAVER_IDVERIFY_CLIENT_ID/SECRET)으로
- *            인증서 기반 본인확인을 진행한다 (이 앱은 이름/휴대폰/생년월일 프로필 조회 권한이 없음).
+ *            인증서 기반 본인확인을 진행한다 (이 앱은 이름/휴대폰/생년월일/성별 프로필 조회 권한이 없음).
  *     2단계: 1단계 성공 시 곧바로 네이버 로그인 앱(NAVER_CLIENT_ID/SECRET)으로 다시 리디렉션되어
- *            이름·휴대폰번호·생년월일을 조회하고 대조한다.
+ *            이름·휴대폰번호·생년월일·성별을 조회하고 대조한다.
  *   - 사용자에게는 네이버 화면이 연속으로 두 번(인증서 인증 → 로그인 동의) 표시된다.
  *   - 참고: https://developers.naver.com/docs/login/profile/profile.md
  *
@@ -47,6 +47,13 @@ function formatGender(gender: string | null): string | null {
   return null;
 }
 
+/** verification_sessions.verified_gender 컬럼 값("male"/"female"/"unknown")을 화면 표기로 변환 */
+function formatVerifiedGender(gender: string | null): string | null {
+  if (gender === "male") return "남성";
+  if (gender === "female") return "여성";
+  return null;
+}
+
 type NaverPhase =
   | { kind: "idle" }
   | { kind: "requesting" }
@@ -56,6 +63,7 @@ type NaverPhase =
       kind: "verified";
       name: string;
       birthdate: string;
+      gender: string | null;
       verifiedAt: string;
       profile: NaverProfileExtra | null;
     }
@@ -97,6 +105,7 @@ function NaverStylePanel({ apiSlug, methodParam, description, actionLabel }: Nav
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [birthdate, setBirthdate] = useState("");
+  const [gender, setGender] = useState<"M" | "F" | "">("");
   const [phase, setPhase] = useState<NaverPhase>({ kind: "idle" });
 
   // 네이버 로그인에서 복귀했을 때 결과를 확인한다.
@@ -132,6 +141,7 @@ function NaverStylePanel({ apiSlug, methodParam, description, actionLabel }: Nav
       status: string;
       name: string | null;
       birthdate: string | null;
+      gender: string | null;
       verifiedAt: string | null;
       profile: NaverProfileExtra | null;
     }>(`/api/v1/verify/${apiSlug}/status/${sessionId}`, { headers })
@@ -141,6 +151,7 @@ function NaverStylePanel({ apiSlug, methodParam, description, actionLabel }: Nav
             kind: "verified",
             name: data.name ?? "",
             birthdate: data.birthdate ?? "",
+            gender: data.gender ?? null,
             verifiedAt: data.verifiedAt ?? new Date().toISOString(),
             profile: data.profile ?? null,
           });
@@ -169,7 +180,7 @@ function NaverStylePanel({ apiSlug, methodParam, description, actionLabel }: Nav
         {
           method: "POST",
           headers: { ...headers, "Content-Type": "application/json" },
-          body: JSON.stringify({ name, phone, birthdate }),
+          body: JSON.stringify({ name, phone, birthdate, gender }),
         },
       );
       setPhase({ kind: "redirecting" });
@@ -177,19 +188,21 @@ function NaverStylePanel({ apiSlug, methodParam, description, actionLabel }: Nav
     } catch (err: unknown) {
       setPhase({ kind: "error", message: err instanceof Error ? err.message : "알 수 없는 오류" });
     }
-  }, [apiSlug, name, phone, birthdate]);
+  }, [apiSlug, name, phone, birthdate, gender]);
 
   const reset = () => {
     setName("");
     setPhone("");
     setBirthdate("");
+    setGender("");
     setPhase({ kind: "idle" });
   };
 
   const canSubmit =
     name.trim().length > 0 &&
     phone.replace(/\D/g, "").length >= 10 &&
-    /^\d{8}$/.test(birthdate);
+    /^\d{8}$/.test(birthdate) &&
+    (gender === "M" || gender === "F");
 
   const formBusy = phase.kind === "requesting" || phase.kind === "redirecting";
 
@@ -230,6 +243,35 @@ function NaverStylePanel({ apiSlug, methodParam, description, actionLabel }: Nav
               className="font-mono"
             />
           </div>
+          <div className="space-y-1.5">
+            <label className="text-sm font-medium">성별</label>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setGender("M")}
+                disabled={formBusy}
+                className={`flex-1 rounded-md border px-3 py-2 text-sm font-medium transition-colors ${
+                  gender === "M"
+                    ? "border-primary bg-primary/10 text-primary"
+                    : "border-border text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                남성
+              </button>
+              <button
+                type="button"
+                onClick={() => setGender("F")}
+                disabled={formBusy}
+                className={`flex-1 rounded-md border px-3 py-2 text-sm font-medium transition-colors ${
+                  gender === "F"
+                    ? "border-primary bg-primary/10 text-primary"
+                    : "border-border text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                여성
+              </button>
+            </div>
+          </div>
           <Button onClick={() => void startVerify()} disabled={!canSubmit || formBusy} className="gap-2">
             {formBusy && <Loader2 className="h-4 w-4 animate-spin" />}
             {actionLabel}
@@ -259,6 +301,12 @@ function NaverStylePanel({ apiSlug, methodParam, description, actionLabel }: Nav
               <span className="text-muted-foreground">생년월일:</span>{" "}
               <span className="font-mono font-medium">{phase.birthdate}</span>
             </p>
+            {formatVerifiedGender(phase.gender) && (
+              <p>
+                <span className="text-muted-foreground">성별:</span>{" "}
+                <span className="font-medium">{formatVerifiedGender(phase.gender)}</span>
+              </p>
+            )}
             <p>
               <span className="text-muted-foreground">인증 시각:</span>{" "}
               <span className="font-mono">{new Date(phase.verifiedAt).toLocaleTimeString("ko-KR")}</span>
@@ -304,7 +352,7 @@ function NaverStylePanel({ apiSlug, methodParam, description, actionLabel }: Nav
             <span className="font-medium text-destructive">인증 실패</span>
           </div>
           <p className="text-sm text-muted-foreground">
-            네이버 프로필의 이름·휴대폰번호·생년월일 중 일부가 입력한 정보와 일치하지 않습니다.
+            네이버 프로필의 이름·휴대폰번호·생년월일·성별 중 일부가 입력한 정보와 일치하지 않습니다.
           </p>
           <Button variant="outline" size="sm" onClick={reset} className="gap-1.5">
             <RefreshCw className="h-3.5 w-3.5" />다시 시도
@@ -346,7 +394,7 @@ function NaverPanel() {
     <NaverStylePanel
       apiSlug="naver"
       methodParam="naver"
-      description="네이버 로그인으로 이름·휴대폰번호·생년월일을 검증합니다. 검증할 정보를 입력하고 네이버 로그인을 진행하면,
+      description="네이버 로그인으로 이름·휴대폰번호·생년월일·성별을 검증합니다. 검증할 정보를 입력하고 네이버 로그인을 진행하면,
         네이버 프로필과 대조하여 일치 여부를 확인합니다."
       actionLabel="네이버로 인증하기"
     />
@@ -358,7 +406,7 @@ function NaverIdverifyPanel() {
     <NaverStylePanel
       apiSlug="naver-idverify"
       methodParam="naver_idverify"
-      description="네이버 인증서로 강화된 본인확인을 진행한 뒤, 네이버 로그인 앱으로 이름·휴대폰번호·생년월일을
+      description="네이버 인증서로 강화된 본인확인을 진행한 뒤, 네이버 로그인 앱으로 이름·휴대폰번호·생년월일·성별을
         조회해 검증합니다. 인증서 인증 → 로그인 동의, 네이버 화면이 순서대로 두 번 표시됩니다."
       actionLabel="네이버 본인인증 진행하기"
     />

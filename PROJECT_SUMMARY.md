@@ -178,11 +178,11 @@ pending → awaiting_otp → verified
 | GET | `/v1/auth/naver/start` | 없음 | 네이버 로그인/회원가입 authorize URL로 리디렉션 |
 | GET | `/v1/auth/naver/callback` | 없음(공개, 네이버가 리디렉션) | 네이버 OAuth 콜백 → 계정 생성/로그인 + 프로필(닉네임/성별/생일/출생연도/휴대폰) 저장 후 JWT 발급 |
 | POST | `/v1/verify/naver/start` | JWT | 간편인증(네이버)용 인증 세션 생성 + authorize URL 발급 |
-| GET | `/v1/verify/naver/callback` | 없음(공개, 네이버가 리디렉션) | 간편인증(네이버) OAuth 콜백 → 이름/휴대폰/생년월일 매칭 |
+| GET | `/v1/verify/naver/callback` | 없음(공개, 네이버가 리디렉션) | 간편인증(네이버) OAuth 콜백 → 이름/휴대폰/생년월일/성별 매칭 |
 | GET | `/v1/verify/naver/status/:sessionId` | JWT | 간편인증(네이버) 세션 상태 폴링 |
 | POST | `/v1/verify/naver-idverify/start` | JWT | 네이버 본인인증 세션 생성 + 1단계(인증서 전용 앱, `NAVER_IDVERIFY_CLIENT_ID/SECRET`) authorize URL 발급 |
 | GET | `/v1/verify/naver-idverify/callback` | 없음(공개, 네이버가 리디렉션) | 1단계 콜백(인증서 본인확인만 수행, 프로필 조회 불가) → 2단계 authorize로 재리디렉션 |
-| GET | `/v1/verify/naver-idverify/profile-callback` | 없음(공개, 네이버가 리디렉션) | 2단계 콜백(로그인 앱, `NAVER_CLIENT_ID/SECRET`) → 이름/휴대폰/생년월일 조회 및 매칭 |
+| GET | `/v1/verify/naver-idverify/profile-callback` | 없음(공개, 네이버가 리디렉션) | 2단계 콜백(로그인 앱, `NAVER_CLIENT_ID/SECRET`) → 이름/휴대폰/생년월일/성별 조회 및 매칭 |
 | GET | `/v1/verify/naver-idverify/status/:sessionId` | JWT | 네이버 본인인증 세션 상태 폴링 |
 | GET/POST | `/v1/id-card/*` | API Key | 신분증 진위확인/OCR (9개 엔드포인트, `routes/id-card.ts` 참고) |
 | POST/GET | `/v1/driver-license/*` | API Key | 운전면허 진위확인 (3개 엔드포인트, `routes/driver-license.ts` 참고) |

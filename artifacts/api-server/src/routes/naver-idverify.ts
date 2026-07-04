@@ -49,7 +49,16 @@ const StartBody = z.object({
   phone: z.string().min(10).max(11),
   /** YYYYMMDD (8자리) */
   birthdate: z.string().regex(/^\d{8}$/),
+  /** 네이버 프로필 gender 필드 표기와 동일: "M" | "F" */
+  gender: z.enum(["M", "F"]),
 });
+
+/** 네이버 프로필의 "M"/"F"/"U" 표기를 verification_sessions.verified_gender 컬럼 값으로 변환 */
+function normalizeGender(naverGender: string | undefined): "male" | "female" | "unknown" {
+  if (naverGender === "M") return "male";
+  if (naverGender === "F") return "female";
+  return "unknown";
+}
 
 function getIdverifyCallbackUrl(req: Request): string {
   const prefix = req.originalUrl.startsWith("/api/") ? "/api" : "";
@@ -70,6 +79,7 @@ type SessionMeta = {
   state2?: string;
   expectedName?: string;
   expectedBirthdate?: string;
+  expectedGender?: string;
   idverifyVerified?: boolean;
   [key: string]: unknown;
 };
@@ -115,7 +125,7 @@ router.post("/v1/verify/naver-idverify/start", requireJwt, async (req: AuthReque
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid request" });
     return;
   }
-  const { name, phone, birthdate } = parsed.data;
+  const { name, phone, birthdate, gender } = parsed.data;
 
   const sessionId = crypto.randomUUID();
   const state = crypto.randomBytes(16).toString("hex");
@@ -132,6 +142,7 @@ router.post("/v1/verify/naver-idverify/start", requireJwt, async (req: AuthReque
       state,
       expectedName: name,
       expectedBirthdate: birthdate,
+      expectedGender: gender,
     } satisfies SessionMeta),
     expiresAt,
   });
@@ -317,7 +328,8 @@ router.get("/v1/verify/naver-idverify/profile-callback", async (req, res) => {
     const nameMatch = !!p.name && p.name.trim() === (meta.expectedName ?? "").trim();
     const phoneMatch = naverPhone === dbSession.phone;
     const birthdateMatch = naverBirthdate === (meta.expectedBirthdate ?? "");
-    const verified = nameMatch && phoneMatch && birthdateMatch;
+    const genderMatch = !!p.gender && p.gender === (meta.expectedGender ?? "");
+    const verified = nameMatch && phoneMatch && birthdateMatch && genderMatch;
 
     await db
       .update(verificationSessionsTable)
@@ -326,11 +338,13 @@ router.get("/v1/verify/naver-idverify/profile-callback", async (req, res) => {
         verifiedAt: verified ? new Date() : undefined,
         verifiedName: p.name ?? null,
         verifiedBirthdate: naverBirthdate || null,
+        verifiedGender: normalizeGender(p.gender),
         metadata: JSON.stringify({
           ...meta,
           nameMatch,
           phoneMatch,
           birthdateMatch,
+          genderMatch,
           error: verified ? undefined : "MISMATCH",
           profile: {
             nickname: p.nickname ?? null,
@@ -391,11 +405,13 @@ router.get("/v1/verify/naver-idverify/status/:sessionId", requireJwt, async (req
     status: isExpired && dbSession.status === "pending" ? "expired" : dbSession.status,
     name: dbSession.verifiedName ?? null,
     birthdate: dbSession.verifiedBirthdate ?? null,
+    gender: dbSession.verifiedGender ?? null,
     verifiedAt: dbSession.verifiedAt,
     error: (meta["error"] as string | undefined) ?? null,
     nameMatch: meta["nameMatch"] ?? null,
     phoneMatch: meta["phoneMatch"] ?? null,
     birthdateMatch: meta["birthdateMatch"] ?? null,
+    genderMatch: meta["genderMatch"] ?? null,
     profile: meta["profile"] ?? null,
   });
 });
