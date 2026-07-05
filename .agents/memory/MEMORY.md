@@ -27,3 +27,4 @@
 - [code_execution sandbox Node quirks](code-execution-sandbox-node-quirks.md) — process.env/bare hoisted-package imports don't work there; find real `.pnpm` path for ad-hoc scripts, prefer real UI login over hand-crafted JWTs for e2e checks.
 - [네이버 프로필 필드는 앱 단위 스코프](naver-idverify-profile-scope.md) — 이름/휴대폰/생년은 그 code를 발급한 앱의 콘솔 설정에만 종속; 다른 앱 자격증명으론 못 받음, 2단계 OAuth 체인 필요.
 - [OAuth 기능은 verify.me.kr(운영)에서 테스트](oauth-testing-needs-prod-domain.md) — 콜백 URL이 운영 도메인 전용이고, 퍼블리시 전 운영 도메인은 구버전 서빙; dev에선 폼/API콜만, 실제 리디렉션은 배포 후.
+- [토스 로그인(앱인토스) 구조·차단요소](toss-login-appintoss.md) — 카카오/네이버와 달리 미니앱 전용+mTLS 인증서+이메일 복호화키 필요; 카카오/네이버식 웹 리다이렉트 버튼으로는 동작 안 함.
