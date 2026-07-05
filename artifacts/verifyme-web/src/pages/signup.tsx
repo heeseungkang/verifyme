@@ -68,7 +68,7 @@ export default function Signup() {
         <div className="w-full max-w-md space-y-8">
           <div className="text-center">
             <ShieldCheck className="mx-auto h-12 w-12 text-primary" />
-            <h2 className="mt-6 text-3xl font-extrabold text-foreground">계정 만들기</h2>
+            <h2 className="mt-6 text-3xl font-extrabold text-foreground">회원가입</h2>
             <p className="mt-2 text-sm text-muted-foreground">
               이미 계정이 있으신가요?{" "}
               <Link href="/login" className="font-medium text-primary hover:text-primary/80">
@@ -193,7 +193,7 @@ export default function Signup() {
                   data-testid="button-submit-signup"
                 >
                   {signupMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                  계정 만들기
+                  회원 가입
                 </Button>
 
                 <div className="relative py-2">
