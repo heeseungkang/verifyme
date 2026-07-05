@@ -66,6 +66,8 @@ export default function Dashboard() {
   const overviewDateFrom = new Date(Date.now() - 29 * 86400000).toISOString().split("T")[0];
 
   const { data: user, isLoading: userLoading } = useGetMe();
+  const isTestUser = user?.email === "daniel@dotname.co.kr";
+  const effectiveTab = (activeTab === "verify" || activeTab === "easy-auth") && !isTestUser ? "overview" : activeTab;
   const { data: apiKeys, isLoading: keysLoading } = useListApiKeys();
   const { data: overviewData, isLoading: overviewLoading } = useListVerificationHistory({
     dateFrom: `${overviewDateFrom}T00:00:00.000Z`,
@@ -180,18 +182,22 @@ export default function Dashboard() {
             >
               <Key className="h-4 w-4" /> API 키
             </button>
-            <button
-              onClick={() => setActiveTab("verify")}
-              className={`flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${activeTab === "verify" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground hover:text-foreground"}`}
-            >
-              <FlaskConical className="h-4 w-4" /> 인증 테스트
-            </button>
-            <button
-              onClick={() => setActiveTab("easy-auth")}
-              className={`flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${activeTab === "easy-auth" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground hover:text-foreground"}`}
-            >
-              <UserIcon className="h-4 w-4" /> 간편인증테스트
-            </button>
+            {isTestUser && (
+              <button
+                onClick={() => setActiveTab("verify")}
+                className={`flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${activeTab === "verify" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground hover:text-foreground"}`}
+              >
+                <FlaskConical className="h-4 w-4" /> 인증 테스트
+              </button>
+            )}
+            {isTestUser && (
+              <button
+                onClick={() => setActiveTab("easy-auth")}
+                className={`flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${activeTab === "easy-auth" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground hover:text-foreground"}`}
+              >
+                <UserIcon className="h-4 w-4" /> 간편인증테스트
+              </button>
+            )}
             <button
               onClick={() => setActiveTab("history")}
               className={`flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${activeTab === "history" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground hover:text-foreground"}`}
@@ -476,7 +482,7 @@ export default function Dashboard() {
               </div>
             )}
 
-            {activeTab === "verify" && (
+            {effectiveTab === "verify" && (
               <Card>
                 <CardHeader>
                   <CardTitle>인증 방식 테스트</CardTitle>
@@ -490,7 +496,7 @@ export default function Dashboard() {
               </Card>
             )}
 
-            {activeTab === "easy-auth" && (
+            {effectiveTab === "easy-auth" && (
               <Card>
                 <CardHeader>
                   <CardTitle>간편인증테스트</CardTitle>
