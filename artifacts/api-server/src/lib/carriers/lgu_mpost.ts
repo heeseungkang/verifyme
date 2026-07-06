@@ -84,7 +84,7 @@ export const lguMpostAutomation: CarrierAutomation = {
 
     const { page, context } = await browserPool.newPage();
     hooks?.onPage?.(page);
-    hooks?.setStep?.("mpost.uplus.co.kr 접속 중");
+    hooks?.setStep?.("LG U+ 인증 진행중");
 
     // ── 다이얼로그 메시지 캡처 ─────────────────────────────────────────
     let dialogMsg = "";
