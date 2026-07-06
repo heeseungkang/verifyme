@@ -146,6 +146,7 @@ type UPhase =
   | { kind: "redirecting" }
   | { kind: "checking" }
   | { kind: "waiting_push"; sessionId: string; expiresAt: string }
+  | { kind: "waiting_popup"; sessionId: string; expiresAt: string; slug: "naver" | "kakao" }
   | { kind: "sms_polling"; sessionId: string; expiresAt: Date; otp: string; targetPhone: string }
   | { kind: "email_polling"; sessionId: string; expiresAt: Date; code: string; targetEmail: string; lastError?: string | null }
   | { kind: "verified_profile"; name: string; birthdate: string; gender: string | null; verifiedAt: string; nameSkipped?: boolean }
@@ -205,6 +206,8 @@ export function UnifiedVerifySection() {
 
   const { data: user } = useGetMe();
   const isAdmin = user?.isAdmin ?? false;
+  // 네이버/카카오 "팝업 창" 로그인 흐름은 아직 테스트 계정에만 노출한다.
+  const isTestUser = user?.email === "daniel@dotname.co.kr";
 
   const [open, setOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string>("naver");
@@ -229,6 +232,14 @@ export function UnifiedVerifySection() {
     if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
   }, []);
   useEffect(() => () => stopPoll(), [stopPoll]);
+
+  // 네이버/카카오 팝업 창 로그인 흐름에서 열어둔 팝업 참조 (완료 시 강제로 닫기 위함)
+  const popupRef = useRef<Window | null>(null);
+  const closePopup = useCallback(() => {
+    try { popupRef.current?.close(); } catch { /* cross-origin이어도 close()는 허용됨 */ }
+    popupRef.current = null;
+  }, []);
+  useEffect(() => () => closePopup(), [closePopup]);
 
   const method = METHODS.find((m) => m.id === selectedId)!;
   const isCarrier = method.kind === "carrier";
@@ -260,6 +271,7 @@ export function UnifiedVerifySection() {
   const selectMethod = (id: string) => {
     if (id === selectedId) return;
     stopPoll();
+    closePopup();
     carrierFlow.reset();
     setUPhase({ kind: "idle" });
     setSelectedId(id);
@@ -369,6 +381,56 @@ export function UnifiedVerifySection() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uPhase.kind === "waiting_push" ? uPhase.sessionId : null]);
 
+  // 네이버/카카오 팝업 창 로그인 폴링 (waiting_popup) ---------------------------
+  useEffect(() => {
+    if (uPhase.kind !== "waiting_popup") return;
+    const { sessionId, expiresAt, slug } = uPhase;
+    const headers = jwtHeaders();
+    if (!headers) { setUPhase({ kind: "error", message: "로그인이 필요합니다." }); return; }
+
+    let cancelled = false;
+    const tick = async () => {
+      if (cancelled) return;
+      if (new Date() > new Date(expiresAt)) { closePopup(); setUPhase({ kind: "expired" }); return; }
+      try {
+        const data = await apiFetch<{
+          status: string;
+          name: string | null;
+          birthdate: string | null;
+          gender: string | null;
+          verifiedAt: string | null;
+          nameSkipped?: boolean | null;
+        }>(`/api/v1/verify/${slug}/status/${sessionId}`, { headers });
+        if (cancelled) return;
+        if (data.status === "verified") {
+          closePopup();
+          setUPhase({
+            kind: "verified_profile",
+            name: data.name ?? "",
+            birthdate: data.birthdate ?? "",
+            gender: data.gender ?? null,
+            verifiedAt: data.verifiedAt ?? new Date().toISOString(),
+            nameSkipped: !!data.nameSkipped,
+          });
+          return;
+        }
+        if (data.status === "expired") { closePopup(); setUPhase({ kind: "expired" }); return; }
+        if (data.status === "failed") { closePopup(); setUPhase({ kind: "mismatch" }); return; }
+        // 아직 pending — 사용자가 결과 없이 팝업을 직접 닫았는지 확인한다.
+        if (popupRef.current && popupRef.current.closed) {
+          popupRef.current = null;
+          setUPhase({ kind: "cancelled" });
+        }
+      } catch {
+        /* 일시적 네트워크 오류 — 계속 폴링 */
+      }
+    };
+    void tick();
+    const interval = setInterval(() => void tick(), 2000);
+    return () => { cancelled = true; clearInterval(interval); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uPhase.kind === "waiting_popup" ? uPhase.sessionId : null]);
+
   // 플로우 시작 ----------------------------------------------------------------
   const startSms = useCallback(async () => {
     const headers = apiKeyHeaders();
@@ -443,25 +505,37 @@ export function UnifiedVerifySection() {
     }
   }, [phone, emailCarrier, apiKeyHeaders, stopPoll]);
 
-  const startNaverKakao = useCallback(async (slug: "naver" | "kakao") => {
+  const startNaverKakao = useCallback(async (slug: "naver" | "kakao", popupWin?: Window | null) => {
     const headers = jwtHeaders();
-    if (!headers) { setUPhase({ kind: "error", message: "로그인이 필요합니다." }); return; }
+    if (!headers) {
+      try { popupWin?.close(); } catch { /* noop */ }
+      setUPhase({ kind: "error", message: "로그인이 필요합니다." });
+      return;
+    }
+    const usePopup = !!popupWin && !popupWin.closed;
+    if (usePopup) popupRef.current = popupWin!;
     setUPhase({ kind: "requesting" });
     try {
-      const res = await apiFetch<{ authUrl: string; sessionId: string }>(
+      const res = await apiFetch<{ authUrl: string; sessionId: string; expiresAt: string }>(
         `/api/v1/verify/${slug}/start`,
         {
           method: "POST",
           headers: { ...headers, "Content-Type": "application/json" },
-          body: JSON.stringify({ name, phone, birthdate, gender, returnTab: "unified" }),
+          body: JSON.stringify({ name, phone, birthdate, gender, returnTab: "unified", popup: usePopup }),
         },
       );
-      setUPhase({ kind: "redirecting" });
-      window.location.href = res.authUrl;
+      if (usePopup) {
+        popupWin!.location.href = res.authUrl;
+        setUPhase({ kind: "waiting_popup", sessionId: res.sessionId, expiresAt: res.expiresAt, slug });
+      } else {
+        setUPhase({ kind: "redirecting" });
+        window.location.href = res.authUrl;
+      }
     } catch (err: unknown) {
+      closePopup();
       setUPhase({ kind: "error", message: err instanceof Error ? err.message : "알 수 없는 오류" });
     }
-  }, [name, phone, birthdate, gender, jwtHeaders]);
+  }, [name, phone, birthdate, gender, jwtHeaders, closePopup]);
 
   const startIdverify = useCallback(async () => {
     const headers = jwtHeaders();
@@ -512,12 +586,23 @@ export function UnifiedVerifySection() {
       case "sms": void startSms(); break;
       case "email": void startEmail(); break;
       case "poll": void startIdverify(); break;
-      case "redirect": void startNaverKakao(method.apiSlug as "naver" | "kakao"); break;
+      case "redirect": {
+        const slug = method.apiSlug as "naver" | "kakao";
+        if (isTestUser) {
+          // 팝업 차단을 피하려면 window.open()을 클릭 핸들러 안에서 동기적으로 호출해야 한다.
+          const popupWin = window.open("about:blank", "verifyme_oauth_popup", "width=480,height=640");
+          void startNaverKakao(slug, popupWin);
+        } else {
+          void startNaverKakao(slug, null);
+        }
+        break;
+      }
     }
   };
 
   const resetFlow = () => {
     stopPoll();
+    closePopup();
     carrierFlow.reset();
     setUPhase({ kind: "idle" });
   };
@@ -825,6 +910,20 @@ function GenericResult({ phase, onReset }: { phase: UPhase; onReset: () => void 
         </div>
         <p className="text-xs text-muted-foreground">
           네이버앱에 전송된 인증 요청을 인증서로 완료하면 자동으로 결과가 표시됩니다.
+        </p>
+      </div>
+    );
+  }
+  if (phase.kind === "waiting_popup") {
+    return (
+      <div className="space-y-2 rounded-lg border border-primary/30 bg-primary/5 p-4">
+        <div className="flex items-center gap-2 text-sm font-medium text-primary">
+          <Loader2 className="h-4 w-4 animate-spin" /> 팝업 창에서 로그인을 완료해주세요
+          <Countdown expiresAt={new Date(phase.expiresAt)} />
+        </div>
+        <p className="text-xs text-muted-foreground">
+          새로 열린 팝업 창에서 로그인을 완료하면 이 창에서 자동으로 결과가 표시됩니다.
+          팝업이 보이지 않으면 브라우저의 팝업 차단을 확인해주세요.
         </p>
       </div>
     );

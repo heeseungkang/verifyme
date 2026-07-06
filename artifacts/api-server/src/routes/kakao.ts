@@ -24,6 +24,7 @@ import { eq } from "drizzle-orm";
 import { db, verificationSessionsTable } from "@workspace/db";
 import { requireJwt, type AuthRequest } from "../middlewares/requireJwt";
 import { logger } from "../lib/logger";
+import { POPUP_FRESH_LOGIN_THRESHOLD_MS, popupDonePath } from "../lib/oauthPopup";
 
 const router = Router();
 
@@ -45,6 +46,8 @@ const StartBody = z.object({
   gender: z.enum(["M", "F"]),
   /** 콜백 복귀 시 이동할 대시보드 탭 (기본: easy-auth). 통합 인증 테스트에서 호출 시 "unified" */
   returnTab: z.enum(["easy-auth", "unified"]).optional(),
+  /** true면 팝업 창 로그인 흐름으로 진행 (전체 페이지 리디렉션 대신). */
+  popup: z.boolean().optional(),
 });
 
 /** 카카오 프로필의 "male"/"female" 표기를 verification_sessions.verified_gender 컬럼 값으로 변환 */
@@ -97,7 +100,7 @@ router.post("/v1/verify/kakao/start", requireJwt, async (req: AuthRequest, res) 
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid request" });
     return;
   }
-  const { name, phone, birthdate, gender, returnTab } = parsed.data;
+  const { name, phone, birthdate, gender, returnTab, popup } = parsed.data;
 
   const sessionId = crypto.randomUUID();
   const state = crypto.randomBytes(16).toString("hex");
@@ -115,6 +118,7 @@ router.post("/v1/verify/kakao/start", requireJwt, async (req: AuthRequest, res) 
       expectedBirthdate: birthdate,
       expectedGender: gender,
       returnTab,
+      popup: !!popup,
     }),
     expiresAt,
   });
@@ -139,16 +143,20 @@ router.post("/v1/verify/kakao/start", requireJwt, async (req: AuthRequest, res) 
 // GET /v1/verify/kakao/callback  (공개 — 카카오가 브라우저를 리디렉션)
 // ---------------------------------------------------------------------------
 router.get("/v1/verify/kakao/callback", async (req, res) => {
+  const calledAt = Date.now();
   const code = String(req.query["code"] ?? "");
   const state = String(req.query["state"] ?? "");
   const kakaoError = req.query["error"] as string | undefined;
+
+  const apiPrefix = req.originalUrl.startsWith("/api/") ? "/api" : "";
+  const apiBase = `https://${APP_DOMAIN}${apiPrefix}`;
 
   // 프론트엔드로 돌려보낼 기본 경로 (대시보드 간편인증 탭).
   // 세션 metadata의 returnTab에 따라 "통합 인증 테스트" 탭으로 재조정될 수 있다.
   let redirectBase = "/dashboard?tab=easy-auth&method=kakao";
 
   if (kakaoError || !code || !state) {
-    res.redirect(`${redirectBase}&naver_result=error`);
+    res.redirect(popupDonePath(apiBase, `${redirectBase}&naver_result=error`));
     return;
   }
 
@@ -167,7 +175,7 @@ router.get("/v1/verify/kakao/callback", async (req, res) => {
   });
 
   if (!dbSession) {
-    res.redirect(`${redirectBase}&naver_result=error&reason=session_not_found`);
+    res.redirect(popupDonePath(apiBase, `${redirectBase}&naver_result=error&reason=session_not_found`));
     return;
   }
 
@@ -177,10 +185,12 @@ router.get("/v1/verify/kakao/callback", async (req, res) => {
     expectedBirthdate?: string;
     expectedGender?: string;
     returnTab?: string;
+    popup?: boolean;
   };
   if (meta.returnTab === "unified") {
     redirectBase = "/dashboard?tab=unified&method=kakao";
   }
+  const isPopup = meta.popup === true;
 
   if (new Date() > new Date(dbSession.expiresAt)) {
     await db
@@ -188,7 +198,7 @@ router.get("/v1/verify/kakao/callback", async (req, res) => {
       .set({ status: "expired" })
       .where(eq(verificationSessionsTable.id, dbSession.id))
       .catch(() => {});
-    res.redirect(`${redirectBase}&naver_result=expired&sessionId=${dbSession.id}`);
+    res.redirect(popupDonePath(apiBase, `${redirectBase}&naver_result=expired&sessionId=${dbSession.id}`));
     return;
   }
 
@@ -301,9 +311,27 @@ router.get("/v1/verify/kakao/callback", async (req, res) => {
       })
       .where(eq(verificationSessionsTable.id, dbSession.id));
 
-    res.redirect(
-      `${redirectBase}&naver_result=${verified ? "success" : "mismatch"}&sessionId=${dbSession.id}`,
-    );
+    const target = `${redirectBase}&naver_result=${verified ? "success" : "mismatch"}&sessionId=${dbSession.id}`;
+
+    if (isPopup) {
+      const elapsedMs = calledAt - new Date(dbSession.createdAt).getTime();
+      const wasFreshLogin = elapsedMs >= POPUP_FRESH_LOGIN_THRESHOLD_MS;
+      logger.info({ sessionId: dbSession.id, elapsedMs, wasFreshLogin }, "카카오 팝업 로그인 경과시간 판정");
+      if (wasFreshLogin && KAKAO_CLIENT_ID) {
+        // 팝업에서 실제로 새로 로그인한 것으로 추정 → 완료 후 카카오 로그인 세션을 로그아웃시켜,
+        // 이 테스트 때문에 사용자의 브라우저가 로그인된 상태로 남지 않도록 한다.
+        // 주의: logout_redirect_uri가 카카오 개발자 콘솔에 등록돼 있지 않으면 로그아웃 자체는
+        // 조용히 실패할 수 있지만, 팝업은 오프너 감지로 항상 스스로 닫히므로 기능에는 영향 없다.
+        const doneUrl = popupDonePath(apiBase, target);
+        const logoutUrl =
+          "https://kauth.kakao.com/oauth/logout" +
+          `?client_id=${encodeURIComponent(KAKAO_CLIENT_ID)}` +
+          `&logout_redirect_uri=${encodeURIComponent(doneUrl)}`;
+        res.redirect(logoutUrl);
+        return;
+      }
+    }
+    res.redirect(popupDonePath(apiBase, target));
   } catch (err: unknown) {
     const errMsg = err instanceof Error ? err.message : String(err);
     logger.error({ sessionId: dbSession.id, errMsg }, "카카오 OAuth 콜백 실패");
@@ -312,7 +340,7 @@ router.get("/v1/verify/kakao/callback", async (req, res) => {
       .set({ status: "failed", metadata: JSON.stringify({ ...meta, error: "AUTOMATION_ERROR", detail: errMsg }) })
       .where(eq(verificationSessionsTable.id, dbSession.id))
       .catch(() => {});
-    res.redirect(`${redirectBase}&naver_result=error&sessionId=${dbSession.id}`);
+    res.redirect(popupDonePath(apiBase, `${redirectBase}&naver_result=error&sessionId=${dbSession.id}`));
   }
 });
 
