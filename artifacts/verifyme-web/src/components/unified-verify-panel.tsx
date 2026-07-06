@@ -576,16 +576,16 @@ export function UnifiedVerifySection() {
             </div>
 
             {/* 우측: 입력 폼 / 결과 */}
-            <div className="max-h-[70vh] space-y-5 overflow-y-auto p-6">
+            <div className="max-h-[85vh] space-y-3 overflow-y-auto p-5">
               {showApiKeyInput && (
-                <div className="space-y-1.5">
+                <div className="space-y-1">
                   <label className="text-xs font-medium text-muted-foreground">API 키</label>
                   <Input
                     type="password"
                     placeholder="vm_live_••••••••"
                     value={manualKey}
                     onChange={(e) => setManualKey(e.target.value)}
-                    className="font-mono text-sm"
+                    className="h-8 font-mono text-sm"
                   />
                 </div>
               )}
@@ -593,88 +593,90 @@ export function UnifiedVerifySection() {
               {showForm ? (
                 <>
                   {/* 본인인증 정보 입력 */}
-                  <div className="space-y-3 rounded-lg border border-border p-4">
+                  <div className="space-y-2 rounded-lg border border-border p-3">
                     <p className="text-sm font-semibold text-foreground">본인인증 정보 입력</p>
 
                     {needsNameBirth && (
-                      <>
-                        <div className="space-y-1.5">
-                          <label className="text-sm font-medium">이름</label>
-                          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="홍길동" />
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium text-muted-foreground">이름</label>
+                          <Input className="h-8" value={name} onChange={(e) => setName(e.target.value)} placeholder="홍길동" />
                         </div>
-                        <div className="space-y-1.5">
-                          <label className="text-sm font-medium">생년월일 (YYYYMMDD)</label>
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium text-muted-foreground">생년월일</label>
                           <Input
+                            className="h-8 font-mono"
                             value={birthdate}
                             onChange={(e) => setBirthdate(e.target.value.replace(/[^0-9]/g, ""))}
                             placeholder="19900101"
                             maxLength={8}
-                            className="font-mono"
                           />
-                        </div>
-                      </>
-                    )}
-
-                    <div className="space-y-1.5">
-                      <label className="text-sm font-medium">휴대폰번호</label>
-                      <Input
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value.replace(/[^0-9]/g, ""))}
-                        placeholder="01012345678"
-                        maxLength={11}
-                        className="font-mono"
-                      />
-                    </div>
-
-                    {needsGender && (
-                      <div className="space-y-1.5">
-                        <label className="text-sm font-medium">성별</label>
-                        <div className="flex gap-2">
-                          {(["M", "F"] as const).map((g) => (
-                            <button
-                              key={g}
-                              type="button"
-                              onClick={() => setGender(g)}
-                              className={`flex-1 rounded-md border px-3 py-2 text-sm font-medium transition-colors ${
-                                gender === g
-                                  ? "border-primary bg-primary/10 text-primary"
-                                  : "border-border text-muted-foreground hover:text-foreground"
-                              }`}
-                            >
-                              {g === "M" ? "남성" : "여성"}
-                            </button>
-                          ))}
                         </div>
                       </div>
                     )}
 
-                    {/* 통신사 선택 (KT/LG/SK) */}
-                    {method.kind === "carrier" && (
-                      <div className="space-y-1.5">
-                        <label className="text-sm font-medium">통신사</label>
-                        <select
-                          value={carrier}
-                          onChange={(e) => setCarrier(e.target.value as CarrierCode)}
-                          className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm"
-                        >
-                          {carrierOptions.map((o) => (
-                            <option key={o.value} value={o.value}>{o.label}</option>
-                          ))}
-                        </select>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-muted-foreground">휴대폰번호</label>
+                      <Input
+                        className="h-8 font-mono"
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value.replace(/[^0-9]/g, ""))}
+                        placeholder="01012345678"
+                        maxLength={11}
+                      />
+                    </div>
+
+                    {needsGender && (
+                      <div className={method.kind === "carrier" ? "grid grid-cols-2 gap-2" : ""}>
+                        <div className="space-y-1">
+                          <label className="text-xs font-medium text-muted-foreground">성별</label>
+                          <div className="flex gap-1.5">
+                            {(["M", "F"] as const).map((g) => (
+                              <button
+                                key={g}
+                                type="button"
+                                onClick={() => setGender(g)}
+                                className={`h-8 flex-1 rounded-md border text-sm font-medium transition-colors ${
+                                  gender === g
+                                    ? "border-primary bg-primary/10 text-primary"
+                                    : "border-border text-muted-foreground hover:text-foreground"
+                                }`}
+                              >
+                                {g === "M" ? "남성" : "여성"}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* 통신사 선택 (KT/LG/SK) */}
+                        {method.kind === "carrier" && (
+                          <div className="space-y-1">
+                            <label className="text-xs font-medium text-muted-foreground">통신사</label>
+                            <select
+                              value={carrier}
+                              onChange={(e) => setCarrier(e.target.value as CarrierCode)}
+                              className="h-8 w-full rounded-md border border-border bg-background px-2 text-sm"
+                            >
+                              {carrierOptions.map((o) => (
+                                <option key={o.value} value={o.value}>{o.label}</option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
                       </div>
                     )}
 
                     {/* 통신사 선택 (이메일) */}
                     {method.kind === "email" && (
-                      <div className="space-y-1.5">
-                        <label className="text-sm font-medium">통신사</label>
-                        <div className="flex gap-2">
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-muted-foreground">통신사</label>
+                        <div className="flex gap-1.5">
                           {EMAIL_CARRIER_OPTIONS.map((o) => (
                             <button
                               key={o.value}
                               type="button"
                               onClick={() => setEmailCarrier(o.value)}
-                              className={`flex-1 rounded-md border py-1.5 text-sm font-medium transition-colors ${
+                              className={`h-8 flex-1 rounded-md border text-sm font-medium transition-colors ${
                                 emailCarrier === o.value
                                   ? "border-primary bg-primary text-primary-foreground"
                                   : "border-border bg-background text-foreground hover:bg-muted"
@@ -689,7 +691,7 @@ export function UnifiedVerifySection() {
                   </div>
 
                   {/* 서비스 이용에 대한 동의 */}
-                  <div className="space-y-2 rounded-lg border border-border p-4">
+                  <div className="space-y-1.5 rounded-lg border border-border p-3">
                     <div className="flex items-center justify-between">
                       <p className="text-sm font-semibold text-foreground">서비스 이용에 대한 동의</p>
                       <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
@@ -700,10 +702,10 @@ export function UnifiedVerifySection() {
                         전체동의
                       </label>
                     </div>
-                    <div className="space-y-2">
+                    <div className="space-y-1.5">
                       {CONSENTS.map((c, i) => (
                         <Collapsible key={c.title} className="rounded-md border border-border/70">
-                          <div className="flex items-center justify-between px-3 py-2">
+                          <div className="flex items-center justify-between px-3 py-1.5">
                             <label className="flex cursor-pointer items-center gap-2 text-sm">
                               <Checkbox
                                 checked={consents[i]}
