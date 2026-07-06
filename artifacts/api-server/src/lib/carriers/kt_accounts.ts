@@ -112,8 +112,8 @@ async function waitForOtpOrError(
   const deadline = Date.now() + timeout;
   const joined = otpSelectors.join(",");
 
-  while (Date.now() < deadline) {
-    const result = await page
+  const checkOnce = async () =>
+    page
       .evaluate(
         ({ sel, patterns }) => {
           // OTP field present & visible?
@@ -138,11 +138,30 @@ async function waitForOtpOrError(
       )
       .catch(() => ({ kind: "none" as const }));
 
+  while (Date.now() < deadline) {
+    const result = await checkOnce();
+
     if (result.kind === "otp") {
       return { kind: "otp", selector: joined };
     }
     if (result.kind === "error") {
-      return { kind: "error", message: result.message };
+      // 일부 오류 문구는 실제 실패가 아니라 KT 포털이 화면을 전환하는 동안
+      // 잠깐 노출되는 안내/토스트 문구일 수 있다 — 이 경우 인증번호 SMS는
+      // 이미 정상 발송됐는데도 즉시 실패로 오판하게 된다. 곧바로 실패
+      // 처리하지 않고 최대 3초간 OTP 입력란이 뒤이어 나타나는지 재확인한다.
+      const graceDeadline = Date.now() + 3_000;
+      let lastError = result;
+      while (Date.now() < graceDeadline) {
+        await page.waitForTimeout(400);
+        const recheck = await checkOnce();
+        if (recheck.kind === "otp") {
+          return { kind: "otp", selector: joined };
+        }
+        if (recheck.kind === "error") {
+          lastError = recheck;
+        }
+      }
+      return { kind: "error", message: lastError.message };
     }
     await page.waitForTimeout(400);
   }
@@ -517,7 +536,7 @@ export const ktAccountsAutomation: CarrierAutomation = {
       // ------------------------------------------------------------------
       // 1. 이름 입력  (name / userName / 이름 placeholder)
       // ------------------------------------------------------------------
-      hooks?.setStep?.("이름 입력 중");
+      hooks?.setStep?.("이름 확인중");
       await fillField(page, [
         "input[name='name']",
         "input[id='name']",
@@ -533,7 +552,7 @@ export const ktAccountsAutomation: CarrierAutomation = {
       // 2. 주민등록번호 — 단일 통합 필드 "YYMMDD-G"
       //    실제 DOM: input[name='rrn'], maxlength=10, type=text, text-transparent
       // ------------------------------------------------------------------
-      hooks?.setStep?.("주민등록번호 입력 중");
+      hooks?.setStep?.("주민등록번호 확인중");
       const rrnValue = `${params.birthdate}-${genderDigit}`;
       await fillField(page, [
         "input[name='rrn']",
@@ -548,7 +567,7 @@ export const ktAccountsAutomation: CarrierAutomation = {
       // ------------------------------------------------------------------
       // 3. 통신사 드롭다운 선택
       // ------------------------------------------------------------------
-      hooks?.setStep?.("통신사 선택 중");
+      hooks?.setStep?.("통신사 확인중");
       await selectCarrier(page, params.carrier);
       logger.debug(
         { carrier: params.carrier, pageUrl: page.url() },
@@ -587,7 +606,7 @@ export const ktAccountsAutomation: CarrierAutomation = {
       // ------------------------------------------------------------------
       // 5. 모두 동의하기 체크
       // ------------------------------------------------------------------
-      hooks?.setStep?.("동의 항목 선택 중");
+      hooks?.setStep?.("본인 확인 진행중");
       await checkAllAgreements(page);
       // Brief pause for React re-render after agreement toggle
       await page.waitForTimeout(300);

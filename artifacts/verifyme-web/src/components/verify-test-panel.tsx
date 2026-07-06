@@ -217,7 +217,7 @@ function LiveShot({ step }: { image?: string | null; step: string | null }) {
         <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500" />
       </span>
       <div className="min-w-0">
-        <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">자동화 진행 중</p>
+        <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">인증 진행중</p>
         <p className="text-sm text-foreground truncate">{step ?? "준비 중…"}</p>
       </div>
     </div>
@@ -494,7 +494,7 @@ export function CarrierResultViews({
             <Countdown expiresAt={phase.expiresAt} />
           </div>
           <p className="text-xs text-muted-foreground">
-            {waitingMessage ?? "통신사 인증 페이지에서 정보를 입력하고 인증번호를 발송하고 있습니다."} 잠시 기다려주세요.
+            {waitingMessage ?? "통신사 가입 정보를 확인하고 인증번호를 발송하고 있습니다."} 잠시 기다려주세요.
           </p>
           <LiveShot image={shot.image} step={shot.step} />
         </div>
