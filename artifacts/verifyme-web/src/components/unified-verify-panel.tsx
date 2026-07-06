@@ -389,6 +389,14 @@ export function UnifiedVerifySection() {
           } else if (eff === "expired") {
             stopPoll();
             setUPhase({ kind: "expired" });
+          } else if (eff === "failed") {
+            stopPoll();
+            setUPhase({
+              kind: "error",
+              message: s.error === "WEB_SENDER"
+                ? "핸드폰에서 보낸 문자가 아닙니다. Web발신 문자는 인증에 사용할 수 없습니다."
+                : "인증에 실패했습니다.",
+            });
           }
         } catch { /* transient */ }
       }, 2000);

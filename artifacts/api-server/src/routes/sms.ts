@@ -172,12 +172,22 @@ router.get(
     let status = session.status as string;
     if (status === "pending" && isExpired) status = "expired";
 
+    let error: string | null = null;
+    if (status === "failed" && session.metadata) {
+      try {
+        error = JSON.parse(session.metadata).error ?? null;
+      } catch {
+        error = null;
+      }
+    }
+
     res.json({
       sessionId,
       status,
       phone: session.phone,
       expiresAt: session.expiresAt,
       verifiedAt: session.verifiedAt ?? null,
+      error,
     });
   },
 );
@@ -230,6 +240,53 @@ router.post("/v1/sms/webhook", async (req, res) => {
     .replace(/[^0-9+]/g, "")
     .replace(/^\+82/, "0")
     .replace(/[^0-9]/g, "");
+
+  // "[Web발신]" 문구가 포함된 문자는 휴대폰이 아닌 웹 발송 서비스(스푸핑 가능성)로 온 것이므로
+  // OTP 일치 여부와 무관하게 즉시 인증 실패 처리한다.
+  if (smsBody.includes("[Web발신]")) {
+    const now = new Date();
+    const pendingSessions = await db
+      .select()
+      .from(verificationSessionsTable)
+      .where(
+        and(
+          eq(verificationSessionsTable.method, "sms"),
+          eq(verificationSessionsTable.status, "pending"),
+          eq(verificationSessionsTable.phone, normalizedFrom),
+          sql`${verificationSessionsTable.expiresAt} > ${now}`,
+        ),
+      )
+      .orderBy(sql`${verificationSessionsTable.createdAt} DESC`)
+      .limit(1);
+
+    const targetSession = pendingSessions[0];
+    if (targetSession) {
+      await db
+        .update(verificationSessionsTable)
+        .set({
+          status: "failed",
+          metadata: JSON.stringify({
+            error: "WEB_SENDER",
+            detail: "핸드폰에서 보낸 문자가 아닙니다",
+          }),
+        })
+        .where(
+          and(
+            eq(verificationSessionsTable.id, targetSession.id),
+            eq(verificationSessionsTable.status, "pending"),
+          ),
+        );
+      logger.warn(
+        { from: normalizedFrom, sessionId: targetSession.id },
+        "SMS webhook rejected — [Web발신] 문자는 휴대폰에서 보낸 문자가 아닙니다",
+      );
+    } else {
+      logger.warn({ from: normalizedFrom }, "SMS webhook rejected — [Web발신] 문자 (매칭 세션 없음)");
+    }
+
+    res.json({ matched: false, reason: "web_sender" });
+    return;
+  }
 
   const otp = extractOtpFromBody(smsBody);
   if (!otp) {

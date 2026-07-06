@@ -268,10 +268,11 @@ export const SmsVerifyStatusParams = zod.object({
 
 export const SmsVerifyStatusResponse = zod.object({
   "sessionId": zod.string().uuid(),
-  "status": zod.enum(['pending', 'verified', 'expired']).describe('pending: SMS 수신 대기 \/ verified: 인증 완료 \/ expired: 세션 만료'),
+  "status": zod.enum(['pending', 'verified', 'expired', 'failed']).describe('pending: SMS 수신 대기 \/ verified: 인증 완료 \/ expired: 세션 만료 \/ failed: 인증 실패(예: Web발신 문자 수신)'),
   "phone": zod.string(),
   "expiresAt": zod.coerce.date(),
-  "verifiedAt": zod.coerce.date().nullish()
+  "verifiedAt": zod.coerce.date().nullish(),
+  "error": zod.string().nullish().describe('failed 상태일 때의 사유 코드 (예: WEB_SENDER)')
 })
 
 
@@ -291,7 +292,7 @@ export const SmsWebhookBody = zod.object({
 export const SmsWebhookResponse = zod.object({
   "matched": zod.boolean().describe('세션 매칭 및 verified 처리 여부'),
   "count": zod.number().optional().describe('매칭된 세션 수'),
-  "reason": zod.string().optional().describe('미매칭 사유 (no_otp_in_body, no_session_match)')
+  "reason": zod.string().optional().describe('미매칭\/실패 사유 (no_otp_in_body, no_session_match, web_sender)')
 })
 
 

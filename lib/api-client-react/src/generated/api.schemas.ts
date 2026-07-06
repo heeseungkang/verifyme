@@ -293,7 +293,7 @@ export interface SmsVerifyRequestResponse {
 }
 
 /**
- * pending: SMS 수신 대기 / verified: 인증 완료 / expired: 세션 만료
+ * pending: SMS 수신 대기 / verified: 인증 완료 / expired: 세션 만료 / failed: 인증 실패(예: Web발신 문자 수신)
  */
 export type SmsSessionStatusStatus = typeof SmsSessionStatusStatus[keyof typeof SmsSessionStatusStatus];
 
@@ -302,16 +302,22 @@ export const SmsSessionStatusStatus = {
   pending: 'pending',
   verified: 'verified',
   expired: 'expired',
+  failed: 'failed',
 } as const;
 
 export interface SmsSessionStatus {
   sessionId: string;
-  /** pending: SMS 수신 대기 / verified: 인증 완료 / expired: 세션 만료 */
+  /** pending: SMS 수신 대기 / verified: 인증 완료 / expired: 세션 만료 / failed: 인증 실패(예: Web발신 문자 수신) */
   status: SmsSessionStatusStatus;
   phone: string;
   expiresAt: string;
   /** @nullable */
   verifiedAt?: string | null;
+  /**
+     * failed 상태일 때의 사유 코드 (예: WEB_SENDER)
+     * @nullable
+     */
+  error?: string | null;
 }
 
 export interface SmsWebhookPayload {
@@ -328,7 +334,7 @@ export interface SmsWebhookResponse {
   matched: boolean;
   /** 매칭된 세션 수 */
   count?: number;
-  /** 미매칭 사유 (no_otp_in_body, no_session_match) */
+  /** 미매칭/실패 사유 (no_otp_in_body, no_session_match, web_sender) */
   reason?: string;
 }
 
