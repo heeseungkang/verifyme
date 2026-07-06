@@ -33,6 +33,7 @@ import {
   useGetMe,
 } from "@workspace/api-client-react";
 import type { CarrierCode } from "@/lib/carrier-failure";
+import { formatPhoneDisplay } from "@/lib/utils";
 import naverLogo from "@assets/image_1783347389053.png";
 import kakaoLogo from "@assets/image_1783347398943.png";
 import sktLogo from "@assets/image_1783348958900.png";
@@ -939,11 +940,13 @@ function GenericResult({ phase, onReset }: { phase: UPhase; onReset: () => void 
           <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">인증번호</p>
           <span className="font-mono text-3xl font-bold tracking-[0.3em]">{phase.otp}</span>
         </div>
-        <p className="text-sm text-foreground">
-          문자 앱에서 받는 번호{" "}
-          <span className="font-mono font-semibold text-primary">{phase.targetPhone}</span>{" "}
-          로 위 인증번호를 발송하세요.
-        </p>
+        <div className="space-y-1">
+          <p className="text-sm text-foreground">문자 앱에서 받는 번호</p>
+          <span className="block font-mono text-3xl font-extrabold tracking-wide text-primary">
+            {formatPhoneDisplay(phase.targetPhone)}
+          </span>
+          <p className="text-sm text-foreground">로 위 인증번호를 발송하세요.</p>
+        </div>
       </div>
     );
   }

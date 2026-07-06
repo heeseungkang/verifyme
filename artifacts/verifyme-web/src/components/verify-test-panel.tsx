@@ -12,6 +12,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { validateCarrierSelect } from "@/lib/carrier-validation";
 import { resolvePortal, buildCarrierFailure } from "@/lib/carrier-failure";
 import type { CarrierCode, CarrierSubTab } from "@/lib/carrier-failure";
+import { formatPhoneDisplay } from "@/lib/utils";
 import {
   smsVerifyRequest,
   smsVerifyStatus,
@@ -1535,12 +1536,15 @@ function SmsTestPanel({
               </div>
               <div className="flex items-start gap-2">
                 <span className="flex-shrink-0 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground text-[10px] font-bold mt-0.5">2</span>
-                <p className="text-foreground">
-                  받는 번호{" "}
-                  <span className="font-mono font-semibold text-primary">{phase.smsInfo.targetPhone}</span>
-                  <CopyButton text={phase.smsInfo.targetPhone} />
-                  {" "}를 입력합니다.
-                </p>
+                <div className="flex-1 space-y-1">
+                  <p className="text-foreground">받는 번호를 입력합니다.</p>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-2xl font-extrabold tracking-wide text-primary">
+                      {formatPhoneDisplay(phase.smsInfo.targetPhone)}
+                    </span>
+                    <CopyButton text={phase.smsInfo.targetPhone} />
+                  </div>
+                </div>
               </div>
               <div className="flex items-start gap-2">
                 <span className="flex-shrink-0 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground text-[10px] font-bold mt-0.5">3</span>
