@@ -33,6 +33,13 @@ import {
   useGetMe,
 } from "@workspace/api-client-react";
 import type { CarrierCode } from "@/lib/carrier-failure";
+import naverLogo from "@assets/image_1783347389053.png";
+import kakaoLogo from "@assets/image_1783347398943.png";
+import ktLogo from "@assets/image_1783347428754.png";
+import sktLogo from "@assets/image_1783347443548.png";
+import lguLogo from "@assets/image_1783347480086.png";
+import smsLogo from "@assets/image_1783347526096.png";
+import emailLogo from "@assets/image_1783347566239.png";
 import {
   Dialog,
   DialogContent,
@@ -51,8 +58,6 @@ import {
   CheckCircle2,
   XCircle,
   Clock,
-  MessageSquare,
-  Mail,
   ShieldCheck,
   ChevronDown,
   ExternalLink,
@@ -72,26 +77,27 @@ interface MethodDef {
   tile: ReactNode;
 }
 
-function Tile({ bg, fg, children }: { bg: string; fg: string; children: ReactNode }) {
+function LogoTile({ src, alt, flush = false }: { src: string; alt: string; flush?: boolean }) {
   return (
     <span
-      className="flex h-12 w-12 items-center justify-center rounded-xl text-sm font-extrabold shadow-sm"
-      style={{ backgroundColor: bg, color: fg }}
+      className={`flex h-14 w-14 items-center justify-center overflow-hidden rounded-xl shadow-sm ${
+        flush ? "" : "border border-border bg-white p-2"
+      }`}
     >
-      {children}
+      <img src={src} alt={alt} className={flush ? "h-full w-full object-cover" : "h-full w-full object-contain"} />
     </span>
   );
 }
 
 const METHODS: MethodDef[] = [
-  { id: "naver", label: "네이버 로그인", kind: "redirect", apiSlug: "naver", tile: <Tile bg="#03C75A" fg="#fff">N</Tile> },
-  { id: "naver-idverify", label: "네이버 인증서", kind: "poll", apiSlug: "naver-idverify", tile: <Tile bg="#03C75A" fg="#fff"><ShieldCheck className="h-6 w-6" /></Tile> },
-  { id: "kakao", label: "카카오 로그인", kind: "redirect", apiSlug: "kakao", tile: <Tile bg="#FEE500" fg="#3A1D1D">TALK</Tile> },
-  { id: "kt", label: "KT 인증", kind: "carrier", portal: "kt", tile: <Tile bg="#111827" fg="#fff">KT</Tile> },
-  { id: "lgu", label: "LG U+ 인증", kind: "carrier", portal: "lgu", tile: <Tile bg="#E6007E" fg="#fff">U+</Tile> },
-  { id: "skt", label: "SK 인증", kind: "carrier", portal: "skt", tile: <Tile bg="#EA1917" fg="#fff">SKT</Tile> },
-  { id: "sms", label: "문자발송 인증", kind: "sms", tile: <Tile bg="#2563EB" fg="#fff"><MessageSquare className="h-6 w-6" /></Tile> },
-  { id: "email", label: "핸드폰번호(메일)", kind: "email", tile: <Tile bg="#475569" fg="#fff"><Mail className="h-6 w-6" /></Tile> },
+  { id: "naver", label: "네이버 로그인", kind: "redirect", apiSlug: "naver", tile: <LogoTile src={naverLogo} alt="네이버" flush /> },
+  { id: "naver-idverify", label: "네이버 인증서", kind: "poll", apiSlug: "naver-idverify", tile: <LogoTile src={naverLogo} alt="네이버 인증서" flush /> },
+  { id: "kakao", label: "카카오 로그인", kind: "redirect", apiSlug: "kakao", tile: <LogoTile src={kakaoLogo} alt="카카오" flush /> },
+  { id: "kt", label: "KT 인증", kind: "carrier", portal: "kt", tile: <LogoTile src={ktLogo} alt="KT" /> },
+  { id: "lgu", label: "LG U+ 인증", kind: "carrier", portal: "lgu", tile: <LogoTile src={lguLogo} alt="LG U+" /> },
+  { id: "skt", label: "SK 인증", kind: "carrier", portal: "skt", tile: <LogoTile src={sktLogo} alt="SKT" /> },
+  { id: "sms", label: "문자발송 인증", kind: "sms", tile: <LogoTile src={smsLogo} alt="SMS" /> },
+  { id: "email", label: "핸드폰번호(메일)", kind: "email", tile: <LogoTile src={emailLogo} alt="문자로 메일보내기" /> },
 ];
 
 const EMAIL_CARRIER_OPTIONS: { value: "skt" | "kt" | "lgu"; label: string }[] = [
@@ -533,7 +539,7 @@ export function UnifiedVerifySection() {
 
       <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent
-          className="max-w-4xl overflow-hidden gap-0 p-0 [&>button]:text-white/80 [&>button]:hover:text-white"
+          className="max-w-2xl overflow-hidden gap-0 p-0 [&>button]:text-white/80 [&>button]:hover:text-white"
         >
           {/* 헤더 (정부24 스타일 네이비 바) */}
           <div className="flex items-center justify-between px-6 py-4" style={{ backgroundColor: "#1b2a4a" }}>
@@ -541,13 +547,13 @@ export function UnifiedVerifySection() {
             <span className="text-sm font-bold text-white/90">verify<span className="text-sky-300">.me</span></span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-[240px_1fr]">
+          <div className="grid grid-cols-1 md:grid-cols-[240px_360px]">
             {/* 좌측: 인증 방식 그리드 */}
             <div className="border-b border-border p-4 md:border-b-0 md:border-r">
               <p className="mb-3 flex items-center gap-2 text-sm font-semibold text-foreground">
                 <ShieldCheck className="h-4 w-4 text-primary" /> 인증 방식
               </p>
-              <div className="grid grid-cols-3 gap-x-2 gap-y-4">
+              <div className="grid grid-cols-2 gap-x-2 gap-y-4">
                 {METHODS.map((m) => {
                   const active = m.id === selectedId;
                   return (
@@ -587,7 +593,7 @@ export function UnifiedVerifySection() {
               {showForm ? (
                 <>
                   {/* 본인인증 정보 입력 */}
-                  <div className="space-y-3">
+                  <div className="space-y-3 rounded-lg border border-border p-4">
                     <p className="text-sm font-semibold text-foreground">본인인증 정보 입력</p>
 
                     {needsNameBirth && (
