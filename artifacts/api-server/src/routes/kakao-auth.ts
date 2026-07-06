@@ -23,8 +23,8 @@ const KAKAO_CLIENT_SECRET = process.env.KAKAO_CLIENT_SECRET;
 const APP_DOMAIN = process.env.APP_DOMAIN ?? process.env.REPLIT_DEV_DOMAIN ?? "verifyme.kr";
 
 // 카카오 디벨로퍼스 콘솔의 "동의항목"에서 선택 동의로 설정되어 있어야 실제 값이 내려온다.
-// gender/birthday/birthyear/phone_number는 콘솔 승인 전까지 제외 (승인 후 다시 추가 예정)
-const KAKAO_SCOPE = "profile_nickname,account_email";
+// 2026-07-06: 이름/성별/생일/출생연도/카카오계정(전화번호) 항목 검수 승인 완료.
+const KAKAO_SCOPE = "profile_nickname,account_email,name,gender,birthday,birthyear,phone_number";
 
 function getCallbackUrl(req: Request): string {
   const prefix = req.originalUrl.startsWith("/api/") ? "/api" : "";
