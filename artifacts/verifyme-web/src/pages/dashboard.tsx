@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/use-auth";
 import { useLocation, useSearch } from "wouter";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend } from "recharts";
-import { Loader2, Key, Plus, Trash2, Shield, Activity, Settings, User as UserIcon, FlaskConical, History, CheckCircle, XCircle, Clock, AlertCircle, Filter, X, ChevronLeft, ChevronRight, ChevronsRight } from "lucide-react";
+import { Loader2, Key, Plus, Trash2, Shield, Activity, Settings, User as UserIcon, FlaskConical, History, CheckCircle, XCircle, Clock, AlertCircle, Filter, X, ChevronLeft, ChevronRight, ChevronsRight, Smartphone } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import {
   useGetMe,
@@ -21,6 +21,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { VerifyTestSection } from "@/components/verify-test-panel";
 import { EasyAuthTestSection } from "@/components/easy-auth-test-panel";
 import { UnifiedVerifySection } from "@/components/unified-verify-panel";
+import { DanalTestSection } from "@/components/danal-test-panel";
 
 export default function Dashboard() {
   const { isAuthenticated } = useAuth();
@@ -68,7 +69,7 @@ export default function Dashboard() {
 
   const { data: user, isLoading: userLoading } = useGetMe();
   const isTestUser = user?.email === "daniel@dotname.co.kr";
-  const effectiveTab = (activeTab === "verify" || activeTab === "easy-auth" || activeTab === "unified") && !isTestUser ? "overview" : activeTab;
+  const effectiveTab = (activeTab === "verify" || activeTab === "easy-auth" || activeTab === "unified" || activeTab === "carrier-danal") && !isTestUser ? "overview" : activeTab;
   const { data: apiKeys, isLoading: keysLoading } = useListApiKeys();
   const { data: overviewData, isLoading: overviewLoading } = useListVerificationHistory({
     dateFrom: `${overviewDateFrom}T00:00:00.000Z`,
@@ -205,6 +206,14 @@ export default function Dashboard() {
                 className={`flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${activeTab === "unified" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground hover:text-foreground"}`}
               >
                 <Shield className="h-4 w-4" /> 통합 인증 테스트
+              </button>
+            )}
+            {isTestUser && (
+              <button
+                onClick={() => setActiveTab("carrier-danal")}
+                className={`flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${activeTab === "carrier-danal" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground hover:text-foreground"}`}
+              >
+                <Smartphone className="h-4 w-4" /> 통신사인증테스트
               </button>
             )}
             <button
@@ -529,6 +538,20 @@ export default function Dashboard() {
                 </CardHeader>
                 <CardContent>
                   <UnifiedVerifySection />
+                </CardContent>
+              </Card>
+            )}
+
+            {effectiveTab === "carrier-danal" && (
+              <Card>
+                <CardHeader>
+                  <CardTitle>통신사인증테스트</CardTitle>
+                  <CardDescription>
+                    다날(Danal) 휴대폰 본인인증을 포트원(PortOne) V2 API로 직접 테스트합니다.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <DanalTestSection />
                 </CardContent>
               </Card>
             )}

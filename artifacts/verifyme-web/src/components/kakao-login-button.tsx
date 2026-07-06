@@ -1,18 +1,33 @@
+import { QrCode } from "lucide-react";
+
 /**
  * "카카오로 로그인/회원가입" 버튼 — 클릭 시 백엔드의 OAuth 시작 엔드포인트로 이동한다.
  * 로그인과 회원가입 모두 동일한 흐름(카카오 계정 조회 → 없으면 자동 생성)이므로 버튼 문구만 다르다.
  * 색상/아이콘은 카카오 로그인 버튼 디자인 가이드(#FEE500 배경, 검정 텍스트/아이콘)를 따른다.
+ *
+ * 카카오는 QR코드 로그인을 기본값으로 강제하는 공식 파라미터를 제공하지 않는다(아이디/비밀번호
+ * 폼이 기본 화면). 대신 버튼 아래에 QR코드 로그인 방법을 안내하는 문구를 함께 노출한다.
  */
 export function KakaoLoginButton({ label = "카카오로 계속하기" }: { label?: string }) {
   return (
-    <a
-      href="/api/v1/auth/kakao/start"
-      className="flex w-full items-center justify-center gap-2 rounded-md bg-[#FEE500] px-4 py-2.5 text-sm font-semibold text-[#191919] transition-colors hover:bg-[#FDD800]"
-      data-testid="button-kakao-login"
-    >
-      <KakaoGlyph />
-      {label}
-    </a>
+    <div className="space-y-2">
+      <a
+        href="/api/v1/auth/kakao/start"
+        className="flex w-full items-center justify-center gap-2 rounded-md bg-[#FEE500] px-4 py-2.5 text-sm font-semibold text-[#191919] transition-colors hover:bg-[#FDD800]"
+        data-testid="button-kakao-login"
+      >
+        <KakaoGlyph />
+        {label}
+      </a>
+      <div className="flex items-start gap-1.5 rounded-md bg-muted/60 px-2.5 py-2 text-xs leading-relaxed text-muted-foreground">
+        <QrCode className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" />
+        <span>
+          카카오 로그인 화면에서 <b className="font-semibold text-foreground">"QR코드로 로그인"</b>을 선택하면,
+          휴대폰 카카오톡 앱의 <b className="font-semibold text-foreground">더보기(•••) → QR코드 스캔</b> 버튼으로
+          비밀번호 입력 없이 로그인할 수 있습니다.
+        </span>
+      </div>
+    </div>
   );
 }
 
