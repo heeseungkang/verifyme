@@ -35,11 +35,11 @@ import {
 import type { CarrierCode } from "@/lib/carrier-failure";
 import naverLogo from "@assets/image_1783347389053.png";
 import kakaoLogo from "@assets/image_1783347398943.png";
-import ktLogo from "@assets/image_1783347428754.png";
-import sktLogo from "@assets/image_1783347443548.png";
-import lguLogo from "@assets/image_1783347480086.png";
+import sktLogo from "@assets/image_1783348958900.png";
+import ktLogo from "@assets/image_1783348987366.png";
+import lguLogo from "@assets/image_1783348902222.png";
 import smsLogo from "@assets/image_1783347526096.png";
-import emailLogo from "@assets/image_1783347566239.png";
+import mailIcon from "@assets/image_1783348866620.png";
 import {
   Dialog,
   DialogContent,
@@ -91,13 +91,13 @@ function LogoTile({ src, alt, flush = false }: { src: string; alt: string; flush
 
 const METHODS: MethodDef[] = [
   { id: "naver", label: "네이버 로그인", kind: "redirect", apiSlug: "naver", tile: <LogoTile src={naverLogo} alt="네이버" flush /> },
-  { id: "naver-idverify", label: "네이버 인증서", kind: "poll", apiSlug: "naver-idverify", tile: <LogoTile src={naverLogo} alt="네이버 인증서" flush /> },
   { id: "kakao", label: "카카오 로그인", kind: "redirect", apiSlug: "kakao", tile: <LogoTile src={kakaoLogo} alt="카카오" flush /> },
-  { id: "kt", label: "KT 인증", kind: "carrier", portal: "kt", tile: <LogoTile src={ktLogo} alt="KT" /> },
-  { id: "lgu", label: "LG U+ 인증", kind: "carrier", portal: "lgu", tile: <LogoTile src={lguLogo} alt="LG U+" /> },
-  { id: "skt", label: "SK 인증", kind: "carrier", portal: "skt", tile: <LogoTile src={sktLogo} alt="SKT" /> },
-  { id: "sms", label: "문자발송 인증", kind: "sms", tile: <LogoTile src={smsLogo} alt="SMS" /> },
-  { id: "email", label: "핸드폰번호(메일)", kind: "email", tile: <LogoTile src={emailLogo} alt="문자로 메일보내기" /> },
+  { id: "sms", label: "문자발송인증", kind: "sms", tile: <LogoTile src={smsLogo} alt="SMS" /> },
+  { id: "email", label: "문자메일인증", kind: "email", tile: <LogoTile src={mailIcon} alt="문자메일인증" flush /> },
+  { id: "skt", label: "SKT인증", kind: "carrier", portal: "skt", tile: <LogoTile src={sktLogo} alt="SKT" flush /> },
+  { id: "kt", label: "KT인증", kind: "carrier", portal: "kt", tile: <LogoTile src={ktLogo} alt="KT" flush /> },
+  { id: "lgu", label: "LG U+ 인증", kind: "carrier", portal: "lgu", tile: <LogoTile src={lguLogo} alt="LG U+" flush /> },
+  { id: "naver-idverify", label: "네이버인증서", kind: "poll", apiSlug: "naver-idverify", tile: <LogoTile src={naverLogo} alt="네이버인증서" flush /> },
 ];
 
 const EMAIL_CARRIER_OPTIONS: { value: "skt" | "kt" | "lgu"; label: string }[] = [
