@@ -12,7 +12,7 @@ export const verificationSessionsTable = pgTable(
     apiKeyId: uuid("api_key_id").references(() => apiKeysTable.id, {
       onDelete: "set null",
     }),
-    method: text("method").$type<"carrier" | "sms" | "email" | "id-card" | "driver-license" | "naver" | "kakao" | "naver_idverify">().notNull(),
+    method: text("method").$type<"carrier" | "sms" | "email" | "id-card" | "driver-license" | "naver" | "kakao" | "naver_idverify" | "danal">().notNull(),
     status: text("status")
       .$type<"pending" | "awaiting_otp" | "verified" | "failed" | "expired">()
       .notNull()
@@ -28,6 +28,13 @@ export const verificationSessionsTable = pgTable(
     verifiedCarrier: text("verified_carrier"),
     verifiedBirthdate: text("verified_birthdate"),
     verifiedGender: text("verified_gender").$type<"male" | "female" | "unknown">(),
+
+    // PortOne(다날) 본인인증 전용 — CI(연계정보)/DI(중복가입확인정보). 민감정보이므로
+    // verified 세션에서만 노출한다.
+    verifiedCi: text("verified_ci"),
+    verifiedDi: text("verified_di"),
+    /** PortOne imp_uid — 재검증/디버깅용 참조값 (민감정보 아님) */
+    portoneImpUid: text("portone_imp_uid"),
 
     // Post-verification routing
     redirectUrl: text("redirect_url"),

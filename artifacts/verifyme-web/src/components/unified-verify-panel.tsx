@@ -1,7 +1,7 @@
 /**
  * 통합 인증 테스트 — 정부24 "간편인증" 팝업 스타일의 단일 모달.
  *
- * 8가지 인증 방식을 좌측 아이콘 그리드에서 선택하고, 우측 공통 폼(이름/생년월일/휴대폰번호)과
+ * 9가지 인증 방식을 좌측 아이콘 그리드에서 선택하고, 우측 공통 폼(이름/생년월일/휴대폰번호)과
  * 방식별 추가 필드(성별·통신사)를 입력한 뒤, 3가지 동의(+전체동의)를 체크하면 "인증 요청"이 활성화된다.
  *
  * 재사용:
@@ -9,10 +9,13 @@
  *   - SMS/이메일:       smsVerify / emailVerify (요청 + 2초 폴링)를 이 파일에서 소규모로 재구현.
  *   - 네이버/카카오 로그인: /start로 리디렉션(returnTab:"unified") 후 콜백이 ?tab=unified로 복귀.
  *   - 네이버 본인인증:   /start 후 3초 폴링(리디렉션 없음).
+ *   - 다날 본인인증(PortOne V2): /request로 세션 생성 → 호스티드 페이지를 새 창으로 열고 2초 폴링.
+ *     실제 인증 결과는 서버가 sessionId로부터 다시 계산한 identityVerificationId로 포트원에
+ *     재조회해 검증하므로(portone.ts 참고), 이 패널은 폴링/표시만 담당한다.
  *
  * 인증 헤더:
  *   - 네이버/카카오/네이버본인인증: requireJwt → 항상 Bearer(localStorage.verifyme_token).
- *   - 통신사/SMS/이메일:           requireApiKey → 관리자는 Bearer, 그 외에는 입력한 X-API-Key.
+ *   - 통신사/SMS/이메일/다날:       requireApiKey → 관리자는 Bearer, 그 외에는 입력한 X-API-Key.
  */
 
 import { useState, useEffect, useRef, useCallback, type ReactNode } from "react";
@@ -67,7 +70,7 @@ import {
 // ---------------------------------------------------------------------------
 // 방식 정의
 // ---------------------------------------------------------------------------
-type MethodKind = "redirect" | "poll" | "carrier" | "sms" | "email";
+type MethodKind = "redirect" | "poll" | "carrier" | "sms" | "email" | "danal";
 
 interface MethodDef {
   id: string;
@@ -90,6 +93,16 @@ function LogoTile({ src, alt, flush = false }: { src: string; alt: string; flush
   );
 }
 
+function TextTile({ label, className }: { label: string; className: string }) {
+  return (
+    <span
+      className={`flex h-14 w-14 items-center justify-center rounded-xl text-sm font-bold text-white shadow-sm ${className}`}
+    >
+      {label}
+    </span>
+  );
+}
+
 const METHODS: MethodDef[] = [
   { id: "naver", label: "네이버 로그인", kind: "redirect", apiSlug: "naver", tile: <LogoTile src={naverLogo} alt="네이버" flush /> },
   { id: "kakao", label: "카카오 로그인", kind: "redirect", apiSlug: "kakao", tile: <LogoTile src={kakaoLogo} alt="카카오" flush /> },
@@ -99,6 +112,7 @@ const METHODS: MethodDef[] = [
   { id: "kt", label: "KT인증", kind: "carrier", portal: "kt", tile: <LogoTile src={ktLogo} alt="KT" flush /> },
   { id: "lgu", label: "LG U+ 인증", kind: "carrier", portal: "lgu", tile: <LogoTile src={lguLogo} alt="LG U+" flush /> },
   { id: "naver-idverify", label: "네이버인증서", kind: "poll", apiSlug: "naver-idverify", tile: <LogoTile src={naverLogo} alt="네이버인증서" flush /> },
+  { id: "danal", label: "다날 본인인증", kind: "danal", tile: <TextTile label="다날" className="bg-orange-500" /> },
 ];
 
 const EMAIL_CARRIER_OPTIONS: { value: "skt" | "kt" | "lgu"; label: string }[] = [
@@ -150,8 +164,18 @@ type UPhase =
   | { kind: "waiting_popup"; sessionId: string; expiresAt: string; slug: "naver" | "kakao" }
   | { kind: "sms_polling"; sessionId: string; expiresAt: Date; otp: string; targetPhone: string }
   | { kind: "email_polling"; sessionId: string; expiresAt: Date; code: string; targetEmail: string; lastError?: string | null }
+  | { kind: "danal_waiting"; sessionId: string; verificationUrl: string; expiresAt: Date }
   | { kind: "verified_profile"; name: string; birthdate: string; gender: string | null; verifiedAt: string; nameSkipped?: boolean }
   | { kind: "verified_simple"; label: string; verifiedAt: string }
+  | {
+      kind: "verified_danal";
+      name: string;
+      phone: string;
+      carrier: string | null;
+      birthdate: string | null;
+      gender: string | null;
+      verifiedAt: string;
+    }
   | { kind: "mismatch" }
   | { kind: "cancelled" }
   | { kind: "expired" }
@@ -506,6 +530,56 @@ export function UnifiedVerifySection() {
     }
   }, [phone, emailCarrier, apiKeyHeaders, stopPoll]);
 
+  const startDanal = useCallback(async () => {
+    const headers = apiKeyHeaders();
+    if (!headers) { setUPhase({ kind: "error", message: "API 키가 필요합니다." }); return; }
+    stopPoll();
+    setUPhase({ kind: "requesting" });
+    try {
+      const res = await apiFetch<{ sessionId: string; verificationUrl: string; expiresAt: string }>(
+        `/api/v1/verify/danal/request`,
+        { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({}) },
+      );
+      const expiresAt = new Date(res.expiresAt);
+      window.open(res.verificationUrl, "_blank", "noopener,noreferrer,width=480,height=760");
+      setUPhase({ kind: "danal_waiting", sessionId: res.sessionId, verificationUrl: res.verificationUrl, expiresAt });
+      pollRef.current = setInterval(async () => {
+        try {
+          const s = await apiFetch<{
+            status: string;
+            name?: string | null;
+            phone?: string | null;
+            carrier?: string | null;
+            birthdate?: string | null;
+            gender?: string | null;
+            verifiedAt?: string | null;
+          }>(`/api/v1/verify/danal/status/${res.sessionId}`, { headers });
+          const eff = s.status === "pending" && new Date() > expiresAt ? "expired" : s.status;
+          if (eff === "verified") {
+            stopPoll();
+            setUPhase({
+              kind: "verified_danal",
+              name: s.name ?? "",
+              phone: s.phone ?? "",
+              carrier: s.carrier ?? null,
+              birthdate: s.birthdate ?? null,
+              gender: s.gender ?? null,
+              verifiedAt: s.verifiedAt ?? new Date().toISOString(),
+            });
+          } else if (eff === "expired") {
+            stopPoll();
+            setUPhase({ kind: "expired" });
+          } else if (eff === "failed") {
+            stopPoll();
+            setUPhase({ kind: "mismatch" });
+          }
+        } catch { /* transient */ }
+      }, 2000);
+    } catch (err: unknown) {
+      setUPhase({ kind: "error", message: err instanceof Error ? err.message : "알 수 없는 오류" });
+    }
+  }, [apiKeyHeaders, stopPoll]);
+
   const startNaverKakao = useCallback(async (slug: "naver" | "kakao", popupWin?: Window | null) => {
     const headers = jwtHeaders();
     if (!headers) {
@@ -567,7 +641,8 @@ export function UnifiedVerifySection() {
     method.kind === "sms" ? phoneOk
       : method.kind === "email" ? phoneOk && !!emailCarrier
         : method.kind === "carrier" ? nameOk && phoneOk && birthOk && genderOk && !!carrier
-          : /* redirect / poll */ nameOk && phoneOk && birthOk && genderOk;
+          : method.kind === "danal" ? true
+            : /* redirect / poll */ nameOk && phoneOk && birthOk && genderOk;
 
   const canRequest = consentsOk && canSubmit;
 
@@ -586,6 +661,7 @@ export function UnifiedVerifySection() {
         break;
       case "sms": void startSms(); break;
       case "email": void startEmail(); break;
+      case "danal": void startDanal(); break;
       case "poll": void startIdverify(); break;
       case "redirect": {
         const slug = method.apiSlug as "naver" | "kakao";
@@ -620,12 +696,14 @@ export function UnifiedVerifySection() {
   const showForm = isCarrier ? carrierFlow.phase.kind === "idle" : uPhase.kind === "idle";
   const needsGender = method.kind === "redirect" || method.kind === "poll" || method.kind === "carrier";
   const needsNameBirth = needsGender; // sms/email 는 이름/생년월일 불필요
-  const showApiKeyInput = !isAdmin && (method.kind === "carrier" || method.kind === "sms" || method.kind === "email");
+  const showApiKeyInput =
+    !isAdmin &&
+    (method.kind === "carrier" || method.kind === "sms" || method.kind === "email" || method.kind === "danal");
 
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        정부24 간편인증 화면처럼, 8가지 인증 방식을 하나의 팝업에서 선택해 테스트할 수 있습니다.
+        정부24 간편인증 화면처럼, 9가지 인증 방식을 하나의 팝업에서 선택해 테스트할 수 있습니다.
       </p>
       <Button onClick={() => setOpen(true)} className="gap-2">
         <ShieldCheck className="h-4 w-4" /> 통합 인증 테스트 열기
@@ -709,16 +787,23 @@ export function UnifiedVerifySection() {
                       </div>
                     )}
 
-                    <div className="space-y-1">
-                      <label className="text-xs font-medium text-muted-foreground">휴대폰번호</label>
-                      <Input
-                        className="h-8 font-mono"
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value.replace(/[^0-9]/g, ""))}
-                        placeholder="01012345678"
-                        maxLength={11}
-                      />
-                    </div>
+                    {method.kind === "danal" ? (
+                      <p className="text-xs text-muted-foreground">
+                        이름·생년월일·휴대폰번호·통신사는 포트원 인증창에서 직접 입력합니다.
+                        "인증 요청"을 누르면 새 창으로 인증 페이지가 열립니다.
+                      </p>
+                    ) : (
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-muted-foreground">휴대폰번호</label>
+                        <Input
+                          className="h-8 font-mono"
+                          value={phone}
+                          onChange={(e) => setPhone(e.target.value.replace(/[^0-9]/g, ""))}
+                          placeholder="01012345678"
+                          maxLength={11}
+                        />
+                      </div>
+                    )}
 
                     {needsGender && (
                       <div className={method.kind === "carrier" ? "grid grid-cols-2 gap-2" : ""}>
@@ -972,6 +1057,28 @@ function GenericResult({ phase, onReset }: { phase: UPhase; onReset: () => void 
       </div>
     );
   }
+  if (phase.kind === "danal_waiting") {
+    return (
+      <div className="space-y-3 rounded-lg border border-primary/30 bg-primary/5 p-4">
+        <div className="flex items-center gap-2 text-sm font-medium text-primary">
+          <Loader2 className="h-4 w-4 animate-spin" /> 새 창에서 다날 본인인증을 완료해주세요
+          <Countdown expiresAt={phase.expiresAt} />
+        </div>
+        <p className="text-xs text-muted-foreground">
+          팝업이 차단된 경우{" "}
+          <a
+            href={phase.verificationUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-primary underline"
+          >
+            여기를 눌러 인증 페이지를 여세요
+          </a>
+          . 인증을 완료하면 자동으로 결과가 표시됩니다.
+        </p>
+      </div>
+    );
+  }
   if (phase.kind === "verified_profile") {
     return (
       <div className="space-y-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-4">
@@ -1003,6 +1110,38 @@ function GenericResult({ phase, onReset }: { phase: UPhase; onReset: () => void 
           <CheckCircle2 className="h-5 w-5" /> 인증 완료
         </div>
         <p className="text-sm">{phase.label}</p>
+        <Button variant="outline" size="sm" onClick={onReset}>처음으로</Button>
+      </div>
+    );
+  }
+  if (phase.kind === "verified_danal") {
+    return (
+      <div className="space-y-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-4">
+        <div className="flex items-center gap-2 text-sm font-semibold text-emerald-600">
+          <CheckCircle2 className="h-5 w-5" /> 인증 완료
+        </div>
+        <dl className="space-y-1 text-sm">
+          <div className="flex gap-2">
+            <dt className="w-20 text-muted-foreground">이름</dt>
+            <dd className="font-medium">{phase.name || "-"}</dd>
+          </div>
+          <div className="flex gap-2">
+            <dt className="w-20 text-muted-foreground">휴대폰번호</dt>
+            <dd className="font-medium">{phase.phone || "-"}</dd>
+          </div>
+          <div className="flex gap-2">
+            <dt className="w-20 text-muted-foreground">통신사</dt>
+            <dd className="font-medium">{phase.carrier?.toUpperCase() ?? "-"}</dd>
+          </div>
+          <div className="flex gap-2">
+            <dt className="w-20 text-muted-foreground">생년월일</dt>
+            <dd className="font-medium">{phase.birthdate || "-"}</dd>
+          </div>
+          <div className="flex gap-2">
+            <dt className="w-20 text-muted-foreground">성별</dt>
+            <dd className="font-medium">{formatGender(phase.gender) ?? "-"}</dd>
+          </div>
+        </dl>
         <Button variant="outline" size="sm" onClick={onReset}>처음으로</Button>
       </div>
     );

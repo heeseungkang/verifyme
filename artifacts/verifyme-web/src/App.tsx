@@ -14,6 +14,7 @@ import Admin from "@/pages/admin";
 import ForgotPassword from "@/pages/forgot-password";
 import ResetPassword from "@/pages/reset-password";
 import Privacy from "@/pages/privacy";
+import VerifyDanal from "@/pages/verify-danal";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -109,6 +110,7 @@ function Router() {
         <Route path="/forgot-password" component={ForgotPassword} />
         <Route path="/reset-password" component={ResetPassword} />
         <Route path="/privacy" component={Privacy} />
+        <Route path="/verify/danal/:sessionId" component={VerifyDanal} />
         <Route component={NotFound} />
       </Switch>
     </>

@@ -75,5 +75,8 @@
     "vitest": "^4.1.9",
     "wouter": "^3.3.5",
     "zod": "catalog:"
+  },
+  "dependencies": {
+    "@portone/browser-sdk": "^0.1.9"
   }
 }

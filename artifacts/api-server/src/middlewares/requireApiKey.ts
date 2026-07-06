@@ -44,7 +44,7 @@ const BILLING_PLANS: Record<string, { includedRequests: number; overageRateKrw: 
  *     returning 429 with clear details. This cap can be raised per-customer by support.
  */
 export function requireApiKey(
-  method: "carrier" | "sms" | "email" | "id-card" = "carrier",
+  method: "carrier" | "sms" | "email" | "id-card" | "danal" = "carrier",
 ): (req: ApiKeyRequest, res: Response, next: NextFunction) => void {
   return (req, res, next) => {
     void (async () => {
@@ -176,7 +176,7 @@ export function requireAdmin(req: ApiKeyRequest, res: Response, next: NextFuncti
 export async function logUsage(
   userId: string,
   apiKeyId: string,
-  method: "carrier" | "sms" | "email" | "id-card",
+  method: "carrier" | "sms" | "email" | "id-card" | "danal",
   status: "success" | "failed",
 ): Promise<void> {
   await db.insert(usageLogsTable).values({

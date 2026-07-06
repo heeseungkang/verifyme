@@ -370,6 +370,9 @@ router.get(
               carrier:   session.verifiedCarrier   ?? null,
               birthdate: session.verifiedBirthdate ?? null,
               gender:    session.verifiedGender    ?? null,
+              ...(session.method === "danal"
+                ? { ci: session.verifiedCi ?? null, di: session.verifiedDi ?? null }
+                : {}),
             },
           }
         : {}),

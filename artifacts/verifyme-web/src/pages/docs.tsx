@@ -140,6 +140,23 @@ export default function Docs() {
             </div>
             <div>
               <h4 className="font-semibold mb-3 text-xs uppercase tracking-wider text-muted-foreground">
+                다날 본인인증
+              </h4>
+              <ul className="space-y-2 text-sm text-muted-foreground">
+                <li>
+                  <a href="#danal-request" className="hover:text-primary transition-colors">
+                    세션 생성
+                  </a>
+                </li>
+                <li>
+                  <a href="#danal-status" className="hover:text-primary transition-colors">
+                    세션 상태
+                  </a>
+                </li>
+              </ul>
+            </div>
+            <div>
+              <h4 className="font-semibold mb-3 text-xs uppercase tracking-wider text-muted-foreground">
                 SMS 인증
               </h4>
               <ul className="space-y-2 text-sm text-muted-foreground">
@@ -384,6 +401,108 @@ session_id = r.json()['sessionId']`}
   "sessionId": "ses_a1b2c3d4",
   "status": "verified",
   "verifiedAt": "2024-06-22T12:32:14Z"
+}`}
+            />
+          </section>
+
+          {/* 다날: 세션 생성 */}
+          <section id="danal-request" className="scroll-mt-24">
+            <div className="flex items-center gap-3 mb-2 pb-2 border-b">
+              <MethodBadge method="POST" />
+              <h2 className="text-xl font-semibold font-mono">/v1/verify/danal/request</h2>
+            </div>
+            <p className="mb-4 text-muted-foreground leading-relaxed">
+              포트원(PortOne) V2 다날 본인인증 세션을 생성합니다. 응답으로 받은{" "}
+              <code className="bg-muted px-1 rounded font-mono text-xs">verification_url</code>로
+              최종 사용자를 이동(또는 새 창으로 오픈)시키면, 사용자는 그 페이지에서 이름·생년월일·
+              휴대폰번호·통신사를 직접 입력하고 다날 인증을 진행합니다. 인증이 끝나면 서버가 포트원
+              API로 결과를 직접 재조회해 검증하므로, 클라이언트가 보낸 값은 신뢰하지 않습니다.
+            </p>
+            <h3 className="font-medium mb-2 text-sm uppercase tracking-wider text-muted-foreground">
+              요청 바디
+            </h3>
+            <div className="bg-card border rounded-md overflow-hidden mb-4">
+              <table className="w-full text-sm">
+                <thead className="bg-muted/50">
+                  <tr>
+                    <th className="px-4 py-3 text-left">필드</th>
+                    <th className="px-4 py-3 text-left">타입</th>
+                    <th className="px-4 py-3 text-left">설명</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <ParamRow
+                    field="redirect_url"
+                    type="string"
+                    desc="인증 완료 후 사용자를 이동시킬 URL (?verification_id=...&status=verified 쿼리 추가됨)"
+                  />
+                  <ParamRow
+                    field="webhook_url"
+                    type="string"
+                    desc="인증 완료 시 서버-서버로 결과를 전송받을 URL"
+                  />
+                </tbody>
+              </table>
+            </div>
+            <CodeTabs
+              curl={`curl -X POST https://api.verifyme.kr/v1/verify/danal/request \\\n  -H "Authorization: Bearer vm_live_xxxx" \\\n  -H "Content-Type: application/json" \\\n  -d '{"redirect_url":"https://your-app.com/callback"}'`}
+              js={`const res = await fetch('https://api.verifyme.kr/v1/verify/danal/request', {
+  method: 'POST',
+  headers: {
+    'Authorization': 'Bearer vm_live_xxxx',
+    'Content-Type': 'application/json'
+  },
+  body: JSON.stringify({ redirect_url: 'https://your-app.com/callback' })
+});
+const { sessionId, verification_url } = await res.json();
+// 사용자를 verification_url로 이동시키세요`}
+              python={`import requests
+r = requests.post(
+    'https://api.verifyme.kr/v1/verify/danal/request',
+    headers={'Authorization': 'Bearer vm_live_xxxx'},
+    json={'redirect_url': 'https://your-app.com/callback'}
+)
+data = r.json()  # data['verification_url']로 사용자를 이동시키세요`}
+            />
+            <div className="mt-4">
+              <ResponseBlock
+                code={`{
+  "sessionId": "b6e0b6b0-6e0b-4b0b-8e0b-6e0b6b0b6e0b",
+  "status": "pending",
+  "verification_url": "https://verifyme.kr/verify/danal/b6e0b6b0-6e0b-4b0b-8e0b-6e0b6b0b6e0b",
+  "expires_at": "2024-06-22T12:45:00Z"
+}`}
+              />
+            </div>
+          </section>
+
+          {/* 다날: 세션 상태 */}
+          <section id="danal-status" className="scroll-mt-24">
+            <div className="flex items-center gap-3 mb-2 pb-2 border-b">
+              <MethodBadge method="GET" />
+              <h2 className="text-xl font-semibold font-mono">/v1/verify/danal/status/:sessionId</h2>
+            </div>
+            <p className="mb-4 text-muted-foreground">
+              2–3초 간격으로 폴링하거나 <code className="bg-muted px-1 rounded font-mono text-xs">webhook_url</code>,{" "}
+              <code className="bg-muted px-1 rounded font-mono text-xs">redirect_url</code>을 사용해
+              완료를 감지하세요. 상태 값:{" "}
+              <code className="bg-muted px-1 rounded font-mono text-xs">pending</code>,{" "}
+              <code className="bg-muted px-1 rounded font-mono text-xs">verified</code>,{" "}
+              <code className="bg-muted px-1 rounded font-mono text-xs">failed</code>,{" "}
+              <code className="bg-muted px-1 rounded font-mono text-xs">expired</code>.
+            </p>
+            <ResponseBlock
+              code={`{
+  "sessionId": "b6e0b6b0-6e0b-4b0b-8e0b-6e0b6b0b6e0b",
+  "status": "verified",
+  "name": "\uD64D\uAE38\uB3D9",
+  "phone": "01012345678",
+  "carrier": "skt",
+  "birthdate": "1990-01-01",
+  "gender": "male",
+  "ci": "RmpQVzB4WEQ2N2...",
+  "di": "aXlPaU5EUTJP...",
+  "verifiedAt": "2024-06-22T12:42:11Z"
 }`}
             />
           </section>

@@ -9,13 +9,14 @@
 ## 1. 서비스 개요
 
 한국 3대 통신사(SKT · KT · LGU+)를 통한 본인인증 API 서비스.  
-개발자는 API 키 하나로 아래 3가지 인증 수단을 호출한다.
+개발자는 API 키 하나로 아래 4가지 인증 수단을 호출한다.
 
 | 인증 수단 | 설명 | 상태 |
 |---|---|---|
 | **Carrier (통신사)** | Playwright로 통신사 포털 자동화 → OTP 교환 → 이름/생년월일/성별 반환 | ✅ 운영 중 (LGU+는 reCAPTCHA 차단) |
 | **SMS 역방향** | 사용자가 지정 번호로 OTP 발송 → Android 앱 수신 → 웹훅 매칭 | ✅ 운영 중 |
 | **Email** | 통신사 전용 이메일(`@7.co.kr` 등) 발신 → Cloudflare Worker 수신 → 매칭 | ✅ 운영 중 |
+| **다날 (PortOne V2)** | 세션 생성 → 호스티드 페이지에서 PortOne 브라우저 SDK로 본인인증 → 서버가 PortOne API로 결과 재조회(재검증) | ✅ 운영 중 |
 
 ---
 
@@ -103,6 +104,10 @@
 | `DEFAULT_OBJECT_STORAGE_BUCKET_ID` | GCS Object Storage 버킷 ID (setupObjectStorage() 후 자동 설정) | 자동 설정 |
 | `PUBLIC_OBJECT_SEARCH_PATHS` | GCS 공개 오브젝트 검색 경로 (자동 설정) | 자동 설정 |
 | `PRIVATE_OBJECT_DIR` | GCS 비공개 오브젝트 디렉터리 (자동 설정) | 자동 설정 |
+| `PORTONE_V2_STORE_ID` | PortOne V2 상점 ID (다날 본인인증) | ✅ 다날 사용 시 필수 |
+| `PORTONE_V2_CHANNEL_KEY` | PortOne V2 다날 채널 키 | ✅ 다날 사용 시 필수 |
+| `PORTONE_V2_API_SECRET` | PortOne V2 서버-서버 API 시크릿 (결과 재조회용) | ✅ 다날 사용 시 필수 |
+| ~~`PORTONE_IMP_KEY`~~ / ~~`PORTONE_IMP_SECRET`~~ | **(폐지)** PortOne V1 자격증명 — 작업 중 V2로 전환되어 미사용 (→ `portone-v1-to-v2-switch.md`) | ❌ 미사용 |
 
 ---
 
@@ -189,6 +194,10 @@ pending → awaiting_otp → verified
 | GET | `/v1/verify/kakao/status/:sessionId` | JWT | 간편인증(카카오) 세션 상태 폴링 |
 | GET/POST | `/v1/id-card/*` | API Key | 신분증 진위확인/OCR (9개 엔드포인트, `routes/id-card.ts` 참고) |
 | POST/GET | `/v1/driver-license/*` | API Key | 운전면허 진위확인 (3개 엔드포인트, `routes/driver-license.ts` 참고) |
+| POST | `/v1/verify/danal/request` | API Key | 다날(PortOne V2) 본인인증 세션 생성 → `verification_url` 반환 |
+| GET | `/v1/verify/danal/status/:sessionId` | API Key | 다날 세션 상태 폴링 |
+| GET | `/v1/verify/danal/config/:sessionId` | 공개(세션ID로 게이팅) | 호스티드 페이지용 PortOne SDK 초기화값 조회 |
+| POST | `/v1/verify/danal/complete/:sessionId` | 공개(세션ID로 게이팅) | 서버가 sessionId로부터 identityVerificationId를 직접 유도해 PortOne API로 재검증 후 세션 확정 |
 | GET | `/admin/users` | Admin IP + Admin JWT | 사용자 목록 |
 | GET | `/admin/stats` | Admin IP + Admin JWT | 통계 |
 | GET | `/admin/sessions` | Admin IP + Admin JWT | 세션 목록 |
@@ -204,13 +213,13 @@ pending → awaiting_otp → verified
 | GET | `/admin/server-info` | Admin IP + Admin JWT | 서버 정보 |
 | GET/GET | `/api/vnc`, `/vnc` | 없음 | noVNC 디버깅 뷰어 |
 
-<!-- router-count: 19 -->
+<!-- router-count: 20 -->
 
 > **주의**: `adminRouter` 이후에 등록된 라우트는 모두 Admin IP + Admin JWT 가드를 상속한다 (→ `.agents/memory/api-router-admin-shadowing.md`).
 
 ---
 
-## 7. 3가지 인증 흐름 상세
+## 7. 4가지 인증 흐름 상세
 
 ### 7-1. Carrier (통신사) 인증
 
@@ -305,6 +314,50 @@ pending → awaiting_otp → verified
 **특이사항**:
 - Cloudflare Email Worker가 `@7.co.kr`, `@mms.kt.com` 등 통신사 이메일 수신 처리
 - 동일 이메일 + OTP 중복 매칭 방지: `WHERE status=pending` 원자적 재확인
+
+### 7-4. 다날 (PortOne V2) 본인인증
+
+```
+클라이언트         API 서버              호스티드 페이지(verifyme-web)      PortOne
+    |                  |                          |                          |
+    |-- POST /v1/      |                          |                          |
+    |   verify/danal/  |                          |                          |
+    |   request ------>|-- 세션 생성(DB)          |                          |
+    |<-- {sessionId,   |   identityVerificationId |                          |
+    |     verification_|   = `identity-           |                          |
+    |     url}         |     verification-        |                          |
+    |                  |     {sessionId}` 로 결정  |                          |
+    |                  |   (클라이언트 입력 신뢰 X)|                          |
+    |-- [사용자를 verification_url로 이동] ------->|                          |
+    |                  |                          |-- GET .../config/:id --> |
+    |                  |                          |<-- storeId/channelKey -- |
+    |                  |                          |-- PortOne 브라우저 SDK   |
+    |                  |                          |   requestIdentity        |
+    |                  |                          |   Verification() ------> |
+    |                  |                          |                <-- 다날 인증 진행 --|
+    |                  |                          |<-- 팝업 resolve/리디렉션 복귀 --|
+    |                  |<-- POST .../complete/:id |                          |
+    |                  |-- (재검증) GET PortOne   |                          |
+    |                  |   API로 identityVerification|                       |
+    |                  |   Id 직접 조회 --------------------------------->  |
+    |                  |<-------------------------------- 결과(CI/DI 등) -- |
+    |                  |-- DB: status=verified    |                          |
+    |                  |-- webhook 발송(선택)      |                          |
+    |                  |                          |<-- {status:"verified",  |
+    |                  |                          |     redirect_url} ------|
+    |-- GET /v1/verify/|                          |                          |
+    |   danal/status/  |                          |                          |
+    |   :id ---------->|                          |                          |
+    |<-- {status:      |                          |                          |
+    |     "verified",  |                          |                          |
+    |     ci, di, ...} |                          |                          |
+```
+
+**특이사항**:
+- **핵심 보안 설계**: `identityVerificationId`는 항상 서버가 `sessionId`로부터 결정적으로 유도(`identity-verification-{sessionId}`)한다. 호스티드 페이지·클라이언트가 보낸 값은 절대 신뢰하지 않고, `complete` 엔드포인트는 매번 서버가 직접 유도한 ID로 PortOne API를 재조회해 위조를 방지한다.
+- 원래 PortOne V1(구 아임포트) 연동으로 시작했으나, 작업 도중 사용자 요청으로 **V2로 전면 전환**됨 (→ `.agents/memory/portone-v1-to-v2-switch.md`).
+- `verification_sessions.portoneImpUid` 컬럼은 V1의 imp_uid 대신 V2 `identityVerificationId` 참조값을 저장한다 (컬럼명은 레거시 유지).
+- 데스크톱은 팝업 프로미스 resolve로, 모바일은 `redirectUrl` 리디렉션 복귀로 완료를 감지 — 호스티드 페이지(`verify-danal.tsx`)가 두 경로를 모두 처리한다.
 
 ---
 
@@ -516,6 +569,10 @@ pnpm --filter @workspace/api-spec run codegen
 | APK 다운로드 라우트 | `artifacts/api-server/src/routes/apk.ts` |
 | 신분증 진위확인 라우트 | `artifacts/api-server/src/routes/id-card.ts` |
 | 운전면허 진위확인 라우트 | `artifacts/api-server/src/routes/driver-license.ts` |
+| 다날(PortOne V2) 라우트 | `artifacts/api-server/src/routes/danal.ts` |
+| PortOne V2 클라이언트/ID 유도 로직 | `artifacts/api-server/src/lib/portone.ts` |
+| 다날 호스티드 페이지(고객 최종 사용자용) | `artifacts/verifyme-web/src/pages/verify-danal.tsx` |
+| 통합 인증 패널(다날 타일 포함) | `artifacts/verifyme-web/src/components/unified-verify-panel.tsx` |
 
 ---
 

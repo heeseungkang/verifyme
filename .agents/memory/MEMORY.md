@@ -32,3 +32,4 @@
 - [네이버 본인인증 실제 API — SSH 터널/라우트 함정](naver-idverify-real-api-live.md) — 터널은 부팅 시 명시적으로 켜야 함; 라우트 파일마다 /v1 prefix 유무가 달라 curl 재현 시 확인 필수.
 - [카카오 OAuth는 dev 도메인도 리디렉션 허용](kakao-oauth-dev-domain.md) — 네이버와 달리 카카오 콘솔은 dev preview 도메인도 redirect_uri로 등록돼 있어 dev에서 실제 로그인 화면까지 도달 가능; scope는 콘솔 검수 승인 항목과 코드가 항상 일치해야 함.
 - [OAuth popup done-page pattern](oauth-popup-done-page.md) — shared opener-aware close/redirect page for popup OAuth; JSON.stringify doesn't escape `</script>` (XSS), validate dest against `//` (open redirect), freshLogin via elapsed-time heuristic.
+- [PortOne 다날 V1→V2 전환 & 위조 방지](portone-v1-to-v2-switch.md) — 외부 인증 ID는 항상 서버가 sessionId로부터 결정론적으로 유도, 클라이언트 제공값은 절대 신뢰 금지.
