@@ -8,6 +8,7 @@ import { initLocalProxies } from "./lib/local-proxy";
 import { restoreProfileFromStorage } from "./lib/profile-storage";
 import { getProfileDir } from "./lib/id-card-automation";
 import { startVncServer } from "./lib/vnc-server";
+import { initSshTunnel, isSshConfigured } from "./lib/ssh-tunnel";
 
 const rawPort = process.env["PORT"];
 
@@ -51,4 +52,14 @@ const server = app.listen(port, (err) => {
   initLocalProxies().catch((e) => {
     logger.error({ err: e instanceof Error ? e.message : String(e) }, "Local proxy init failed");
   });
+
+  // 네이버 인증서 API는 등록된 고정 IP(ACL)에서만 호출을 허용하므로, SSH 게이트웨이
+  // 정보(SSH_TUNNEL_HOST + DOTNAME_GATEWAY_SSH_KEY/SSH_GATEWAY_KEY_B64)가 설정돼
+  // 있으면 서버 기동 시 항상 터널을 미리 열어 둔다 (naver-idverify 라우트는
+  // 이 터널이 준비돼 있어야만 요청을 보낸다).
+  if (isSshConfigured()) {
+    initSshTunnel().catch((e) => {
+      logger.error({ err: e instanceof Error ? e.message : String(e) }, "SSH 터널 초기화 실패");
+    });
+  }
 });

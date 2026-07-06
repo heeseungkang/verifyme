@@ -147,6 +147,14 @@ router.post("/v1/verify/naver-idverify/start", requireJwt, async (req: AuthReque
     }
     const errMsg = err instanceof Error ? err.message : String(err);
     logger.error({ errMsg }, "네이버 본인인증 인증 요청 API 실패");
+
+    if (errMsg === "not_exist_user") {
+      res.status(400).json({
+        error: "입력하신 이름·휴대폰번호·생년월일과 일치하는 네이버 계정을 찾을 수 없습니다. 정보를 확인해주세요.",
+      });
+      return;
+    }
+
     const naverError =
       errMsg === "not_allowed_address"
         ? "네이버에 등록되지 않은 서버 IP입니다 (인증서 API ACL 확인 필요)"

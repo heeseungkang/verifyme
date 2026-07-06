@@ -1,6 +1,6 @@
 # Verifyme.kr — AI 에이전트 온보딩 요약
 
-> 최종 업데이트: 2026-07-04  
+> 최종 업데이트: 2026-07-06  
 > 이 문서는 Remix 후 새 AI 에이전트가 코드베이스 탐색 없이 바로 작업을 시작하기 위한 단일 소스입니다.  
 > 상세 인증/세션 전략: `TOKEN_STRATEGY.md` | 코드 점검 이슈: `CODE_REVIEW.md`
 
@@ -180,10 +180,8 @@ pending → awaiting_otp → verified
 | POST | `/v1/verify/naver/start` | JWT | 간편인증(네이버)용 인증 세션 생성 + authorize URL 발급 |
 | GET | `/v1/verify/naver/callback` | 없음(공개, 네이버가 리디렉션) | 간편인증(네이버) OAuth 콜백 → 이름/휴대폰/생년월일/성별 매칭 |
 | GET | `/v1/verify/naver/status/:sessionId` | JWT | 간편인증(네이버) 세션 상태 폴링 |
-| POST | `/v1/verify/naver-idverify/start` | JWT | 네이버 본인인증 세션 생성 + 1단계(인증서 전용 앱, `NAVER_IDVERIFY_CLIENT_ID/SECRET`) authorize URL 발급 |
-| GET | `/v1/verify/naver-idverify/callback` | 없음(공개, 네이버가 리디렉션) | 1단계 콜백(인증서 본인확인만 수행, 프로필 조회 불가) → 2단계 authorize로 재리디렉션 |
-| GET | `/v1/verify/naver-idverify/profile-callback` | 없음(공개, 네이버가 리디렉션) | 2단계 콜백(로그인 앱, `NAVER_CLIENT_ID/SECRET`) → 이름/휴대폰/생년월일/성별 조회 및 매칭 |
-| GET | `/v1/verify/naver-idverify/status/:sessionId` | JWT | 네이버 본인인증 세션 상태 폴링 |
+| POST | `/v1/verify/naver-idverify/start` | JWT | 네이버 본인인증(인증서 Profile 방식, `NAVER_IDVERIFY_CLIENT_ID/SECRET`) — 서버-서버 인증 요청 API 호출, OAuth 리디렉션 없음. SSH 터널(고정 한국 IP) 경유 필수 |
+| GET | `/v1/verify/naver-idverify/status/:sessionId` | JWT | 네이버 본인인증 세션 상태 폴링 — pending 중엔 인증 상태 조회 API, success 확인 시 결과 조회 API(세션당 1회만 호출 가능)로 이름/휴대폰/생년월일/성별 매칭 |
 | GET | `/v1/auth/kakao/start` | 없음 | 카카오 로그인/회원가입 authorize URL로 리디렉션 |
 | GET | `/v1/auth/kakao/callback` | 없음(공개, 카카오가 리디렉션) | 카카오 OAuth 콜백 → 계정 생성/로그인 + 프로필(닉네임/성별/생일/출생연도/휴대폰) 저장 후 JWT 발급 |
 | POST | `/v1/verify/kakao/start` | JWT | 간편인증(카카오)용 인증 세션 생성 + authorize URL 발급 |
