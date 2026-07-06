@@ -109,7 +109,7 @@ type CarrierPhase =
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
-const KT_CARRIER_OPTIONS: { value: CarrierCode; label: string }[] = [
+export const KT_CARRIER_OPTIONS: { value: CarrierCode; label: string }[] = [
   { value: "kt",       label: "KT" },
   { value: "kt_mvno",  label: "KT알뜰폰" },
   { value: "skt",      label: "SK텔레콤 (SKT)" },
@@ -118,12 +118,12 @@ const KT_CARRIER_OPTIONS: { value: CarrierCode; label: string }[] = [
   { value: "lgu_mvno", label: "LGU+ 알뜰폰" },
 ];
 
-const LGU_CARRIER_OPTIONS: { value: CarrierCode; label: string }[] = [
+export const LGU_CARRIER_OPTIONS: { value: CarrierCode; label: string }[] = [
   { value: "lgu_mvno", label: "LGU+ 알뜰폰" },
   { value: "lgu",      label: "LG U+ (정규)" },
 ];
 
-const SKT_CARRIER_OPTIONS: { value: CarrierCode; label: string }[] = [
+export const SKT_CARRIER_OPTIONS: { value: CarrierCode; label: string }[] = [
   { value: "skt",      label: "SK텔레콤 (SKT)" },
   { value: "skt_mvno", label: "SKT 알뜰폰" },
 ];
@@ -159,7 +159,7 @@ async function apiFetch<T>(path: string, options: RequestInit): Promise<T> {
 }
 
 /** Convert YYYYMMDD (8-digit) → YYMMDD (6-digit). Passthrough if already 6. */
-function toYYMMDD(v: string): string {
+export function toYYMMDD(v: string): string {
   const digits = v.replace(/[^0-9]/g, "");
   if (digits.length === 8) return digits.slice(2);
   return digits.slice(0, 6);
@@ -301,7 +301,7 @@ function StatusBadge({ phase, expiresAt }: { phase: PanelPhase; expiresAt?: Date
 // ---------------------------------------------------------------------------
 // useCarrierFlow — shared automation logic for KT / LGU+ panels
 // ---------------------------------------------------------------------------
-function useCarrierFlow(getAuthHeaders: () => Record<string, string> | null) {
+export function useCarrierFlow(getAuthHeaders: () => Record<string, string> | null) {
   const [phase, setPhase] = useState<CarrierPhase>({ kind: "idle" });
   const [otp, setOtp] = useState("");
   const [shot, setShot] = useState<{ image: string | null; step: string | null; done: boolean }>({
@@ -465,7 +465,7 @@ function useCarrierFlow(getAuthHeaders: () => Record<string, string> | null) {
 // ---------------------------------------------------------------------------
 // CarrierResultViews — shared result UI for KT/LG panels
 // ---------------------------------------------------------------------------
-function CarrierResultViews({
+export function CarrierResultViews({
   phase, otp, setOtp, shot, reset, confirmOtp,
   portalLabel, formName, formPhone, formCarrierLabel,
 }: {

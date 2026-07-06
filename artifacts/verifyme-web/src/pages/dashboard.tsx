@@ -20,6 +20,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { VerifyTestSection } from "@/components/verify-test-panel";
 import { EasyAuthTestSection } from "@/components/easy-auth-test-panel";
+import { UnifiedVerifySection } from "@/components/unified-verify-panel";
 
 export default function Dashboard() {
   const { isAuthenticated } = useAuth();
@@ -67,7 +68,7 @@ export default function Dashboard() {
 
   const { data: user, isLoading: userLoading } = useGetMe();
   const isTestUser = user?.email === "daniel@dotname.co.kr";
-  const effectiveTab = (activeTab === "verify" || activeTab === "easy-auth") && !isTestUser ? "overview" : activeTab;
+  const effectiveTab = (activeTab === "verify" || activeTab === "easy-auth" || activeTab === "unified") && !isTestUser ? "overview" : activeTab;
   const { data: apiKeys, isLoading: keysLoading } = useListApiKeys();
   const { data: overviewData, isLoading: overviewLoading } = useListVerificationHistory({
     dateFrom: `${overviewDateFrom}T00:00:00.000Z`,
@@ -196,6 +197,14 @@ export default function Dashboard() {
                 className={`flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${activeTab === "easy-auth" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground hover:text-foreground"}`}
               >
                 <UserIcon className="h-4 w-4" /> 간편인증테스트
+              </button>
+            )}
+            {isTestUser && (
+              <button
+                onClick={() => setActiveTab("unified")}
+                className={`flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${activeTab === "unified" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground hover:text-foreground"}`}
+              >
+                <Shield className="h-4 w-4" /> 통합 인증 테스트
               </button>
             )}
             <button
@@ -506,6 +515,20 @@ export default function Dashboard() {
                 </CardHeader>
                 <CardContent>
                   <EasyAuthTestSection />
+                </CardContent>
+              </Card>
+            )}
+
+            {effectiveTab === "unified" && (
+              <Card>
+                <CardHeader>
+                  <CardTitle>통합 인증 테스트</CardTitle>
+                  <CardDescription>
+                    정부24 간편인증 화면처럼 8가지 인증 방식(네이버·카카오·통신사·문자·메일)을 하나의 팝업에서 선택해 테스트합니다.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <UnifiedVerifySection />
                 </CardContent>
               </Card>
             )}

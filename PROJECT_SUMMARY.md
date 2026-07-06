@@ -177,14 +177,14 @@ pending → awaiting_otp → verified
 | GET | `/v1/sms-receiver.apk` | 없음 | APK 다운로드 |
 | GET | `/v1/auth/naver/start` | 없음 | 네이버 로그인/회원가입 authorize URL로 리디렉션 |
 | GET | `/v1/auth/naver/callback` | 없음(공개, 네이버가 리디렉션) | 네이버 OAuth 콜백 → 계정 생성/로그인 + 프로필(닉네임/성별/생일/출생연도/휴대폰) 저장 후 JWT 발급 |
-| POST | `/v1/verify/naver/start` | JWT | 간편인증(네이버)용 인증 세션 생성 + authorize URL 발급 |
+| POST | `/v1/verify/naver/start` | JWT | 간편인증(네이버)용 인증 세션 생성 + authorize URL 발급 (`returnTab` 옵션: 콜백이 대시보드의 해당 탭 — 예: `unified` — 으로 복귀) |
 | GET | `/v1/verify/naver/callback` | 없음(공개, 네이버가 리디렉션) | 간편인증(네이버) OAuth 콜백 → 이름/휴대폰/생년월일/성별 매칭 |
 | GET | `/v1/verify/naver/status/:sessionId` | JWT | 간편인증(네이버) 세션 상태 폴링 |
 | POST | `/v1/verify/naver-idverify/start` | JWT | 네이버 본인인증(인증서 Profile 방식, `NAVER_IDVERIFY_CLIENT_ID/SECRET`) — 서버-서버 인증 요청 API 호출, OAuth 리디렉션 없음. SSH 터널(고정 한국 IP) 경유 필수 |
 | GET | `/v1/verify/naver-idverify/status/:sessionId` | JWT | 네이버 본인인증 세션 상태 폴링 — pending 중엔 인증 상태 조회 API, success 확인 시 결과 조회 API(세션당 1회만 호출 가능)로 이름/휴대폰/생년월일/성별 매칭 |
 | GET | `/v1/auth/kakao/start` | 없음 | 카카오 로그인/회원가입 authorize URL로 리디렉션 |
 | GET | `/v1/auth/kakao/callback` | 없음(공개, 카카오가 리디렉션) | 카카오 OAuth 콜백 → 계정 생성/로그인 + 프로필(닉네임/성별/생일/출생연도/휴대폰) 저장 후 JWT 발급 |
-| POST | `/v1/verify/kakao/start` | JWT | 간편인증(카카오)용 인증 세션 생성 + authorize URL 발급 |
+| POST | `/v1/verify/kakao/start` | JWT | 간편인증(카카오)용 인증 세션 생성 + authorize URL 발급 (`returnTab` 옵션: 콜백이 대시보드의 해당 탭 — 예: `unified` — 으로 복귀) |
 | GET | `/v1/verify/kakao/callback` | 없음(공개, 카카오가 리디렉션) | 간편인증(카카오) OAuth 콜백 → 이름/휴대폰/생년월일/성별 매칭 |
 | GET | `/v1/verify/kakao/status/:sessionId` | JWT | 간편인증(카카오) 세션 상태 폴링 |
 | GET/POST | `/v1/id-card/*` | API Key | 신분증 진위확인/OCR (9개 엔드포인트, `routes/id-card.ts` 참고) |

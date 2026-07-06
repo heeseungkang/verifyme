@@ -43,6 +43,8 @@ const StartBody = z.object({
   /** YYYYMMDD (8자리) */
   birthdate: z.string().regex(/^\d{8}$/),
   gender: z.enum(["M", "F"]),
+  /** 콜백 복귀 시 이동할 대시보드 탭 (기본: easy-auth). 통합 인증 테스트에서 호출 시 "unified" */
+  returnTab: z.enum(["easy-auth", "unified"]).optional(),
 });
 
 /** 카카오 프로필의 "male"/"female" 표기를 verification_sessions.verified_gender 컬럼 값으로 변환 */
@@ -95,7 +97,7 @@ router.post("/v1/verify/kakao/start", requireJwt, async (req: AuthRequest, res) 
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid request" });
     return;
   }
-  const { name, phone, birthdate, gender } = parsed.data;
+  const { name, phone, birthdate, gender, returnTab } = parsed.data;
 
   const sessionId = crypto.randomUUID();
   const state = crypto.randomBytes(16).toString("hex");
@@ -112,6 +114,7 @@ router.post("/v1/verify/kakao/start", requireJwt, async (req: AuthRequest, res) 
       expectedName: name,
       expectedBirthdate: birthdate,
       expectedGender: gender,
+      returnTab,
     }),
     expiresAt,
   });
@@ -140,8 +143,9 @@ router.get("/v1/verify/kakao/callback", async (req, res) => {
   const state = String(req.query["state"] ?? "");
   const kakaoError = req.query["error"] as string | undefined;
 
-  // 프론트엔드로 돌려보낼 기본 경로 (대시보드 간편인증 탭)
-  const redirectBase = "/dashboard?tab=easy-auth&method=kakao";
+  // 프론트엔드로 돌려보낼 기본 경로 (대시보드 간편인증 탭).
+  // 세션 metadata의 returnTab에 따라 "통합 인증 테스트" 탭으로 재조정될 수 있다.
+  let redirectBase = "/dashboard?tab=easy-auth&method=kakao";
 
   if (kakaoError || !code || !state) {
     res.redirect(`${redirectBase}&naver_result=error`);
@@ -167,6 +171,17 @@ router.get("/v1/verify/kakao/callback", async (req, res) => {
     return;
   }
 
+  const meta = JSON.parse(dbSession.metadata ?? "{}") as {
+    state?: string;
+    expectedName?: string;
+    expectedBirthdate?: string;
+    expectedGender?: string;
+    returnTab?: string;
+  };
+  if (meta.returnTab === "unified") {
+    redirectBase = "/dashboard?tab=unified&method=kakao";
+  }
+
   if (new Date() > new Date(dbSession.expiresAt)) {
     await db
       .update(verificationSessionsTable)
@@ -176,13 +191,6 @@ router.get("/v1/verify/kakao/callback", async (req, res) => {
     res.redirect(`${redirectBase}&naver_result=expired&sessionId=${dbSession.id}`);
     return;
   }
-
-  const meta = JSON.parse(dbSession.metadata ?? "{}") as {
-    state?: string;
-    expectedName?: string;
-    expectedBirthdate?: string;
-    expectedGender?: string;
-  };
 
   try {
     const callbackUrl = getCallbackUrl(req);
