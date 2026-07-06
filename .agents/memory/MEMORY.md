@@ -28,6 +28,7 @@
 - [네이버 프로필 필드는 앱 단위 스코프](naver-idverify-profile-scope.md) — 이름/휴대폰/생년은 그 code를 발급한 앱의 콘솔 설정에만 종속; 다른 앱 자격증명으론 못 받음, 2단계 OAuth 체인 필요.
 - [OAuth 기능은 verify.me.kr(운영)에서 테스트](oauth-testing-needs-prod-domain.md) — 콜백 URL이 운영 도메인 전용이고, 퍼블리시 전 운영 도메인은 구버전 서빙; dev에선 폼/API콜만, 실제 리디렉션은 배포 후.
 - [토스 로그인(앱인토스) 구조·차단요소](toss-login-appintoss.md) — 카카오/네이버와 달리 미니앱 전용+mTLS 인증서+이메일 복호화키 필요; 카카오/네이버식 웹 리다이렉트 버튼으로는 동작 안 함.
+- [SMS 인증 dev/prod webhook 불일치](sms-dev-prod-webhook-mismatch.md) — 실기기는 항상 prod로 webhook 전송, dev 미리보기로 테스트하면 세션이 dev DB에 있어 영원히 매칭 안 됨("SMS 수신 확인 중" 무한대기).
 - [네이버 본인인증 실제 API — SSH 터널/라우트 함정](naver-idverify-real-api-live.md) — 터널은 부팅 시 명시적으로 켜야 함; 라우트 파일마다 /v1 prefix 유무가 달라 curl 재현 시 확인 필수.
 - [카카오 OAuth는 dev 도메인도 리디렉션 허용](kakao-oauth-dev-domain.md) — 네이버와 달리 카카오 콘솔은 dev preview 도메인도 redirect_uri로 등록돼 있어 dev에서 실제 로그인 화면까지 도달 가능; scope는 콘솔 검수 승인 항목과 코드가 항상 일치해야 함.
 - [OAuth popup done-page pattern](oauth-popup-done-page.md) — shared opener-aware close/redirect page for popup OAuth; JSON.stringify doesn't escape `</script>` (XSS), validate dest against `//` (open redirect), freshLogin via elapsed-time heuristic.
