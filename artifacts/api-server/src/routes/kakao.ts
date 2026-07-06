@@ -246,16 +246,18 @@ router.get("/v1/verify/kakao/callback", async (req, res) => {
 
     // 카카오는 "이름" 동의항목이 승인·동의되어 있어도, 계정이 실명인증(카카오페이/카카오톡
     // 인증서 등)을 완료하지 않았으면 이름 값 자체를 내려주지 않는다(필드 부재). 이 경우
-    // "불일치"로 취급하지 않고 이름 검증을 건너뛰며, 휴대폰번호+생년월일+성별만으로 본인확인한다.
+    // "불일치"로 취급하지 않고 이름 검증을 건너뛴다.
+    // 검증 기준: 휴대폰번호 + 생년월일이 일치하면 성공. 이름/성별 불일치는 허용.
     const hasKakaoName = !!p.name;
     const nameSkipped = !hasKakaoName;
     const nameMatch = nameSkipped ? true : p.name!.trim() === (meta.expectedName ?? "").trim();
     const phoneMatch = !!kakaoPhone && kakaoPhone === dbSession.phone;
     const birthdateMatch = !!kakaoBirthdate && kakaoBirthdate === (meta.expectedBirthdate ?? "");
     const genderMatch = !!p.gender && toMF(p.gender) === (meta.expectedGender ?? "");
-    const verified = nameMatch && phoneMatch && birthdateMatch && genderMatch;
+    // 핸드폰번호 + 생년월일 일치 시 성공 (이름/성별 불일치는 허용)
+    const verified = phoneMatch && birthdateMatch;
 
-    if (!verified || nameSkipped) {
+    if (!verified) {
       logger.warn(
         {
           sessionId: dbSession.id,
@@ -270,7 +272,7 @@ router.get("/v1/verify/kakao/callback", async (req, res) => {
           hasKakaoBirthdate: !!kakaoBirthdate,
           hasKakaoGender: !!p.gender,
         },
-        nameSkipped ? "카카오 실명인증 정보 없음 — 이름 검증 건너뜀" : "카카오 본인확인 불일치",
+        "카카오 본인확인 불일치 (전화번호 또는 생년월일 불일치)",
       );
     }
 
