@@ -637,7 +637,7 @@ export function UnifiedVerifySection() {
         >
           {/* 헤더 (정부24 스타일 네이비 바) */}
           <div className="flex items-center justify-between px-6 py-4" style={{ backgroundColor: "#1b2a4a" }}>
-            <DialogTitle className="text-base font-semibold text-white">간편인증</DialogTitle>
+            <DialogTitle className="text-xl font-bold tracking-tight text-white">간편인증</DialogTitle>
             <span className="text-sm font-bold text-white/90">verify<span className="text-sky-300">.me</span></span>
           </div>
 
@@ -660,7 +660,7 @@ export function UnifiedVerifySection() {
                       }`}
                     >
                       {m.tile}
-                      <span className="text-center text-[11px] font-medium leading-tight text-foreground">
+                      <span className="text-center text-xs font-semibold leading-tight tracking-tight text-foreground">
                         {m.label}
                       </span>
                     </button>
