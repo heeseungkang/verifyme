@@ -1,23 +1,20 @@
 /**
- * "네이버 본인인증" — 2단계 체인 플로우.
+ * "네이버 본인인증" — 네이버 인증서 Profile 방식 서버-서버 API.
  *
- * 네이버 "본인인증(인증서)" 전용 앱(NAVER_IDVERIFY_CLIENT_ID/SECRET)은 사용자에게
- * "네이버 인증서로 인증해 주세요" 화면을 띄워 강화된 본인확인을 요구하지만, 이 앱은
- * 네이버 개발자센터의 "제공 정보 선택"에 이름/휴대전화번호/생일/출생연도 항목 자체가
- * 없어 `/v1/nid/me` 프로필 조회로는 그 값들을 절대 받을 수 없다 (네이버 프로필 필드는
- * "code를 발급한 그 앱"의 권한 설정에 묶여 있다 — 앱 사이에 공유되지 않음).
+ * 이전에는 NAVER_IDVERIFY_CLIENT_ID 앱이 "네이버 인증서" 서비스 승인 전이라, OAuth
+ * authorize/token만으로 "인증서 인증했다"는 사실만 확인하고 로그인 앱(NAVER_CLIENT_ID)의
+ * 프로필 조회로 이름/휴대폰/생년월일을 대신 받아오는 2단계 우회책을 썼다.
  *
- * 그래서 아래 두 단계를 이어 붙인다:
- *   1단계: NAVER_IDVERIFY_CLIENT_ID로 인증서 인증 (본인확인 강화 단계, 프로필 조회 없음)
- *   2단계: 1단계 성공 시 곧바로 NAVER_CLIENT_ID(로그인 앱)로 다시 authorize →
- *          그 앱 토큰으로 `/v1/nid/me`를 조회해 이름/휴대폰/생년월일을 매칭한다.
+ * 이제 네이버가 NAVER_IDVERIFY_CLIENT_ID 앱에 실제 "네이버 인증서" 서비스를 승인·활성화했으므로,
+ * 아래처럼 진짜 인증서 API(인증 요청 → 인증 상태 조회 → 인증 결과 조회, 모두 서버-서버 REST 호출,
+ * lib/naver-cert.ts)로 완전히 교체한다. OAuth 리다이렉트/콜백은 더 이상 없다 — 사용자는 네이버앱
+ * 푸시 알림으로 인증서 인증을 완료하고, 이 화면은 결과가 나올 때까지 상태를 폴링만 한다.
+ * (네이버 로그인 앱 NAVER_CLIENT_ID/SECRET은 이 플로우에서 더 이상 쓰지 않는다.)
  *
- * 사용자 입장에서는 네이버 화면이 연속으로 두 번 뜬다 (인증서 인증 → 로그인 동의).
+ * 스펙 출처: 네이버 인증서 간편인증 연동 가이드 V3.3.0(Profile 방식) — 대외비.
  *
- * POST /v1/verify/naver-idverify/start              — 세션 생성 + 1단계 authorize URL 발급 (JWT 필요)
- * GET  /v1/verify/naver-idverify/callback            — 1단계 콜백 (공개) → 2단계 authorize로 재리디렉션
- * GET  /v1/verify/naver-idverify/profile-callback     — 2단계 콜백 (공개, 로그인 앱) → 프로필 매칭
- * GET  /v1/verify/naver-idverify/status/:sessionId    — 세션 상태 폴링 (JWT 필요)
+ * POST /v1/verify/naver-idverify/start              — 세션 생성 + 네이버 인증 요청 API 호출 (JWT 필요)
+ * GET  /v1/verify/naver-idverify/status/:sessionId    — 상태 폴링, 완료 시 결과 조회 API를 1회 호출 (JWT 필요)
  */
 
 import { Router, type Request } from "express";
@@ -27,22 +24,18 @@ import { eq } from "drizzle-orm";
 import { db, verificationSessionsTable } from "@workspace/db";
 import { requireJwt, type AuthRequest } from "../middlewares/requireJwt";
 import { logger } from "../lib/logger";
+import {
+  requestAuth,
+  getAuthStatus,
+  getAuthResult,
+  NaverCertTunnelUnavailableError,
+  type DeviceCode,
+} from "../lib/naver-cert";
 
 const router = Router();
 
-// 1단계: 네이버 "본인인증(인증서)" 전용 앱
 const NAVER_IDVERIFY_CLIENT_ID = process.env.NAVER_IDVERIFY_CLIENT_ID;
 const NAVER_IDVERIFY_CLIENT_SECRET = process.env.NAVER_IDVERIFY_CLIENT_SECRET;
-
-// 2단계: 네이버 "로그인" 앱 (이름/휴대폰/생년월일 프로필 조회는 이 앱으로만 가능)
-const NAVER_CLIENT_ID = process.env.NAVER_CLIENT_ID;
-const NAVER_CLIENT_SECRET = process.env.NAVER_CLIENT_SECRET;
-
-// 네이버 개발자센터 Callback URL에는 이 값들과 정확히 일치하는 주소를 등록해야 한다
-// (운영은 /api 접두사가 붙는다 — prod-routing-api-server 참고).
-// - "네이버 본인인증" 앱(NAVER_IDVERIFY_CLIENT_ID)   → getIdverifyCallbackUrl() 값
-// - "네이버 로그인" 앱(NAVER_CLIENT_ID)               → getProfileCallbackUrl() 값 (로그인 앱에 추가 등록 필요)
-const APP_DOMAIN = process.env.APP_DOMAIN ?? process.env.REPLIT_DEV_DOMAIN ?? "verifyme.kr";
 
 const StartBody = z.object({
   name: z.string().min(1),
@@ -53,55 +46,45 @@ const StartBody = z.object({
   gender: z.enum(["M", "F"]),
 });
 
-/** 네이버 프로필의 "M"/"F"/"U" 표기를 verification_sessions.verified_gender 컬럼 값으로 변환 */
+/** 네이버 프로필의 "M"/"F" 표기를 verification_sessions.verified_gender 컬럼 값으로 변환 */
 function normalizeGender(naverGender: string | undefined): "male" | "female" | "unknown" {
   if (naverGender === "M") return "male";
   if (naverGender === "F") return "female";
   return "unknown";
 }
 
-function getIdverifyCallbackUrl(req: Request): string {
-  const prefix = req.originalUrl.startsWith("/api/") ? "/api" : "";
-  return `https://${APP_DOMAIN}${prefix}/v1/verify/naver-idverify/callback`;
-}
-
-function getProfileCallbackUrl(req: Request): string {
-  const prefix = req.originalUrl.startsWith("/api/") ? "/api" : "";
-  return `https://${APP_DOMAIN}${prefix}/v1/verify/naver-idverify/profile-callback`;
-}
-
 function normalizePhone(raw: string | undefined | null): string {
   return (raw ?? "").replace(/[^0-9]/g, "");
 }
 
+function detectDeviceCode(req: Request): DeviceCode {
+  const ua = req.headers["user-agent"] ?? "";
+  if (/iPad|Tablet/i.test(ua)) return "TB";
+  if (/Mobi|Android|iPhone/i.test(ua)) return "MO";
+  return "PC";
+}
+
 type SessionMeta = {
-  state?: string;
-  state2?: string;
   expectedName?: string;
   expectedBirthdate?: string;
   expectedGender?: string;
-  idverifyVerified?: boolean;
+  txId?: string;
+  lastCheckedAt?: string;
+  error?: string;
+  detail?: string;
+  nameMatch?: boolean;
+  phoneMatch?: boolean;
+  birthdateMatch?: boolean;
+  genderMatch?: boolean;
+  ci?: string | null;
   [key: string]: unknown;
 };
 
-async function findSessionByStateField(
-  field: "state" | "state2",
-  value: string,
-): Promise<typeof verificationSessionsTable.$inferSelect | undefined> {
-  const sessions = await db
-    .select()
-    .from(verificationSessionsTable)
-    .where(eq(verificationSessionsTable.method, "naver_idverify"));
+// 세션당 인증 결과 조회 API는 완료 후 딱 1번만 호출 가능하다 — 동시 폴링 요청이 겹치면
+// 두 번째 호출이 invalid_tx_id로 실패하므로, 프로세스 내에서 세션별 단일 비행으로 막는다.
+const pollInFlight = new Map<string, Promise<void>>();
 
-  return sessions.find((s) => {
-    if (!s.metadata) return false;
-    try {
-      return (JSON.parse(s.metadata) as SessionMeta)[field] === value;
-    } catch {
-      return false;
-    }
-  });
-}
+const STATUS_POLL_MIN_INTERVAL_MS = 3000;
 
 // ---------------------------------------------------------------------------
 // POST /v1/verify/naver-idverify/start
@@ -110,12 +93,6 @@ router.post("/v1/verify/naver-idverify/start", requireJwt, async (req: AuthReque
   if (!NAVER_IDVERIFY_CLIENT_ID || !NAVER_IDVERIFY_CLIENT_SECRET) {
     res.status(503).json({
       error: "네이버 본인인증이 아직 설정되지 않았습니다 (NAVER_IDVERIFY_CLIENT_ID/SECRET 누락)",
-    });
-    return;
-  }
-  if (!NAVER_CLIENT_ID || !NAVER_CLIENT_SECRET) {
-    res.status(503).json({
-      error: "네이버 본인인증 2단계(프로필 조회)에 필요한 로그인 앱 설정이 없습니다 (NAVER_CLIENT_ID/SECRET 누락)",
     });
     return;
   }
@@ -128,247 +105,55 @@ router.post("/v1/verify/naver-idverify/start", requireJwt, async (req: AuthReque
   const { name, phone, birthdate, gender } = parsed.data;
 
   const sessionId = crypto.randomUUID();
-  const state = crypto.randomBytes(16).toString("hex");
-  // 인증서 인증 + 로그인 동의, 두 번의 왕복이 필요하므로 5분보다 여유를 둔다.
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
-  await db.insert(verificationSessionsTable).values({
-    id: sessionId,
-    userId: req.userId!,
-    method: "naver_idverify",
-    status: "pending",
-    phone: normalizePhone(phone),
-    metadata: JSON.stringify({
-      state,
-      expectedName: name,
-      expectedBirthdate: birthdate,
-      expectedGender: gender,
-    } satisfies SessionMeta),
-    expiresAt,
-  });
-
-  const callbackUrl = getIdverifyCallbackUrl(req);
-  const authUrl =
-    "https://nid.naver.com/oauth2.0/authorize" +
-    `?response_type=code` +
-    `&client_id=${encodeURIComponent(NAVER_IDVERIFY_CLIENT_ID)}` +
-    `&redirect_uri=${encodeURIComponent(callbackUrl)}` +
-    `&state=${encodeURIComponent(state)}`;
-
-  res.status(202).json({
-    sessionId,
-    authUrl,
-    expiresAt: expiresAt.toISOString(),
-  });
-});
-
-// ---------------------------------------------------------------------------
-// GET /v1/verify/naver-idverify/callback  (1단계, 공개 — 네이버 인증서 앱이 리디렉션)
-// ---------------------------------------------------------------------------
-router.get("/v1/verify/naver-idverify/callback", async (req, res) => {
-  const code = String(req.query["code"] ?? "");
-  const state = String(req.query["state"] ?? "");
-  const naverError = req.query["error"] as string | undefined;
-
-  const redirectBase = "/dashboard?tab=easy-auth&method=naver_idverify";
-
-  if (naverError || !code || !state) {
-    res.redirect(`${redirectBase}&naver_result=error`);
-    return;
-  }
-
-  const dbSession = await findSessionByStateField("state", state);
-
-  if (!dbSession) {
-    res.redirect(`${redirectBase}&naver_result=error&reason=session_not_found`);
-    return;
-  }
-
-  if (new Date() > new Date(dbSession.expiresAt)) {
-    await db
-      .update(verificationSessionsTable)
-      .set({ status: "expired" })
-      .where(eq(verificationSessionsTable.id, dbSession.id))
-      .catch(() => {});
-    res.redirect(`${redirectBase}&naver_result=expired&sessionId=${dbSession.id}`);
-    return;
-  }
-
-  const meta = JSON.parse(dbSession.metadata ?? "{}") as SessionMeta;
-
   try {
-    const callbackUrl = getIdverifyCallbackUrl(req);
-    const tokenRes = await fetch(
-      "https://nid.naver.com/oauth2.0/token" +
-        `?grant_type=authorization_code` +
-        `&client_id=${encodeURIComponent(NAVER_IDVERIFY_CLIENT_ID ?? "")}` +
-        `&client_secret=${encodeURIComponent(NAVER_IDVERIFY_CLIENT_SECRET ?? "")}` +
-        `&code=${encodeURIComponent(code)}` +
-        `&state=${encodeURIComponent(state)}` +
-        `&redirect_uri=${encodeURIComponent(callbackUrl)}`,
-    );
-    const tokenData = (await tokenRes.json()) as { access_token?: string; error?: string };
-    if (!tokenData.access_token) {
-      throw new Error(tokenData.error ?? "TOKEN_EXCHANGE_FAILED");
-    }
-
-    // 1단계는 "네이버 인증서로 본인확인 했다"는 사실만 증명한다 (프로필 조회 불가한 앱).
-    // 곧바로 2단계(로그인 앱)로 넘어가 이름/휴대폰/생년월일을 조회한다.
-    const state2 = crypto.randomBytes(16).toString("hex");
-    const nextMeta: SessionMeta = { ...meta, idverifyVerified: true, state2 };
-
-    await db
-      .update(verificationSessionsTable)
-      .set({ metadata: JSON.stringify(nextMeta) })
-      .where(eq(verificationSessionsTable.id, dbSession.id));
-
-    const profileCallbackUrl = getProfileCallbackUrl(req);
-    const profileAuthUrl =
-      "https://nid.naver.com/oauth2.0/authorize" +
-      `?response_type=code` +
-      `&client_id=${encodeURIComponent(NAVER_CLIENT_ID ?? "")}` +
-      `&redirect_uri=${encodeURIComponent(profileCallbackUrl)}` +
-      `&state=${encodeURIComponent(state2)}`;
-
-    res.redirect(profileAuthUrl);
-  } catch (err: unknown) {
-    const errMsg = err instanceof Error ? err.message : String(err);
-    logger.error({ sessionId: dbSession.id, errMsg }, "Naver 본인인증 1단계(인증서) 콜백 실패");
-    await db
-      .update(verificationSessionsTable)
-      .set({ status: "failed", metadata: JSON.stringify({ ...meta, error: "IDVERIFY_STEP_FAILED", detail: errMsg }) })
-      .where(eq(verificationSessionsTable.id, dbSession.id))
-      .catch(() => {});
-    res.redirect(`${redirectBase}&naver_result=error&sessionId=${dbSession.id}`);
-  }
-});
-
-// ---------------------------------------------------------------------------
-// GET /v1/verify/naver-idverify/profile-callback  (2단계, 공개 — 네이버 로그인 앱이 리디렉션)
-// ---------------------------------------------------------------------------
-router.get("/v1/verify/naver-idverify/profile-callback", async (req, res) => {
-  const code = String(req.query["code"] ?? "");
-  const state2 = String(req.query["state"] ?? "");
-  const naverError = req.query["error"] as string | undefined;
-
-  const redirectBase = "/dashboard?tab=easy-auth&method=naver_idverify";
-
-  if (naverError || !code || !state2) {
-    res.redirect(`${redirectBase}&naver_result=error`);
-    return;
-  }
-
-  const dbSession = await findSessionByStateField("state2", state2);
-
-  if (!dbSession) {
-    res.redirect(`${redirectBase}&naver_result=error&reason=session_not_found`);
-    return;
-  }
-
-  if (new Date() > new Date(dbSession.expiresAt)) {
-    await db
-      .update(verificationSessionsTable)
-      .set({ status: "expired" })
-      .where(eq(verificationSessionsTable.id, dbSession.id))
-      .catch(() => {});
-    res.redirect(`${redirectBase}&naver_result=expired&sessionId=${dbSession.id}`);
-    return;
-  }
-
-  const meta = JSON.parse(dbSession.metadata ?? "{}") as SessionMeta;
-
-  if (!meta.idverifyVerified) {
-    res.redirect(`${redirectBase}&naver_result=error&reason=idverify_step_missing&sessionId=${dbSession.id}`);
-    return;
-  }
-
-  try {
-    const profileCallbackUrl = getProfileCallbackUrl(req);
-    const tokenRes = await fetch(
-      "https://nid.naver.com/oauth2.0/token" +
-        `?grant_type=authorization_code` +
-        `&client_id=${encodeURIComponent(NAVER_CLIENT_ID ?? "")}` +
-        `&client_secret=${encodeURIComponent(NAVER_CLIENT_SECRET ?? "")}` +
-        `&code=${encodeURIComponent(code)}` +
-        `&state=${encodeURIComponent(state2)}` +
-        `&redirect_uri=${encodeURIComponent(profileCallbackUrl)}`,
-    );
-    const tokenData = (await tokenRes.json()) as { access_token?: string; error?: string };
-    if (!tokenData.access_token) {
-      throw new Error(tokenData.error ?? "TOKEN_EXCHANGE_FAILED");
-    }
-
-    const profileRes = await fetch("https://openapi.naver.com/v1/nid/me", {
-      headers: { Authorization: `Bearer ${tokenData.access_token}` },
+    const { txId } = await requestAuth({
+      clientId: NAVER_IDVERIFY_CLIENT_ID,
+      clientSecret: NAVER_IDVERIFY_CLIENT_SECRET,
+      realName: name,
+      birthday: birthdate,
+      mobile: phone,
+      deviceCode: detectDeviceCode(req),
     });
-    const profileData = (await profileRes.json()) as {
-      resultcode?: string;
-      response?: {
-        name?: string;
-        mobile?: string;
-        birthyear?: string;
-        birthday?: string; // MM-DD
-        nickname?: string;
-        email?: string;
-        profile_image?: string;
-        gender?: string; // "M" | "F" | "U"
-        age?: string; // "20-29" 형태의 범위
-      };
-    };
 
-    if (profileData.resultcode !== "00" || !profileData.response) {
-      throw new Error("PROFILE_FETCH_FAILED");
-    }
+    await db.insert(verificationSessionsTable).values({
+      id: sessionId,
+      userId: req.userId!,
+      method: "naver_idverify",
+      status: "pending",
+      phone: normalizePhone(phone),
+      metadata: JSON.stringify({
+        expectedName: name,
+        expectedBirthdate: birthdate,
+        expectedGender: gender,
+        txId,
+      } satisfies SessionMeta),
+      expiresAt,
+    });
 
-    const p = profileData.response;
-    const naverPhone = normalizePhone(p.mobile);
-    const naverBirthdate =
-      p.birthyear && p.birthday ? `${p.birthyear}${p.birthday.replace("-", "")}` : "";
-
-    const nameMatch = !!p.name && p.name.trim() === (meta.expectedName ?? "").trim();
-    const phoneMatch = naverPhone === dbSession.phone;
-    const birthdateMatch = naverBirthdate === (meta.expectedBirthdate ?? "");
-    const genderMatch = !!p.gender && p.gender === (meta.expectedGender ?? "");
-    const verified = nameMatch && phoneMatch && birthdateMatch && genderMatch;
-
-    await db
-      .update(verificationSessionsTable)
-      .set({
-        status: verified ? "verified" : "failed",
-        verifiedAt: verified ? new Date() : undefined,
-        verifiedName: p.name ?? null,
-        verifiedBirthdate: naverBirthdate || null,
-        verifiedGender: normalizeGender(p.gender),
-        metadata: JSON.stringify({
-          ...meta,
-          nameMatch,
-          phoneMatch,
-          birthdateMatch,
-          genderMatch,
-          error: verified ? undefined : "MISMATCH",
-          profile: {
-            nickname: p.nickname ?? null,
-            email: p.email ?? null,
-            profileImage: p.profile_image ?? null,
-            gender: p.gender ?? null,
-            age: p.age ?? null,
-          },
-        }),
-      })
-      .where(eq(verificationSessionsTable.id, dbSession.id));
-
-    res.redirect(
-      `${redirectBase}&naver_result=${verified ? "success" : "mismatch"}&sessionId=${dbSession.id}`,
-    );
+    res.status(202).json({
+      sessionId,
+      status: "pending",
+      expiresAt: expiresAt.toISOString(),
+    });
   } catch (err: unknown) {
+    if (err instanceof NaverCertTunnelUnavailableError) {
+      logger.error("네이버 본인인증 요청 실패 — SSH 터널(고정 IP) 미준비");
+      res.status(503).json({
+        error: "네이버 본인인증 연결이 준비되지 않았습니다. 잠시 후 다시 시도해주세요.",
+      });
+      return;
+    }
     const errMsg = err instanceof Error ? err.message : String(err);
-    logger.error({ sessionId: dbSession.id, errMsg }, "Naver 본인인증 2단계(프로필) 콜백 실패");
-    await db
-      .update(verificationSessionsTable)
-      .set({ status: "failed", metadata: JSON.stringify({ ...meta, error: "AUTOMATION_ERROR", detail: errMsg }) })
-      .where(eq(verificationSessionsTable.id, dbSession.id))
-      .catch(() => {});
-    res.redirect(`${redirectBase}&naver_result=error&sessionId=${dbSession.id}`);
+    logger.error({ errMsg }, "네이버 본인인증 인증 요청 API 실패");
+    const naverError =
+      errMsg === "not_allowed_address"
+        ? "네이버에 등록되지 않은 서버 IP입니다 (인증서 API ACL 확인 필요)"
+        : errMsg === "not_allowed_client"
+          ? "네이버 인증서 애플리케이션 승인이 아직 완료되지 않았습니다"
+          : "네이버 본인인증 요청에 실패했습니다";
+    res.status(502).json({ error: naverError });
   }
 });
 
@@ -397,23 +182,144 @@ router.get("/v1/verify/naver-idverify/status/:sessionId", requireJwt, async (req
     return;
   }
 
-  const isExpired = new Date() > new Date(dbSession.expiresAt);
-  const meta = dbSession.metadata ? (JSON.parse(dbSession.metadata) as Record<string, unknown>) : {};
+  if (new Date() > new Date(dbSession.expiresAt) && dbSession.status === "pending") {
+    await db
+      .update(verificationSessionsTable)
+      .set({ status: "expired" })
+      .where(eq(verificationSessionsTable.id, dbSession.id))
+      .catch(() => {});
+    dbSession.status = "expired";
+  }
+
+  if (dbSession.status === "pending" && NAVER_IDVERIFY_CLIENT_ID && NAVER_IDVERIFY_CLIENT_SECRET) {
+    await pollNaverStatus(dbSession, NAVER_IDVERIFY_CLIENT_ID, NAVER_IDVERIFY_CLIENT_SECRET);
+  }
+
+  const [fresh] = await db
+    .select()
+    .from(verificationSessionsTable)
+    .where(eq(verificationSessionsTable.id, sessionId))
+    .limit(1);
+  const finalSession = fresh ?? dbSession;
+
+  const meta = finalSession.metadata ? (JSON.parse(finalSession.metadata) as SessionMeta) : {};
 
   res.json({
     sessionId,
-    status: isExpired && dbSession.status === "pending" ? "expired" : dbSession.status,
-    name: dbSession.verifiedName ?? null,
-    birthdate: dbSession.verifiedBirthdate ?? null,
-    gender: dbSession.verifiedGender ?? null,
-    verifiedAt: dbSession.verifiedAt,
-    error: (meta["error"] as string | undefined) ?? null,
-    nameMatch: meta["nameMatch"] ?? null,
-    phoneMatch: meta["phoneMatch"] ?? null,
-    birthdateMatch: meta["birthdateMatch"] ?? null,
-    genderMatch: meta["genderMatch"] ?? null,
-    profile: meta["profile"] ?? null,
+    status: finalSession.status,
+    name: finalSession.verifiedName ?? null,
+    birthdate: finalSession.verifiedBirthdate ?? null,
+    gender: finalSession.verifiedGender ?? null,
+    verifiedAt: finalSession.verifiedAt,
+    error: meta.error ?? null,
+    nameMatch: meta.nameMatch ?? null,
+    phoneMatch: meta.phoneMatch ?? null,
+    birthdateMatch: meta.birthdateMatch ?? null,
+    genderMatch: meta.genderMatch ?? null,
   });
 });
+
+/**
+ * 세션의 txId로 네이버 인증 상태를 확인하고, 완료(success)됐으면 결과 조회 API를 1회 호출해
+ * DB에 최종 검증 결과를 반영한다. 3초 미만 간격의 재호출은 스킵하고, 동시 호출은 세션별
+ * 단일 비행으로 직렬화한다.
+ */
+async function pollNaverStatus(
+  dbSession: typeof verificationSessionsTable.$inferSelect,
+  clientId: string,
+  clientSecret: string,
+): Promise<void> {
+  const meta = dbSession.metadata ? (JSON.parse(dbSession.metadata) as SessionMeta) : {};
+  const txId = meta.txId;
+  if (!txId) return;
+
+  const lastChecked = meta.lastCheckedAt ? new Date(meta.lastCheckedAt).getTime() : 0;
+  if (Date.now() - lastChecked < STATUS_POLL_MIN_INTERVAL_MS) return;
+
+  const existing = pollInFlight.get(dbSession.id);
+  if (existing) {
+    await existing;
+    return;
+  }
+
+  const task = (async () => {
+    try {
+      const authStatus = await getAuthStatus(clientId, clientSecret, txId);
+
+      if (authStatus === "pending") {
+        await db
+          .update(verificationSessionsTable)
+          .set({ metadata: JSON.stringify({ ...meta, lastCheckedAt: new Date().toISOString() }) })
+          .where(eq(verificationSessionsTable.id, dbSession.id));
+        return;
+      }
+
+      if (authStatus === "cancel") {
+        await db
+          .update(verificationSessionsTable)
+          .set({
+            status: "failed",
+            metadata: JSON.stringify({
+              ...meta,
+              error: "USER_CANCELLED",
+              lastCheckedAt: new Date().toISOString(),
+            }),
+          })
+          .where(eq(verificationSessionsTable.id, dbSession.id));
+        return;
+      }
+
+      // authStatus === "success" → 결과 조회 API는 완료 후 딱 1번만 호출 가능하다.
+      const result = await getAuthResult(clientId, clientSecret, txId);
+      const p = result.profile ?? {};
+      const naverPhone = normalizePhone(p.mobile ?? p.mobileE164);
+      const naverBirthdate = p.birthYear && p.birthDate ? `${p.birthYear}${p.birthDate}` : "";
+
+      const nameMatch = !!p.name && p.name.trim() === (meta.expectedName ?? "").trim();
+      const phoneMatch = naverPhone === dbSession.phone;
+      const birthdateMatch = naverBirthdate === (meta.expectedBirthdate ?? "");
+      const genderMatch = !!p.gender && p.gender === (meta.expectedGender ?? "");
+      const verified =
+        result.authResult === "success" && nameMatch && phoneMatch && birthdateMatch && genderMatch;
+
+      await db
+        .update(verificationSessionsTable)
+        .set({
+          status: verified ? "verified" : "failed",
+          verifiedAt: verified ? new Date() : undefined,
+          verifiedName: p.name ?? null,
+          verifiedBirthdate: naverBirthdate || null,
+          verifiedGender: normalizeGender(p.gender),
+          metadata: JSON.stringify({
+            ...meta,
+            nameMatch,
+            phoneMatch,
+            birthdateMatch,
+            genderMatch,
+            ci: p.ci ?? null,
+            error: verified ? undefined : "MISMATCH",
+            lastCheckedAt: new Date().toISOString(),
+          } satisfies SessionMeta),
+        })
+        .where(eq(verificationSessionsTable.id, dbSession.id));
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      logger.error({ sessionId: dbSession.id, errMsg }, "네이버 본인인증 상태/결과 조회 실패");
+      await db
+        .update(verificationSessionsTable)
+        .set({
+          status: "failed",
+          metadata: JSON.stringify({ ...meta, error: "AUTOMATION_ERROR", detail: errMsg }),
+        })
+        .where(eq(verificationSessionsTable.id, dbSession.id))
+        .catch(() => {});
+    } finally {
+      pollInFlight.delete(dbSession.id);
+    }
+  })();
+
+  pollInFlight.set(dbSession.id, task);
+  await task;
+}
 
 export default router;
