@@ -232,6 +232,23 @@ router.get("/v1/verify/kakao/callback", async (req, res) => {
     const genderMatch = !!p.gender && toMF(p.gender) === (meta.expectedGender ?? "");
     const verified = nameMatch && phoneMatch && birthdateMatch && genderMatch;
 
+    if (!verified) {
+      logger.warn(
+        {
+          sessionId: dbSession.id,
+          nameMatch,
+          phoneMatch,
+          birthdateMatch,
+          genderMatch,
+          hasKakaoName: !!p.name,
+          hasKakaoPhone: !!kakaoPhone,
+          hasKakaoBirthdate: !!kakaoBirthdate,
+          hasKakaoGender: !!p.gender,
+        },
+        "카카오 본인확인 불일치",
+      );
+    }
+
     await db
       .update(verificationSessionsTable)
       .set({
@@ -247,6 +264,15 @@ router.get("/v1/verify/kakao/callback", async (req, res) => {
           birthdateMatch,
           genderMatch,
           error: verified ? undefined : "MISMATCH",
+          // 실패 원인 진단용: 카카오가 해당 필드 자체를 내려줬는지(hasX) 여부.
+          // 예) hasName=false면 "불일치"가 아니라 계정에 실명인증 정보 자체가 없는 것.
+          diagnostics: {
+            hasName: !!p.name,
+            hasPhone: !!kakaoPhone,
+            hasBirthdate: !!kakaoBirthdate,
+            hasGender: !!p.gender,
+            rawName: p.name ?? null,
+          },
           profile: {
             nickname: p.profile?.nickname ?? null,
             email: p.email ?? null,
