@@ -1731,12 +1731,14 @@ function EmailTestPanel({
             </div>
             <div className="flex items-start gap-2">
               <span className="flex-shrink-0 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground text-[10px] font-bold mt-0.5">2</span>
-              <div className="text-sm text-foreground space-y-1">
-                <p>
-                  수신자를{" "}
-                  <span className="font-mono font-semibold text-primary">{phase.emailInfo.targetEmail}</span>
-                  으로 입력하고,
-                </p>
+              <div className="text-sm text-foreground space-y-2 flex-1">
+                <div className="space-y-1">
+                  <p>수신자를</p>
+                  <span className="block break-all font-mono text-2xl font-extrabold tracking-wide text-primary">
+                    {phase.emailInfo.targetEmail}
+                  </span>
+                  <p>으로 입력하고,</p>
+                </div>
                 <div className="flex items-center gap-2">
                   <p>내용에{" "}</p>
                   <span className="font-mono font-bold text-primary bg-primary/10 px-2 py-0.5 rounded">{phase.emailInfo.code}</span>

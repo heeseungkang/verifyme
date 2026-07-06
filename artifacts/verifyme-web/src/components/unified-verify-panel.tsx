@@ -961,11 +961,13 @@ function GenericResult({ phase, onReset }: { phase: UPhase; onReset: () => void 
           <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">문자 본문에 입력할 인증코드</p>
           <span className="font-mono text-3xl font-bold tracking-widest text-primary">{phase.code}</span>
         </div>
-        <p className="text-sm text-foreground">
-          문자 앱에서 받는 주소{" "}
-          <span className="font-mono font-semibold text-primary">{phase.targetEmail}</span>{" "}
-          로 위 인증코드를 발송하세요.
-        </p>
+        <div className="space-y-1">
+          <p className="text-sm text-foreground">문자 앱에서 받는 주소</p>
+          <span className="block break-all font-mono text-2xl font-extrabold tracking-wide text-primary">
+            {phase.targetEmail}
+          </span>
+          <p className="text-sm text-foreground">로 위 인증코드를 발송하세요.</p>
+        </div>
         {phase.lastError && <p className="text-xs text-destructive">{phase.lastError}</p>}
       </div>
     );
