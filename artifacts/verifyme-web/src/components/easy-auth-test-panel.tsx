@@ -8,13 +8,14 @@
  *   - 서비스 로그인/가입에도 쓰이는 앱(NAVER_CLIENT_ID/SECRET)의 자격증명을 재사용한다.
  *
  * 네이버 본인인증 패널 (탭: "네이버 본인인증"):
- *   - /v1/verify/naver-idverify/* 엔드포인트를 사용하는 2단계 체인 플로우.
- *     1단계: 로그인용 앱과 별도로 등록된 "네이버 인증서" 전용 앱(NAVER_IDVERIFY_CLIENT_ID/SECRET)으로
- *            인증서 기반 본인확인을 진행한다 (이 앱은 이름/휴대폰/생년월일/성별 프로필 조회 권한이 없음).
- *     2단계: 1단계 성공 시 곧바로 네이버 로그인 앱(NAVER_CLIENT_ID/SECRET)으로 다시 리디렉션되어
- *            이름·휴대폰번호·생년월일·성별을 조회하고 대조한다.
- *   - 사용자에게는 네이버 화면이 연속으로 두 번(인증서 인증 → 로그인 동의) 표시된다.
- *   - 참고: https://developers.naver.com/docs/login/profile/profile.md
+ *   - /v1/verify/naver-idverify/* 엔드포인트를 사용하는 "네이버 인증서" Profile 방식 서버-서버 API.
+ *   - 이름/휴대폰번호/생년월일/성별 입력 → /v1/verify/naver-idverify/start 호출 시 서버가
+ *     이 정보를 암호화해 네이버 인증서 인증 요청 API로 직접 전송한다 (리디렉션 없음).
+ *   - 사용자의 네이버 앱에 인증 요청 푸시 알림이 전송되면, 화면은 "네이버앱에서 인증을 완료해주세요"
+ *     대기 상태로 전환되어 /v1/verify/naver-idverify/status/:sessionId 를 주기적으로 폴링한다.
+ *   - 사용자가 네이버앱에서 인증서로 인증을 완료하면 서버가 결과 조회 API로 프로필(이름/휴대폰/
+ *     생년월일/성별/CI)을 받아와 입력값과 대조하고, 폴링 응답에 최종 결과가 반영된다.
+ *   - 로그인용 앱(NAVER_CLIENT_ID)은 이 플로우에서 전혀 쓰이지 않는다.
  *
  * 카카오 로그인 패널 (탭: "카카오 로그인"):
  *   - 이름/휴대폰번호/생년월일(YYYYMMDD)/성별 입력 → /v1/verify/kakao/start 호출 → 카카오 로그인으로 리디렉션
@@ -64,6 +65,7 @@ type NaverPhase =
   | { kind: "requesting" }
   | { kind: "redirecting" }
   | { kind: "checking" }
+  | { kind: "waiting_push"; sessionId: string; expiresAt: string }
   | {
       kind: "verified";
       name: string;
@@ -73,6 +75,7 @@ type NaverPhase =
       profile: NaverProfileExtra | null;
     }
   | { kind: "mismatch" }
+  | { kind: "cancelled" }
   | { kind: "expired" }
   | { kind: "error"; message: string };
 
@@ -104,9 +107,23 @@ interface NaverStylePanelProps {
   providerLabel: string;
   description: string;
   actionLabel: string;
+  /**
+   * "redirect"(기본값): /start 응답의 authUrl로 리디렉션 후 콜백으로 복귀하는 방식 (네이버/카카오 로그인).
+   * "poll": 리디렉션 없이 /start 후 네이버앱 푸시 인증을 기다리며 /status를 폴링하는 방식 (네이버 본인인증).
+   */
+  mode?: "redirect" | "poll";
 }
 
-function NaverStylePanel({ apiSlug, methodParam, providerLabel, description, actionLabel }: NaverStylePanelProps) {
+const POLL_INTERVAL_MS = 3000;
+
+function NaverStylePanel({
+  apiSlug,
+  methodParam,
+  providerLabel,
+  description,
+  actionLabel,
+  mode = "redirect",
+}: NaverStylePanelProps) {
   const search = useSearch();
   const [, setLocation] = useLocation();
   const [name, setName] = useState("");
@@ -182,6 +199,18 @@ function NaverStylePanel({ apiSlug, methodParam, providerLabel, description, act
     }
     setPhase({ kind: "requesting" });
     try {
+      if (mode === "poll") {
+        const res = await apiFetch<{ sessionId: string; status: string; expiresAt: string }>(
+          `/api/v1/verify/${apiSlug}/start`,
+          {
+            method: "POST",
+            headers: { ...headers, "Content-Type": "application/json" },
+            body: JSON.stringify({ name, phone, birthdate, gender }),
+          },
+        );
+        setPhase({ kind: "waiting_push", sessionId: res.sessionId, expiresAt: res.expiresAt });
+        return;
+      }
       const res = await apiFetch<{ authUrl: string; sessionId: string }>(
         `/api/v1/verify/${apiSlug}/start`,
         {
@@ -195,7 +224,67 @@ function NaverStylePanel({ apiSlug, methodParam, providerLabel, description, act
     } catch (err: unknown) {
       setPhase({ kind: "error", message: err instanceof Error ? err.message : "알 수 없는 오류" });
     }
-  }, [apiSlug, name, phone, birthdate, gender]);
+  }, [apiSlug, mode, name, phone, birthdate, gender]);
+
+  // "poll" 모드(네이버 본인인증): 리디렉션 없이 네이버앱 푸시 인증 완료를 기다리며 상태를 폴링한다.
+  useEffect(() => {
+    if (mode !== "poll" || phase.kind !== "waiting_push") return;
+    const { sessionId, expiresAt } = phase;
+    const headers = getAuthHeaders();
+    if (!headers) {
+      setPhase({ kind: "error", message: "로그인이 필요합니다." });
+      return;
+    }
+
+    let cancelled = false;
+
+    const tick = async () => {
+      if (cancelled) return;
+      if (new Date() > new Date(expiresAt)) {
+        setPhase({ kind: "expired" });
+        return;
+      }
+      try {
+        const data = await apiFetch<{
+          status: string;
+          name: string | null;
+          birthdate: string | null;
+          gender: string | null;
+          verifiedAt: string | null;
+          error: string | null;
+        }>(`/api/v1/verify/${apiSlug}/status/${sessionId}`, { headers });
+        if (cancelled) return;
+
+        if (data.status === "verified") {
+          setPhase({
+            kind: "verified",
+            name: data.name ?? "",
+            birthdate: data.birthdate ?? "",
+            gender: data.gender ?? null,
+            verifiedAt: data.verifiedAt ?? new Date().toISOString(),
+            profile: null,
+          });
+        } else if (data.status === "expired") {
+          setPhase({ kind: "expired" });
+        } else if (data.status === "failed") {
+          setPhase(data.error === "USER_CANCELLED" ? { kind: "cancelled" } : { kind: "mismatch" });
+        }
+        // status === "pending" → 다음 tick에서 계속 폴링
+      } catch (err: unknown) {
+        if (!cancelled) {
+          setPhase({ kind: "error", message: err instanceof Error ? err.message : "확인 중 오류" });
+        }
+      }
+    };
+
+    void tick();
+    const interval = setInterval(() => void tick(), POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, phase.kind === "waiting_push" ? phase.sessionId : null]);
 
   const reset = () => {
     setName("");
@@ -293,6 +382,22 @@ function NaverStylePanel({ apiSlug, methodParam, providerLabel, description, act
         </div>
       )}
 
+      {phase.kind === "waiting_push" && (
+        <div className="rounded-lg border border-border bg-muted/30 p-4 space-y-2 max-w-sm">
+          <div className="flex items-center gap-2">
+            <Loader2 className="h-4 w-4 animate-spin text-primary" />
+            <span className="text-sm font-medium">{providerLabel}앱에서 인증을 완료해주세요</span>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            {providerLabel}앱으로 인증 요청 알림을 보냈습니다. 알림을 눌러 인증서로 인증을 완료하면
+            자동으로 결과가 반영됩니다.
+          </p>
+          <Button variant="outline" size="sm" onClick={reset} className="gap-1.5">
+            <XCircle className="h-3.5 w-3.5" />취소
+          </Button>
+        </div>
+      )}
+
       {phase.kind === "verified" && (
         <div className="rounded-lg border border-green-500/30 bg-green-500/5 p-4 space-y-3">
           <div className="flex items-center gap-2">
@@ -367,6 +472,19 @@ function NaverStylePanel({ apiSlug, methodParam, providerLabel, description, act
         </div>
       )}
 
+      {phase.kind === "cancelled" && (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <XCircle className="h-4 w-4 text-destructive" />
+            <span className="font-medium text-destructive">인증 취소됨</span>
+          </div>
+          <p className="text-sm text-muted-foreground">{providerLabel}앱에서 인증을 취소했습니다.</p>
+          <Button variant="outline" size="sm" onClick={reset} className="gap-1.5">
+            <RefreshCw className="h-3.5 w-3.5" />다시 시도
+          </Button>
+        </div>
+      )}
+
       {phase.kind === "expired" && (
         <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 space-y-3">
           <div className="flex items-center gap-2">
@@ -415,9 +533,11 @@ function NaverIdverifyPanel() {
       apiSlug="naver-idverify"
       methodParam="naver_idverify"
       providerLabel="네이버"
-      description="네이버 인증서로 강화된 본인확인을 진행한 뒤, 네이버 로그인 앱으로 이름·휴대폰번호·생년월일·성별을
-        조회해 검증합니다. 인증서 인증 → 로그인 동의, 네이버 화면이 순서대로 두 번 표시됩니다."
-      actionLabel="네이버 본인인증 진행하기"
+      description="네이버 인증서로 본인확인을 진행합니다. 입력한 이름·휴대폰번호·생년월일·성별을 네이버로
+        전송하면 네이버앱에 인증 요청 알림이 전송되고, 인증서로 인증을 완료하면 자동으로 결과가
+        반영됩니다 (별도 화면 이동 없음)."
+      actionLabel="네이버 본인인증 요청 보내기"
+      mode="poll"
     />
   );
 }
