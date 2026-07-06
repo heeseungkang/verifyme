@@ -469,6 +469,7 @@ export function useCarrierFlow(getAuthHeaders: () => Record<string, string> | nu
 export function CarrierResultViews({
   phase, otp, setOtp, shot, reset, confirmOtp,
   portalLabel, formName, formPhone, formCarrierLabel,
+  waitingMessage,
 }: {
   phase: CarrierPhase;
   otp: string;
@@ -480,6 +481,7 @@ export function CarrierResultViews({
   formName: string;
   formPhone: string;
   formCarrierLabel: string;
+  waitingMessage?: string;
 }) {
   return (
     <>
@@ -492,7 +494,7 @@ export function CarrierResultViews({
             <Countdown expiresAt={phase.expiresAt} />
           </div>
           <p className="text-xs text-muted-foreground">
-            통신사 인증 페이지에서 정보를 입력하고 인증번호를 발송하고 있습니다. 잠시 기다려주세요.
+            {waitingMessage ?? "통신사 인증 페이지에서 정보를 입력하고 인증번호를 발송하고 있습니다."} 잠시 기다려주세요.
           </p>
           <LiveShot image={shot.image} step={shot.step} />
         </div>
@@ -1384,6 +1386,7 @@ function SktCarrierSubPanel({ getAuthHeaders }: { getAuthHeaders: () => Record<s
         formName={form.name}
         formPhone={form.phone}
         formCarrierLabel={carrierLabel}
+        waitingMessage="SKT 인증을 통해 인증번호를 요청하고 있습니다."
       />
     </div>
   );

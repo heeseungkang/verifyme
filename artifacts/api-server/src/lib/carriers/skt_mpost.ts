@@ -378,7 +378,7 @@ export const sktMpostAutomation: CarrierAutomation = {
 
     const { page, context } = await browserPool.newPage();
     hooks?.onPage?.(page);
-    hooks?.setStep?.("mpost.sktelecom.com 접속 중");
+    hooks?.setStep?.("SKT 인증 진행중");
 
     // ── dialog 이벤트 핸들러 ────────────────────────────────────────────────
     let dialogMsg = "";
@@ -478,7 +478,7 @@ export const sktMpostAutomation: CarrierAutomation = {
     let captchaMismatchCount = 0;
 
     for (let attempt = 1; attempt <= MAX_CAPTCHA_TRIES; attempt++) {
-      hooks?.setStep?.(`캡차 해결 중 (${attempt}/${MAX_CAPTCHA_TRIES}, solver=${currentSolver})`);
+      hooks?.setStep?.("번호 확인중");
 
       // 1회차 제외: 캡차 이미지 새로고침 + 실제 로드 대기
       if (attempt > 1) {
@@ -817,7 +817,7 @@ export const sktMpostAutomation: CarrierAutomation = {
       );
     }
 
-    hooks?.setStep?.("OTP 대기 중");
+    hooks?.setStep?.("인증번호 대기중");
     return { page, context };
   },
 
