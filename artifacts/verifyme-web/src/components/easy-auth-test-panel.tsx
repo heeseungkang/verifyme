@@ -73,6 +73,7 @@ type NaverPhase =
       gender: string | null;
       verifiedAt: string;
       profile: NaverProfileExtra | null;
+      nameSkipped?: boolean;
     }
   | { kind: "mismatch" }
   | { kind: "cancelled" }
@@ -168,6 +169,7 @@ function NaverStylePanel({
       gender: string | null;
       verifiedAt: string | null;
       profile: NaverProfileExtra | null;
+      nameSkipped?: boolean | null;
     }>(`/api/v1/verify/${apiSlug}/status/${sessionId}`, { headers })
       .then((data) => {
         if (data.status === "verified") {
@@ -178,6 +180,7 @@ function NaverStylePanel({
             gender: data.gender ?? null,
             verifiedAt: data.verifiedAt ?? new Date().toISOString(),
             profile: data.profile ?? null,
+            nameSkipped: !!data.nameSkipped,
           });
         } else if (data.status === "expired") {
           setPhase({ kind: "expired" });
@@ -407,7 +410,13 @@ function NaverStylePanel({
           <div className="space-y-1 text-sm">
             <p>
               <span className="text-muted-foreground">이름:</span>{" "}
-              <span className="font-medium">{phase.name}</span>
+              {phase.nameSkipped ? (
+                <span className="font-medium text-amber-600 dark:text-amber-500">
+                  확인 안 됨 ({providerLabel} 계정에 실명인증 정보 없음)
+                </span>
+              ) : (
+                <span className="font-medium">{phase.name}</span>
+              )}
             </p>
             <p>
               <span className="text-muted-foreground">생년월일:</span>{" "}

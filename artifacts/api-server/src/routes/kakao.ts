@@ -226,26 +226,33 @@ router.get("/v1/verify/kakao/callback", async (req, res) => {
     const kakaoPhone = normalizeKakaoPhone(p.phone_number);
     const kakaoBirthdate = p.birthyear && p.birthday ? `${p.birthyear}${p.birthday}` : "";
 
-    const nameMatch = !!p.name && p.name.trim() === (meta.expectedName ?? "").trim();
+    // 카카오는 "이름" 동의항목이 승인·동의되어 있어도, 계정이 실명인증(카카오페이/카카오톡
+    // 인증서 등)을 완료하지 않았으면 이름 값 자체를 내려주지 않는다(필드 부재). 이 경우
+    // "불일치"로 취급하지 않고 이름 검증을 건너뛰며, 휴대폰번호+생년월일+성별만으로 본인확인한다.
+    const hasKakaoName = !!p.name;
+    const nameSkipped = !hasKakaoName;
+    const nameMatch = nameSkipped ? true : p.name!.trim() === (meta.expectedName ?? "").trim();
     const phoneMatch = !!kakaoPhone && kakaoPhone === dbSession.phone;
     const birthdateMatch = !!kakaoBirthdate && kakaoBirthdate === (meta.expectedBirthdate ?? "");
     const genderMatch = !!p.gender && toMF(p.gender) === (meta.expectedGender ?? "");
     const verified = nameMatch && phoneMatch && birthdateMatch && genderMatch;
 
-    if (!verified) {
+    if (!verified || nameSkipped) {
       logger.warn(
         {
           sessionId: dbSession.id,
+          verified,
           nameMatch,
+          nameSkipped,
           phoneMatch,
           birthdateMatch,
           genderMatch,
-          hasKakaoName: !!p.name,
+          hasKakaoName,
           hasKakaoPhone: !!kakaoPhone,
           hasKakaoBirthdate: !!kakaoBirthdate,
           hasKakaoGender: !!p.gender,
         },
-        "카카오 본인확인 불일치",
+        nameSkipped ? "카카오 실명인증 정보 없음 — 이름 검증 건너뜀" : "카카오 본인확인 불일치",
       );
     }
 
@@ -260,14 +267,16 @@ router.get("/v1/verify/kakao/callback", async (req, res) => {
         metadata: JSON.stringify({
           ...meta,
           nameMatch,
+          nameSkipped,
           phoneMatch,
           birthdateMatch,
           genderMatch,
           error: verified ? undefined : "MISMATCH",
           // 실패 원인 진단용: 카카오가 해당 필드 자체를 내려줬는지(hasX) 여부.
-          // 예) hasName=false면 "불일치"가 아니라 계정에 실명인증 정보 자체가 없는 것.
+          // 예) hasName=false면 "불일치"가 아니라 계정에 실명인증 정보 자체가 없는 것(이 경우
+          // nameSkipped=true이며 이름 검증 없이 나머지 3개 항목만으로 verified 처리될 수 있다).
           diagnostics: {
-            hasName: !!p.name,
+            hasName: hasKakaoName,
             hasPhone: !!kakaoPhone,
             hasBirthdate: !!kakaoBirthdate,
             hasGender: !!p.gender,
@@ -336,6 +345,7 @@ router.get("/v1/verify/kakao/status/:sessionId", requireJwt, async (req: AuthReq
     verifiedAt: dbSession.verifiedAt,
     error: (meta["error"] as string | undefined) ?? null,
     nameMatch: meta["nameMatch"] ?? null,
+    nameSkipped: meta["nameSkipped"] ?? null,
     phoneMatch: meta["phoneMatch"] ?? null,
     birthdateMatch: meta["birthdateMatch"] ?? null,
     genderMatch: meta["genderMatch"] ?? null,
