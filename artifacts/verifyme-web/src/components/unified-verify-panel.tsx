@@ -37,7 +37,7 @@ import naverLogo from "@assets/image_1783347389053.png";
 import kakaoLogo from "@assets/image_1783347398943.png";
 import sktLogo from "@assets/image_1783348958900.png";
 import ktLogo from "@assets/image_1783348987366.png";
-import lguLogo from "@assets/image_1783348902222.png";
+import lguLogo from "@assets/image_1783350290929.png";
 import smsLogo from "@assets/image_1783347526096.png";
 import mailIcon from "@assets/image_1783348866620.png";
 import {
