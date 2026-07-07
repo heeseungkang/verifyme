@@ -37,6 +37,7 @@ import {
 } from "@workspace/api-client-react";
 import type { CarrierCode } from "@/lib/carrier-failure";
 import { formatPhoneDisplay } from "@/lib/utils";
+import passLogo from "@assets/image_1783405321829.png";
 import naverLogo from "@assets/image_1783347389053.png";
 import kakaoLogo from "@assets/image_1783347398943.png";
 import sktLogo from "@assets/image_1783348958900.png";
@@ -113,7 +114,7 @@ const METHODS: MethodDef[] = [
   { id: "kt", label: "KT인증", kind: "carrier", portal: "kt", tile: <LogoTile src={ktLogo} alt="KT" flush /> },
   { id: "lgu", label: "LG U+ 인증", kind: "carrier", portal: "lgu", tile: <LogoTile src={lguLogo} alt="LG U+" flush /> },
   { id: "naver-idverify", label: "네이버인증서", kind: "poll", apiSlug: "naver-idverify", tile: <LogoTile src={naverLogo} alt="네이버인증서" flush /> },
-  { id: "danal", label: "다날 본인인증", kind: "danal", tile: <TextTile label="다날" className="bg-orange-500" /> },
+  { id: "danal", label: "PASS 본인인증", kind: "danal", tile: <LogoTile src={passLogo} alt="PASS" flush /> },
 ];
 
 const EMAIL_CARRIER_OPTIONS: { value: "skt" | "kt" | "lgu"; label: string }[] = [
@@ -220,6 +221,119 @@ function Countdown({ expiresAt }: { expiresAt: Date }) {
     <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
       <Clock className="h-3 w-3" /> {m}:{String(s).padStart(2, "0")}
     </span>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// PASS 직접 인증 버튼 (다이얼로그 없이 바로 팝업)
+// ---------------------------------------------------------------------------
+function DirectPassButton() {
+  const { data: user } = useGetMe();
+  const isAdmin = user?.isAdmin ?? false;
+  const [phase, setPhase] = useState<"idle" | "loading" | "waiting" | "done" | "error">("idle");
+  const [manualKey, setManualKey] = useState("");
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current); }, []);
+
+  const getHeaders = (): Record<string, string> | null => {
+    if (isAdmin) {
+      const token = localStorage.getItem("verifyme_token");
+      return token ? { Authorization: `Bearer ${token}` } : null;
+    }
+    const key = manualKey.trim();
+    return key ? { "X-API-Key": key } : null;
+  };
+
+  const handleClick = async () => {
+    const headers = getHeaders();
+    if (!headers) { setPhase("error"); return; }
+    const pw = window.open("about:blank", "_blank", "noopener,width=480,height=760");
+    setPhase("loading");
+    try {
+      const res = await apiFetch<{ sessionId: string; verificationUrl: string; expiresAt: string }>(
+        `/api/v1/verify/danal/request`,
+        { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({}) },
+      );
+      if (pw && !pw.closed) {
+        pw.location.href = res.verificationUrl;
+      } else {
+        window.open(res.verificationUrl, "_blank", "noopener,width=480,height=760");
+      }
+      setPhase("waiting");
+      const expiresAt = new Date(res.expiresAt);
+      pollRef.current = setInterval(async () => {
+        try {
+          const s = await apiFetch<{ status: string }>(
+            `/api/v1/verify/danal/status/${res.sessionId}`,
+            { headers },
+          );
+          const eff = s.status === "pending" && new Date() > expiresAt ? "expired" : s.status;
+          if (eff !== "pending") {
+            clearInterval(pollRef.current!);
+            pollRef.current = null;
+            setPhase(eff === "verified" ? "done" : "error");
+          }
+        } catch { /* transient */ }
+      }, 2000);
+    } catch {
+      try { pw?.close(); } catch { /* noop */ }
+      setPhase("error");
+    }
+  };
+
+  const reset = () => {
+    if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
+    setPhase("idle");
+  };
+
+  const busy = phase === "loading" || phase === "waiting";
+
+  return (
+    <div className="space-y-2">
+      {!isAdmin && phase === "idle" && (
+        <div className="space-y-1">
+          <label className="text-xs font-medium text-muted-foreground">API 키</label>
+          <Input
+            type="password"
+            placeholder="vm_live_••••••••"
+            value={manualKey}
+            onChange={(e) => setManualKey(e.target.value)}
+            className="h-8 font-mono text-sm"
+          />
+        </div>
+      )}
+      <Button
+        onClick={busy ? undefined : () => { void handleClick(); }}
+        disabled={busy}
+        className="gap-2 border-0 text-white"
+        style={{ backgroundColor: "#f04452" }}
+      >
+        {phase === "loading" ? (
+          <Loader2 className="h-4 w-4 animate-spin" />
+        ) : (
+          <img src={passLogo} alt="PASS" className="h-5 w-5 rounded object-contain" />
+        )}
+        PASS 본인인증
+      </Button>
+      {phase === "waiting" && (
+        <p className="flex items-center gap-1 text-sm text-muted-foreground">
+          <Loader2 className="h-3 w-3 animate-spin" /> 새 창에서 PASS 인증을 완료해주세요
+        </p>
+      )}
+      {phase === "done" && (
+        <p className="flex items-center gap-1 text-sm font-medium text-emerald-600">
+          <CheckCircle2 className="h-4 w-4" /> 인증 완료
+          <button type="button" onClick={reset} className="ml-1 text-xs text-muted-foreground underline">다시</button>
+        </p>
+      )}
+      {phase === "error" && (
+        <p className="flex items-center gap-1 text-sm text-destructive">
+          <XCircle className="h-4 w-4" /> 오류 발생
+          <button type="button" onClick={reset} className="ml-1 text-xs text-muted-foreground underline">다시</button>
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -531,9 +645,13 @@ export function UnifiedVerifySection() {
     }
   }, [phone, emailCarrier, apiKeyHeaders, stopPoll]);
 
-  const startDanal = useCallback(async () => {
+  const startDanal = useCallback(async (preWin?: Window | null) => {
     const headers = apiKeyHeaders();
-    if (!headers) { setUPhase({ kind: "error", message: "API 키가 필요합니다." }); return; }
+    if (!headers) {
+      try { preWin?.close(); } catch { /* noop */ }
+      setUPhase({ kind: "error", message: "API 키가 필요합니다." });
+      return;
+    }
     stopPoll();
     setUPhase({ kind: "requesting" });
     try {
@@ -542,7 +660,11 @@ export function UnifiedVerifySection() {
         { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({}) },
       );
       const expiresAt = new Date(res.expiresAt);
-      window.open(res.verificationUrl, "_blank", "noopener,noreferrer,width=480,height=760");
+      if (preWin && !preWin.closed) {
+        preWin.location.href = res.verificationUrl;
+      } else {
+        window.open(res.verificationUrl, "_blank", "noopener,noreferrer,width=480,height=760");
+      }
       setUPhase({ kind: "danal_waiting", sessionId: res.sessionId, verificationUrl: res.verificationUrl, expiresAt });
       pollRef.current = setInterval(async () => {
         try {
@@ -662,7 +784,11 @@ export function UnifiedVerifySection() {
         break;
       case "sms": void startSms(); break;
       case "email": void startEmail(); break;
-      case "danal": void startDanal(); break;
+      case "danal": {
+        const pw = window.open("about:blank", "_blank", "noopener,width=480,height=760");
+        void startDanal(pw);
+        break;
+      }
       case "poll": void startIdverify(); break;
       case "redirect": {
         const slug = method.apiSlug as "naver" | "kakao";
@@ -706,9 +832,12 @@ export function UnifiedVerifySection() {
       <p className="text-sm text-muted-foreground">
         정부24 간편인증 화면처럼, 9가지 인증 방식을 하나의 팝업에서 선택해 테스트할 수 있습니다.
       </p>
-      <Button onClick={() => setOpen(true)} className="gap-2">
-        <ShieldCheck className="h-4 w-4" /> 통합 인증 테스트 열기
-      </Button>
+      <div className="flex flex-wrap items-start gap-3">
+        <Button onClick={() => setOpen(true)} className="gap-2">
+          <ShieldCheck className="h-4 w-4" /> 통합 인증 테스트 열기
+        </Button>
+        <DirectPassButton />
+      </div>
 
       <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent
@@ -1074,7 +1203,7 @@ function GenericResult({ phase, onReset }: { phase: UPhase; onReset: () => void 
     return (
       <div className="space-y-3 rounded-lg border border-primary/30 bg-primary/5 p-4">
         <div className="flex items-center gap-2 text-sm font-medium text-primary">
-          <Loader2 className="h-4 w-4 animate-spin" /> 새 창에서 다날 본인인증을 완료해주세요
+          <Loader2 className="h-4 w-4 animate-spin" /> 새 창에서 PASS 본인인증을 완료해주세요
           <Countdown expiresAt={phase.expiresAt} />
         </div>
         <p className="text-xs text-muted-foreground">
