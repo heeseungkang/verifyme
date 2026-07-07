@@ -17,7 +17,7 @@
 import { Router, type Request } from "express";
 import { z } from "zod";
 import crypto from "crypto";
-import { eq } from "drizzle-orm";
+import { and, eq, notInArray } from "drizzle-orm";
 import { db, verificationSessionsTable } from "@workspace/db";
 import { requireJwt, type AuthRequest } from "../middlewares/requireJwt";
 import { logger } from "../lib/logger";
@@ -314,6 +314,18 @@ router.get("/v1/verify/naver/status/:sessionId", requireJwt, async (req: AuthReq
   const isExpired = new Date() > new Date(dbSession.expiresAt);
   const meta = dbSession.metadata ? (JSON.parse(dbSession.metadata) as Record<string, unknown>) : {};
 
+  const [idVerified] = await db
+    .select({ id: verificationSessionsTable.id })
+    .from(verificationSessionsTable)
+    .where(
+      and(
+        eq(verificationSessionsTable.userId, req.userId!),
+        eq(verificationSessionsTable.status, "verified"),
+        notInArray(verificationSessionsTable.method, ["naver", "kakao"]),
+      ),
+    )
+    .limit(1);
+
   res.json({
     sessionId,
     status: isExpired && dbSession.status === "pending" ? "expired" : dbSession.status,
@@ -321,6 +333,7 @@ router.get("/v1/verify/naver/status/:sessionId", requireJwt, async (req: AuthReq
     birthdate: dbSession.verifiedBirthdate ?? null,
     gender: dbSession.verifiedGender ?? null,
     verifiedAt: dbSession.verifiedAt,
+    memberType: idVerified ? "인증회원" : "일반회원",
     error: (meta["error"] as string | undefined) ?? null,
     nameMatch: meta["nameMatch"] ?? null,
     phoneMatch: meta["phoneMatch"] ?? null,

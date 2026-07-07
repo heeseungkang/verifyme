@@ -167,7 +167,7 @@ type UPhase =
   | { kind: "sms_polling"; sessionId: string; expiresAt: Date; otp: string; targetPhone: string }
   | { kind: "email_polling"; sessionId: string; expiresAt: Date; code: string; targetEmail: string; lastError?: string | null }
   | { kind: "danal_waiting"; sessionId: string; verificationUrl: string; expiresAt: Date }
-  | { kind: "verified_profile"; name: string; birthdate: string; gender: string | null; verifiedAt: string; nameSkipped?: boolean }
+  | { kind: "verified_profile"; name: string; birthdate: string; gender: string | null; verifiedAt: string; nameSkipped?: boolean; memberType?: string }
   | { kind: "verified_simple"; label: string; verifiedAt: string }
   | {
       kind: "verified_danal";
@@ -454,6 +454,7 @@ export function UnifiedVerifySection() {
       gender: string | null;
       verifiedAt: string | null;
       nameSkipped?: boolean | null;
+      memberType?: string | null;
     }>(`/api/v1/verify/${m}/status/${sessionId}`, { headers })
       .then((data) => {
         if (data.status === "verified") {
@@ -464,6 +465,7 @@ export function UnifiedVerifySection() {
             gender: data.gender ?? null,
             verifiedAt: data.verifiedAt ?? new Date().toISOString(),
             nameSkipped: !!data.nameSkipped,
+            memberType: data.memberType ?? undefined,
           });
         } else if (data.status === "expired") {
           setUPhase({ kind: "expired" });
@@ -540,6 +542,7 @@ export function UnifiedVerifySection() {
           gender: string | null;
           verifiedAt: string | null;
           nameSkipped?: boolean | null;
+          memberType?: string | null;
         }>(`/api/v1/verify/${slug}/status/${sessionId}`, { headers });
         if (cancelled) return;
         if (data.status === "verified") {
@@ -551,6 +554,7 @@ export function UnifiedVerifySection() {
             gender: data.gender ?? null,
             verifiedAt: data.verifiedAt ?? new Date().toISOString(),
             nameSkipped: !!data.nameSkipped,
+            memberType: data.memberType ?? undefined,
           });
           return;
         }
@@ -1224,8 +1228,21 @@ function GenericResult({ phase, onReset }: { phase: UPhase; onReset: () => void 
   if (phase.kind === "verified_profile") {
     return (
       <div className="space-y-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-4">
-        <div className="flex items-center gap-2 text-sm font-semibold text-emerald-600">
-          <CheckCircle2 className="h-5 w-5" /> 인증 완료
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-sm font-semibold text-emerald-600">
+            <CheckCircle2 className="h-5 w-5" /> 인증 완료
+          </div>
+          {phase.memberType && (
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                phase.memberType === "인증회원"
+                  ? "bg-emerald-100 text-emerald-700"
+                  : "bg-muted text-muted-foreground"
+              }`}
+            >
+              {phase.memberType}
+            </span>
+          )}
         </div>
         <dl className="space-y-1 text-sm">
           <div className="flex gap-2">
