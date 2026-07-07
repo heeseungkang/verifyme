@@ -1,5 +1,5 @@
 /**
- * 통신사인증테스트 — 다날(Danal) 휴대폰 본인인증 (포트원 PortOne V2) 테스트 패널.
+ * PASS인증테스트 — 통신사 PASS 인증 테스트 패널.
  *
  * 흐름:
  *   1. POST /v1/verify/danal/request (API 키 필요) → { sessionId, verificationUrl, expiresAt }
@@ -156,7 +156,7 @@ export function DanalTestPanel() {
   return (
     <div className="space-y-4 max-w-md">
       <p className="text-sm text-muted-foreground">
-        다날(Danal) 휴대폰 본인인증을 포트원(PortOne) V2 API로 테스트합니다. "인증 요청"을 누르면
+        통신사 PASS 인증으로 본인인증을 테스트 합니다. "인증 요청"을 누르면
         새 창으로 인증 페이지가 열리고, 이름·생년월일·휴대폰번호·통신사는 그 창에서 직접 입력합니다.
       </p>
 

@@ -213,7 +213,7 @@ export default function Dashboard() {
                 onClick={() => setActiveTab("carrier-danal")}
                 className={`flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${activeTab === "carrier-danal" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground hover:text-foreground"}`}
               >
-                <Smartphone className="h-4 w-4" /> 통신사인증테스트
+                <Smartphone className="h-4 w-4" /> PASS인증테스트
               </button>
             )}
             <button
@@ -545,9 +545,9 @@ export default function Dashboard() {
             {effectiveTab === "carrier-danal" && (
               <Card>
                 <CardHeader>
-                  <CardTitle>통신사인증테스트</CardTitle>
+                  <CardTitle>PASS인증테스트</CardTitle>
                   <CardDescription>
-                    다날(Danal) 휴대폰 본인인증을 포트원(PortOne) V2 API로 직접 테스트합니다.
+                    통신사 PASS 인증으로 본인인증을 테스트 합니다
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
