@@ -25,8 +25,10 @@ import { POPUP_FRESH_LOGIN_THRESHOLD_MS, popupDonePath } from "../lib/oauthPopup
 
 const router = Router();
 
-const NAVER_CLIENT_ID = process.env.NAVER_CLIENT_ID;
-const NAVER_CLIENT_SECRET = process.env.NAVER_CLIENT_SECRET;
+// 네이버 로그인용 크레덴셜: 전용 NAVER_CLIENT_ID가 없으면 NAVER_IDVERIFY_CLIENT_ID로 폴백.
+// NAVER_IDVERIFY 앱도 네이버 로그인(OAuth)을 지원하므로 동일한 콜백 URL만 등록되면 사용 가능하다.
+const NAVER_CLIENT_ID = process.env.NAVER_CLIENT_ID ?? process.env.NAVER_IDVERIFY_CLIENT_ID;
+const NAVER_CLIENT_SECRET = process.env.NAVER_CLIENT_SECRET ?? process.env.NAVER_IDVERIFY_CLIENT_SECRET;
 
 // 프록시를 거치면 원래 host/proto가 유실되므로(Vite dev proxy는 x-forwarded-* 를 채우지 않음),
 // 요청 헤더 대신 이메일 발송 로직(lib/email.ts)과 동일한 방식으로 공개 도메인을 고정한다.
@@ -72,7 +74,7 @@ function normalizePhone(raw: string | undefined | null): string {
 // ---------------------------------------------------------------------------
 router.post("/v1/verify/naver/start", requireJwt, async (req: AuthRequest, res) => {
   if (!NAVER_CLIENT_ID || !NAVER_CLIENT_SECRET) {
-    res.status(503).json({ error: "네이버 로그인이 아직 설정되지 않았습니다 (NAVER_CLIENT_ID/SECRET 누락)" });
+    res.status(503).json({ error: "네이버 로그인이 아직 설정되지 않았습니다 (NAVER_CLIENT_ID 또는 NAVER_IDVERIFY_CLIENT_ID/SECRET 누락)" });
     return;
   }
 
