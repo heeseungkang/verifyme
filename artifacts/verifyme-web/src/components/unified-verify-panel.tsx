@@ -40,6 +40,7 @@ import { formatPhoneDisplay } from "@/lib/utils";
 import passLogo from "@assets/image_1783405321829.png";
 import naverLogo from "@assets/image_1783347389053.png";
 import kakaoLogo from "@assets/image_1783347398943.png";
+import kakaoPayLogo from "@assets/kakaopay-logo.svg";
 import sktLogo from "@assets/image_1783348958900.png";
 import ktLogo from "@assets/image_1783348987366.png";
 import lguLogo from "@assets/image_1783350290929.png";
@@ -78,7 +79,7 @@ interface MethodDef {
   id: string;
   label: string;
   kind: MethodKind;
-  apiSlug?: "naver" | "naver-idverify" | "kakao";
+  apiSlug?: "naver" | "naver-idverify" | "kakao" | "kakaopay";
   portal?: "kt" | "lgu" | "skt";
   tile: ReactNode;
 }
@@ -108,6 +109,7 @@ function TextTile({ label, className }: { label: string; className: string }) {
 const METHODS: MethodDef[] = [
   { id: "naver", label: "네이버 로그인", kind: "redirect", apiSlug: "naver", tile: <LogoTile src={naverLogo} alt="네이버" flush /> },
   { id: "kakao", label: "카카오 로그인", kind: "redirect", apiSlug: "kakao", tile: <LogoTile src={kakaoLogo} alt="카카오" flush /> },
+  { id: "kakaopay", label: "카카오페이 인증", kind: "redirect", apiSlug: "kakaopay", tile: <LogoTile src={kakaoPayLogo} alt="카카오페이" flush /> },
   { id: "sms", label: "문자발송인증", kind: "sms", tile: <LogoTile src={smsLogo} alt="SMS" /> },
   { id: "email", label: "문자메일인증", kind: "email", tile: <LogoTile src={mailIcon} alt="문자메일인증" flush /> },
   { id: "skt", label: "SKT인증", kind: "carrier", portal: "skt", tile: <LogoTile src={sktLogo} alt="SKT" flush /> },
@@ -163,11 +165,11 @@ type UPhase =
   | { kind: "redirecting" }
   | { kind: "checking" }
   | { kind: "waiting_push"; sessionId: string; expiresAt: string }
-  | { kind: "waiting_popup"; sessionId: string; expiresAt: string; slug: "naver" | "kakao" }
+  | { kind: "waiting_popup"; sessionId: string; expiresAt: string; slug: "naver" | "kakao" | "kakaopay" }
   | { kind: "sms_polling"; sessionId: string; expiresAt: Date; otp: string; targetPhone: string }
   | { kind: "email_polling"; sessionId: string; expiresAt: Date; code: string; targetEmail: string; lastError?: string | null }
   | { kind: "danal_waiting"; sessionId: string; verificationUrl: string; expiresAt: Date }
-  | { kind: "verified_profile"; name: string; birthdate: string; gender: string | null; verifiedAt: string; nameSkipped?: boolean; memberType?: string }
+  | { kind: "verified_profile"; name: string; birthdate: string; gender: string | null; verifiedAt: string; nameSkipped?: boolean; memberType?: string; ci?: string | null }
   | { kind: "verified_simple"; label: string; verifiedAt: string }
   | {
       kind: "verified_danal";
@@ -429,7 +431,7 @@ export function UnifiedVerifySection() {
     const params = new URLSearchParams(search);
     const m = params.get("method");
     const result = params.get("naver_result");
-    if ((m !== "naver" && m !== "kakao") || !result) return;
+    if (!m || !["naver", "kakao", "kakaopay"].includes(m) || !result) return;
     const sessionId = params.get("sessionId");
 
     setSelectedId(m);
@@ -455,6 +457,7 @@ export function UnifiedVerifySection() {
       verifiedAt: string | null;
       nameSkipped?: boolean | null;
       memberType?: string | null;
+      ci?: string | null;
     }>(`/api/v1/verify/${m}/status/${sessionId}`, { headers })
       .then((data) => {
         if (data.status === "verified") {
@@ -466,6 +469,7 @@ export function UnifiedVerifySection() {
             verifiedAt: data.verifiedAt ?? new Date().toISOString(),
             nameSkipped: !!data.nameSkipped,
             memberType: data.memberType ?? undefined,
+            ci: data.ci ?? null,
           });
         } else if (data.status === "expired") {
           setUPhase({ kind: "expired" });
@@ -707,7 +711,7 @@ export function UnifiedVerifySection() {
     }
   }, [apiKeyHeaders, stopPoll]);
 
-  const startNaverKakao = useCallback(async (slug: "naver" | "kakao", popupWin?: Window | null) => {
+  const startNaverKakao = useCallback(async (slug: "naver" | "kakao" | "kakaopay", popupWin?: Window | null) => {
     const headers = jwtHeaders();
     if (!headers) {
       try { popupWin?.close(); } catch { /* noop */ }
@@ -795,7 +799,7 @@ export function UnifiedVerifySection() {
       }
       case "poll": void startIdverify(); break;
       case "redirect": {
-        const slug = method.apiSlug as "naver" | "kakao";
+        const slug = method.apiSlug as "naver" | "kakao" | "kakaopay";
         if (isTestUser) {
           // 팝업 차단을 피하려면 window.open()을 클릭 핸들러 안에서 동기적으로 호출해야 한다.
           const popupWin = window.open("about:blank", "verifyme_oauth_popup", "width=480,height=640");
@@ -1257,6 +1261,12 @@ function GenericResult({ phase, onReset }: { phase: UPhase; onReset: () => void 
             <dt className="w-20 text-muted-foreground">성별</dt>
             <dd className="font-medium">{formatGender(phase.gender) ?? "-"}</dd>
           </div>
+          {phase.ci && (
+            <div className="flex gap-2">
+              <dt className="w-20 text-muted-foreground shrink-0">CI</dt>
+              <dd className="font-mono text-xs break-all text-muted-foreground">{phase.ci}</dd>
+            </div>
+          )}
         </dl>
         <Button variant="outline" size="sm" onClick={onReset}>처음으로</Button>
       </div>

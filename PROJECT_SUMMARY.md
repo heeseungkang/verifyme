@@ -1,6 +1,6 @@
 # Verifyme.kr — AI 에이전트 온보딩 요약
 
-> 최종 업데이트: 2026-07-06  
+> 최종 업데이트: 2026-07-08  
 > 이 문서는 Remix 후 새 AI 에이전트가 코드베이스 탐색 없이 바로 작업을 시작하기 위한 단일 소스입니다.  
 > 상세 인증/세션 전략: `TOKEN_STRATEGY.md` | 코드 점검 이슈: `CODE_REVIEW.md`
 
@@ -192,6 +192,9 @@ pending → awaiting_otp → verified
 | POST | `/v1/verify/kakao/start` | JWT | 간편인증(카카오)용 인증 세션 생성 + authorize URL 발급 (`returnTab` 옵션: 콜백이 대시보드의 해당 탭 — 예: `unified` — 으로 복귀) |
 | GET | `/v1/verify/kakao/callback` | 없음(공개, 카카오가 리디렉션) | 간편인증(카카오) OAuth 콜백 → 이름/휴대폰/생년월일/성별 매칭 |
 | GET | `/v1/verify/kakao/status/:sessionId` | JWT | 간편인증(카카오) 세션 상태 폴링 |
+| POST | `/v1/verify/kakaopay/start` | JWT | 카카오페이 로그인 인증 세션 생성 + authorize URL 발급 |
+| GET | `/v1/verify/kakaopay/callback` | 없음(공개, kauth.kakao.com이 리디렉션) | 카카오페이 OAuth 콜백 → 이름/휴대폰/생년월일/성별 매칭, CI(kakao_pay_ci) 저장 |
+| GET | `/v1/verify/kakaopay/status/:sessionId` | JWT | 카카오페이 인증 세션 상태 폴링 (ci 필드 포함) |
 | GET/POST | `/v1/id-card/*` | API Key | 신분증 진위확인/OCR (9개 엔드포인트, `routes/id-card.ts` 참고) |
 | POST/GET | `/v1/driver-license/*` | API Key | 운전면허 진위확인 (3개 엔드포인트, `routes/driver-license.ts` 참고) |
 | POST | `/v1/verify/danal/request` | API Key | 다날(PortOne V2) 본인인증 세션 생성 → `verification_url` 반환 |
@@ -213,7 +216,7 @@ pending → awaiting_otp → verified
 | GET | `/admin/server-info` | Admin IP + Admin JWT | 서버 정보 |
 | GET/GET | `/api/vnc`, `/vnc` | 없음 | noVNC 디버깅 뷰어 |
 
-<!-- router-count: 20 -->
+<!-- router-count: 22 -->
 
 > **주의**: `adminRouter` 이후에 등록된 라우트는 모두 Admin IP + Admin JWT 가드를 상속한다 (→ `.agents/memory/api-router-admin-shadowing.md`).
 
