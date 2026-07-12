@@ -40,7 +40,7 @@ import { formatPhoneDisplay } from "@/lib/utils";
 import passLogo from "@assets/image_1783405321829.png";
 import naverLogo from "@assets/image_1783347389053.png";
 import kakaoLogo from "@assets/image_1783347398943.png";
-import kakaoPayLogo from "@assets/kakaopay-logo.svg";
+import kakaoPayLogo from "@assets/image_1783859401230.png";
 import sktLogo from "@assets/image_1783348958900.png";
 import ktLogo from "@assets/image_1783348987366.png";
 import lguLogo from "@assets/image_1783350290929.png";
@@ -793,7 +793,9 @@ export function UnifiedVerifySection() {
       case "sms": void startSms(); break;
       case "email": void startEmail(); break;
       case "danal": {
-        const pw = window.open("about:blank", "_blank", "noopener,width=480,height=760");
+        // noopener를 쓰면 반환값이 null이 되어 location.href 설정 불가.
+        // verificationUrl은 우리 도메인이므로 noopener 없이도 안전하다.
+        const pw = window.open("", "_blank", "width=480,height=760");
         void startDanal(pw);
         break;
       }

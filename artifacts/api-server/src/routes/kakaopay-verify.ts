@@ -125,13 +125,24 @@ router.post("/v1/verify/kakaopay/start", requireJwt, async (req: AuthRequest, re
   });
 
   const callbackUrl = getCallbackUrl(req);
-  const authUrl =
+
+  // QR 로그인 URL: 카카오페이 authorize URL을 accounts.kakao.com/qr_login/ 페이지로 래핑.
+  const innerAuthorizeUrl =
     "https://kauth.kakao.com/oauth/authorize" +
     `?response_type=code` +
     `&client_id=${encodeURIComponent(KAKAOPAY_CLIENT_ID)}` +
     `&redirect_uri=${encodeURIComponent(callbackUrl)}` +
     `&state=${encodeURIComponent(state)}` +
-    `&scope=${encodeURIComponent(KAKAOPAY_SCOPE)}`;
+    `&scope=${encodeURIComponent(KAKAOPAY_SCOPE)}` +
+    `&through_account=true`;
+
+  const authUrl =
+    "https://accounts.kakao.com/qr_login/" +
+    `?append_stay_signed_in=false` +
+    `&continue=${encodeURIComponent(innerAuthorizeUrl)}` +
+    `&lang=ko` +
+    `&showHeader=false` +
+    `&stay_signed_in=false`;
 
   res.status(202).json({
     sessionId,
