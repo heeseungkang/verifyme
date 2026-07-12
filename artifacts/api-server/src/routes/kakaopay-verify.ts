@@ -133,8 +133,7 @@ router.post("/v1/verify/kakaopay/start", requireJwt, async (req: AuthRequest, re
     `&client_id=${encodeURIComponent(KAKAOPAY_CLIENT_ID)}` +
     `&redirect_uri=${encodeURIComponent(callbackUrl)}` +
     `&state=${encodeURIComponent(state)}` +
-    `&scope=${encodeURIComponent(KAKAOPAY_SCOPE)}` +
-    `&through_account=true`;
+    `&scope=${encodeURIComponent(KAKAOPAY_SCOPE)}`;
 
   const authUrl =
     "https://accounts.kakao.com/qr_login/" +

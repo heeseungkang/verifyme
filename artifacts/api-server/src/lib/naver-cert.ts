@@ -35,9 +35,26 @@ export class NaverCertTunnelUnavailableError extends Error {
 }
 
 function getAgent(): SocksProxyAgent {
-  if (!isSshTunnelReady()) throw new NaverCertTunnelUnavailableError();
-  const localPort = Number(process.env.SSH_TUNNEL_LOCAL_PORT || "11080");
-  return new SocksProxyAgent(`socks5://127.0.0.1:${localPort}`);
+  // 1순위: SSH 터널(고정 한국 IP 출구). 준비된 경우에만 사용.
+  if (isSshTunnelReady()) {
+    const localPort = Number(process.env.SSH_TUNNEL_LOCAL_PORT || "11080");
+    return new SocksProxyAgent(`socks5://127.0.0.1:${localPort}`);
+  }
+
+  // 2순위: SOCKS5_PROXY_URL 직접 사용.
+  // SSH 게이트웨이가 중단됐거나 재설정이 필요한 경우 폴백.
+  // 해당 프록시 출구 IP가 네이버 인증서 API ACL에 등록되어 있으면 정상 동작,
+  // 아니면 Naver가 not_allowed_address 를 반환 → 상위 핸들러가 명확한 오류 반환.
+  const socks5Url = process.env.SOCKS5_PROXY_URL;
+  if (socks5Url) {
+    logger.warn(
+      { proxyUrl: socks5Url.replace(/:\/\/[^@]+@/, "://<redacted>@") },
+      "SSH 터널 미준비 — SOCKS5 프록시로 네이버 API 직접 시도",
+    );
+    return new SocksProxyAgent(socks5Url);
+  }
+
+  throw new NaverCertTunnelUnavailableError();
 }
 
 /** SHA256(clientSecret) 32바이트를 AES-256 키로 그대로 사용 (부록 1). */

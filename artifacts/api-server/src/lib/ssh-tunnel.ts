@@ -28,7 +28,19 @@ import { logger } from "./logger";
 
 // SSH_TUNNEL_HOST / SSH_TUNNEL_PORT 는 반드시 환경변수로 주입해야 합니다.
 // 이전 게이트웨이 정보는 replit.md "필수 환경변수" 표 주석 또는 운영 문서를 참고하세요.
-const HOST = process.env.SSH_TUNNEL_HOST || "";
+//
+// SSH_TUNNEL_HOST가 "socks5://user:pass@1.2.3.4:port" 같은 URL로 잘못 설정된 경우
+// 에러 없이 hostname만 추출한다. 순수 IP/도메인이면 그대로 사용.
+function parseHostname(raw: string): string {
+  if (!raw) return "";
+  try {
+    const url = new URL(raw);
+    return url.hostname; // e.g. "socks5://user:pass@1.2.3.4:50080" → "1.2.3.4"
+  } catch {
+    return raw; // already a plain hostname or IP
+  }
+}
+const HOST = parseHostname(process.env.SSH_TUNNEL_HOST || "");
 const PORT = process.env.SSH_TUNNEL_PORT || "22";
 const USER = process.env.SSH_TUNNEL_USER || "gateway";
 // DOTNAME_GATEWAY_SSH_KEY: raw PEM (single-line or multi-line)
