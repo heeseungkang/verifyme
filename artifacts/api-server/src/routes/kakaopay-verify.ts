@@ -37,12 +37,11 @@ const KAKAOPAY_CLIENT_ID = process.env.KAKAOPAY_CLIENT_ID;
 const KAKAOPAY_CLIENT_SECRET = process.env.KAKAOPAY_CLIENT_SECRET;
 
 /**
- * 카카오 로그인 scope (developers.kakao.com 앱 기준)
- * - birthday: 생일 MMDD, birthyear: 출생연도 YYYY → 합쳐서 YYYYMMDD 비교
- * - kakao_pay_ci / birthdate 는 developers.kakaopay.com 전용 scope라 일반 앱에선 KOE205 발생
- * - CI(account_ci)는 비즈니스 심사 후 사용 가능 → 현재 미승인 시 제외
+ * 카카오페이 로그인 scope — 이름/전화/생년월일/성별/CI
+ * developers.kakaopay.com 전용 앱 scope (일반 kakao.com 앱과 다름)
+ * CI(kakao_pay_ci)는 비즈니스 파트너 심사 필요. 미승인 시에도 다른 필드는 정상 수신됨.
  */
-const KAKAOPAY_SCOPE = "name phone_number birthday birthyear gender";
+const KAKAOPAY_SCOPE = "name phone_number birthdate gender kakao_pay_ci";
 
 const APP_DOMAIN = process.env.APP_DOMAIN ?? process.env.REPLIT_DEV_DOMAIN ?? "verify.me.kr";
 
