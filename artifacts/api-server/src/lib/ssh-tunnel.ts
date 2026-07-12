@@ -17,6 +17,14 @@
  *
  * Auth is via an ed25519 private key supplied through the DOTNAME_GATEWAY_SSH_KEY
  * secret. We materialise it to a 0600 file at startup for `ssh -i`.
+ *
+ * === SSH-over-SOCKS5 relay ===
+ * In production (Autoscale), outbound port 65122 may be blocked by the host
+ * network. To work around this we create a local TCP relay server that
+ * forwards SSH connections through the SOCKS5_PROXY_URL upstream, which can
+ * reach the gateway even when the production container cannot reach it directly.
+ * SSH then connects to 127.0.0.1:relayPort instead of HOST:PORT directly.
+ * Traffic still exits through the gateway IP (registered in Naver's ACL).
  */
 
 import { spawn, type ChildProcess, execSync } from "child_process";
@@ -24,10 +32,10 @@ import { writeFileSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";
 import net from "net";
+import { SocksClient } from "socks";
 import { logger } from "./logger";
 
 // SSH_TUNNEL_HOST / SSH_TUNNEL_PORT 는 반드시 환경변수로 주입해야 합니다.
-// 이전 게이트웨이 정보는 replit.md "필수 환경변수" 표 주석 또는 운영 문서를 참고하세요.
 //
 // SSH_TUNNEL_HOST가 "socks5://user:pass@1.2.3.4:port" 같은 URL로 잘못 설정된 경우
 // 에러 없이 hostname만 추출한다. 순수 IP/도메인이면 그대로 사용.
@@ -35,11 +43,12 @@ function parseHostname(raw: string): string {
   if (!raw) return "";
   try {
     const url = new URL(raw);
-    return url.hostname; // e.g. "socks5://user:pass@1.2.3.4:50080" → "1.2.3.4"
+    return url.hostname;
   } catch {
-    return raw; // already a plain hostname or IP
+    return raw;
   }
 }
+
 // SSH_TUNNEL_HOST2 가 있으면 우선 사용 (SSH_TUNNEL_HOST에 SOCKS5 URL이 잘못 설정된 경우 대체)
 const HOST =
   process.env.SSH_TUNNEL_HOST2 || parseHostname(process.env.SSH_TUNNEL_HOST || "");
@@ -55,10 +64,17 @@ const SSH_KEY =
 const LOCAL_SOCKS_PORT = Number(process.env.SSH_TUNNEL_LOCAL_PORT || "11080");
 const KEY_PATH = path.join(tmpdir(), "dotname_gateway_key");
 
+// SOCKS5 upstream used for the relay (same proxy pool entry used by naver-cert)
+const SOCKS5_URL = process.env.SOCKS5_PROXY_URL ?? "";
+
 let child: ChildProcess | null = null;
 let ready = false;
 let shuttingDown = false;
 let initPromise: Promise<void> | null = null;
+
+/** Local TCP relay state — set once in doInit(), reused on respawn. */
+let relayServer: net.Server | null = null;
+let relayPort: number | null = null;
 
 /**
  * Normalise an OpenSSH private key into a valid file body. Handles the common
@@ -70,7 +86,6 @@ function normalizeOpenSshKey(raw: string): string {
   const BEGIN = "-----BEGIN OPENSSH PRIVATE KEY-----";
   const END = "-----END OPENSSH PRIVATE KEY-----";
   const trimmed = raw.trim();
-  // Already multi-line and well-formed → trust it (ensure trailing newline).
   if (trimmed.includes("\n") && trimmed.startsWith(BEGIN)) {
     return trimmed + "\n";
   }
@@ -117,6 +132,75 @@ function killStaleTunnels(): void {
   }
 }
 
+/**
+ * Creates a local TCP relay server that forwards every incoming connection to
+ * HOST:PORT through the SOCKS5 upstream proxy.
+ *
+ * This lets SSH reach the gateway even when the production container cannot
+ * open outbound connections to port 65122 directly. After the TCP handshake
+ * SSH operates normally — all traffic still exits through the gateway's IP,
+ * so the Naver ACL entry for that IP remains valid.
+ */
+async function startSocksRelay(): Promise<number> {
+  if (relayServer) return relayPort!;
+
+  const parsed = new URL(SOCKS5_URL);
+  const proxyHost = parsed.hostname;
+  const proxyPort = Number(parsed.port);
+  const userId = decodeURIComponent(parsed.username || "");
+  const password = decodeURIComponent(parsed.password || "");
+
+  const server = net.createServer((socket) => {
+    SocksClient.createConnection(
+      {
+        proxy: {
+          host: proxyHost,
+          port: proxyPort,
+          type: 5,
+          ...(userId ? { userId, password } : {}),
+        },
+        command: "connect",
+        destination: { host: HOST, port: Number(PORT) },
+      },
+      (err, info) => {
+        if (err || !info) {
+          logger.warn({ err: err?.message }, "SSH SOCKS5 relay: upstream connect failed");
+          socket.destroy();
+          return;
+        }
+        const upstream = info.socket;
+        socket.pipe(upstream);
+        upstream.pipe(socket);
+        const cleanup = () => {
+          socket.destroy();
+          upstream.destroy();
+        };
+        socket.once("error", cleanup);
+        socket.once("close", cleanup);
+        upstream.once("error", cleanup);
+        upstream.once("close", cleanup);
+      },
+    );
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+
+  relayServer = server;
+  relayPort = (server.address() as net.AddressInfo).port;
+  logger.info(
+    {
+      relayPort,
+      via: `${proxyHost}:${proxyPort}`,
+      target: `${HOST}:${PORT}`,
+    },
+    "SSH SOCKS5 relay ready — SSH will connect via proxy",
+  );
+  return relayPort;
+}
+
 function spawnTunnel(): void {
   if (!SSH_KEY) {
     logger.warn(
@@ -124,6 +208,11 @@ function spawnTunnel(): void {
     );
     return;
   }
+
+  // If a relay is active, SSH connects to 127.0.0.1:relayPort (which forwards
+  // to HOST:PORT through SOCKS5). Otherwise it connects to HOST:PORT directly.
+  const sshHost = relayPort ? "127.0.0.1" : HOST;
+  const sshPort = relayPort ? String(relayPort) : String(PORT);
 
   const args = [
     "-N",
@@ -146,12 +235,18 @@ function spawnTunnel(): void {
     "-D",
     `127.0.0.1:${LOCAL_SOCKS_PORT}`,
     "-p",
-    String(PORT),
-    `${USER}@${HOST}`,
+    sshPort,
+    `${USER}@${sshHost}`,
   ];
 
   logger.info(
-    { host: HOST, port: PORT, user: USER, localPort: LOCAL_SOCKS_PORT },
+    {
+      host: HOST,
+      port: PORT,
+      user: USER,
+      localPort: LOCAL_SOCKS_PORT,
+      viaRelay: relayPort !== null,
+    },
     "Starting SSH tunnel (key auth)",
   );
 
@@ -162,9 +257,6 @@ function spawnTunnel(): void {
     if (line) logger.warn({ ssh: line }, "SSH tunnel stderr");
   });
 
-  // MUST attach 'error' listener before 'exit' — if the binary is not found
-  // (ENOENT / errno -2) Node.js emits 'error' on the ChildProcess. Without a
-  // listener this becomes an uncaught exception and crashes the server.
   child.on("error", (err: NodeJS.ErrnoException) => {
     logger.warn(
       { errCode: err.code, errMsg: err.message },
@@ -172,7 +264,6 @@ function spawnTunnel(): void {
     );
     ready = false;
     child = null;
-    // Do NOT respawn: if ssh is missing it will just keep failing.
   });
 
   child.on("exit", (code, signal) => {
@@ -186,7 +277,7 @@ function spawnTunnel(): void {
 
 async function doInit(): Promise<void> {
   if (!SSH_KEY) {
-    spawnTunnel(); // logs the disabled warning
+    spawnTunnel();
     return;
   }
   try {
@@ -198,16 +289,34 @@ async function doInit(): Promise<void> {
     );
     return;
   }
+
+  // If SOCKS5_PROXY_URL is configured, set up a TCP relay so SSH can reach the
+  // gateway through the proxy. This is required in production containers where
+  // direct outbound port 65122 connections are blocked.
+  if (SOCKS5_URL && HOST) {
+    try {
+      await startSocksRelay();
+    } catch (err) {
+      logger.warn(
+        { err: err instanceof Error ? err.message : String(err) },
+        "SSH SOCKS5 relay failed to start — trying direct SSH connection",
+      );
+    }
+  }
+
   killStaleTunnels();
   spawnTunnel();
   ready = await waitUntilReady(25_000);
   if (ready) {
     logger.info(
-      { localPort: LOCAL_SOCKS_PORT, host: HOST },
+      { localPort: LOCAL_SOCKS_PORT, host: HOST, viaRelay: relayPort !== null },
       "SSH tunnel ready — Korean SOCKS5 exit (Google + carrier traffic)",
     );
   } else {
-    logger.error("SSH tunnel failed to become ready within 25s — falling back to SOCKS5 proxy pool");
+    logger.error(
+      { viaRelay: relayPort !== null },
+      "SSH tunnel failed to become ready within 25s — falling back to SOCKS5 proxy pool",
+    );
   }
 }
 
@@ -240,6 +349,13 @@ function shutdown(): void {
   if (child) {
     try {
       child.kill("SIGTERM");
+    } catch {
+      // ignore
+    }
+  }
+  if (relayServer) {
+    try {
+      relayServer.close();
     } catch {
       // ignore
     }
