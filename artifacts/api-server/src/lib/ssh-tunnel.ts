@@ -40,7 +40,9 @@ function parseHostname(raw: string): string {
     return raw; // already a plain hostname or IP
   }
 }
-const HOST = parseHostname(process.env.SSH_TUNNEL_HOST || "");
+// SSH_TUNNEL_HOST2 가 있으면 우선 사용 (SSH_TUNNEL_HOST에 SOCKS5 URL이 잘못 설정된 경우 대체)
+const HOST =
+  process.env.SSH_TUNNEL_HOST2 || parseHostname(process.env.SSH_TUNNEL_HOST || "");
 const PORT = process.env.SSH_TUNNEL_PORT || "22";
 const USER = process.env.SSH_TUNNEL_USER || "gateway";
 // DOTNAME_GATEWAY_SSH_KEY: raw PEM (single-line or multi-line)
