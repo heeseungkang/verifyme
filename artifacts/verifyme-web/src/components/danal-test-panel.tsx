@@ -97,6 +97,13 @@ export function DanalTestPanel() {
   const startVerify = useCallback(async () => {
     const headers = getAuthHeaders();
     if (!headers) return;
+
+    // 팝업 차단 우회: window.open()은 사용자 제스처 컨텍스트 안에서 동기적으로 호출해야 한다.
+    // await 이후에 호출하면 브라우저가 팝업을 차단하므로, 먼저 빈 창을 열고
+    // API 응답 후 URL을 설정한다. noopener를 쓰면 참조가 끊겨 location.href를 설정할 수
+    // 없으므로 여기서는 제거한다(verificationUrl은 우리 도메인이므로 보안상 안전).
+    const newWin = window.open("", "_blank", "width=480,height=760");
+
     stopPoll();
     setPhase({ kind: "requesting" });
     try {
@@ -109,7 +116,11 @@ export function DanalTestPanel() {
         },
       );
       const expiresAt = new Date(res.expiresAt);
-      window.open(res.verificationUrl, "_blank", "noopener,noreferrer,width=480,height=760");
+      if (newWin) {
+        newWin.location.href = res.verificationUrl;
+      } else {
+        // 브라우저 설정으로 인해 창이 차단된 경우 — 아래 링크 안내로 대체
+      }
       setPhase({ kind: "waiting", sessionId: res.sessionId, verificationUrl: res.verificationUrl, expiresAt });
 
       pollRef.current = setInterval(async () => {
@@ -147,6 +158,7 @@ export function DanalTestPanel() {
         }
       }, 2000);
     } catch (err: unknown) {
+      if (newWin) newWin.close();
       setPhase({ kind: "error", message: err instanceof Error ? err.message : "알 수 없는 오류" });
     }
   }, [getAuthHeaders, stopPoll]);
