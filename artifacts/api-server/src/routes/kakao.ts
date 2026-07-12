@@ -124,13 +124,25 @@ router.post("/v1/verify/kakao/start", requireJwt, async (req: AuthRequest, res) 
   });
 
   const callbackUrl = getCallbackUrl(req);
-  const authUrl =
+
+  // QR 로그인 URL: 카카오 authorize URL을 accounts.kakao.com/qr_login/ 페이지로 래핑.
+  // qr_login 페이지는 카카오톡 QR 스캔으로 바로 로그인할 수 있는 전용 페이지다.
+  const innerAuthorizeUrl =
     "https://kauth.kakao.com/oauth/authorize" +
     `?response_type=code` +
     `&client_id=${encodeURIComponent(KAKAO_CLIENT_ID)}` +
     `&redirect_uri=${encodeURIComponent(callbackUrl)}` +
     `&state=${encodeURIComponent(state)}` +
-    `&scope=${encodeURIComponent(KAKAO_SCOPE)}`;
+    `&scope=${encodeURIComponent(KAKAO_SCOPE)}` +
+    `&through_account=true`;
+
+  const authUrl =
+    "https://accounts.kakao.com/qr_login/" +
+    `?append_stay_signed_in=false` +
+    `&continue=${encodeURIComponent(innerAuthorizeUrl)}` +
+    `&lang=ko` +
+    `&showHeader=false` +
+    `&stay_signed_in=false`;
 
   res.status(202).json({
     sessionId,

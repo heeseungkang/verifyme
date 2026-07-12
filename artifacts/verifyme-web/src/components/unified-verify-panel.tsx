@@ -802,7 +802,8 @@ export function UnifiedVerifySection() {
         const slug = method.apiSlug as "naver" | "kakao" | "kakaopay";
         if (isTestUser) {
           // 팝업 차단을 피하려면 window.open()을 클릭 핸들러 안에서 동기적으로 호출해야 한다.
-          const popupWin = window.open("about:blank", "verifyme_oauth_popup", "width=480,height=640");
+          // 네이버/카카오 QR 페이지가 충분히 표시되도록 높이를 700으로 늘린다.
+          const popupWin = window.open("about:blank", "verifyme_oauth_popup", "width=480,height=700");
           void startNaverKakao(slug, popupWin);
         } else {
           void startNaverKakao(slug, null);
@@ -1149,16 +1150,23 @@ function GenericResult({ phase, onReset }: { phase: UPhase; onReset: () => void 
           새로 열린 팝업 창에서 로그인을 완료하면 이 창에서 자동으로 결과가 표시됩니다.
           팝업이 보이지 않으면 브라우저의 팝업 차단을 확인해주세요.
         </p>
-        {phase.slug === "kakao" && (
+        {(phase.slug === "kakao" || phase.slug === "naver") && (
           <div className="mt-2 space-y-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 p-3">
             <p className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-400">
-              <QrCode className="h-3.5 w-3.5" /> QR코드로 더 빠르게 로그인하기
+              <QrCode className="h-3.5 w-3.5" /> QR코드로 로그인하세요
             </p>
-            <p className="text-xs leading-relaxed text-amber-800/90 dark:text-amber-300/90">
-              팝업 창의 카카오 로그인 화면에서 <b>"QR코드로 로그인"</b>을 선택한 뒤,
-              휴대폰 카카오톡 앱을 열어 <b>더보기(•••) → QR코드 스캔</b> 버튼으로
-              화면의 QR코드를 촬영하면 비밀번호 입력 없이 바로 로그인할 수 있습니다.
-            </p>
+            {phase.slug === "kakao" && (
+              <p className="text-xs leading-relaxed text-amber-800/90 dark:text-amber-300/90">
+                팝업 창에 QR코드가 표시됩니다. 휴대폰 카카오톡 앱을 열어{" "}
+                <b>더보기(•••) → QR코드 스캔</b>으로 촬영하면 비밀번호 입력 없이 바로 로그인됩니다.
+              </p>
+            )}
+            {phase.slug === "naver" && (
+              <p className="text-xs leading-relaxed text-amber-800/90 dark:text-amber-300/90">
+                팝업 창에 QR코드가 표시됩니다. 휴대폰 네이버 앱을 열어{" "}
+                <b>우측 하단 ≡ → QR코드</b>로 촬영하거나, 기기의 카메라 앱으로 스캔하면 로그인됩니다.
+              </p>
+            )}
           </div>
         )}
       </div>

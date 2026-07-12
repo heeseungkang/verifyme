@@ -105,12 +105,27 @@ router.post("/v1/verify/naver/start", requireJwt, async (req: AuthRequest, res) 
   });
 
   const callbackUrl = getCallbackUrl(req);
-  const authUrl =
+
+  // QR 로그인 URL: 네이버 authorize URL을 QR 페이지로 래핑.
+  // QR 내부 authorize URL에는 locale/inapp_view/oauth_os 파라미터를 추가해야 한다.
+  const innerAuthorizeUrl =
     "https://nid.naver.com/oauth2.0/authorize" +
     `?response_type=code` +
+    `&state=${encodeURIComponent(state)}` +
     `&client_id=${encodeURIComponent(NAVER_CLIENT_ID)}` +
     `&redirect_uri=${encodeURIComponent(callbackUrl)}` +
-    `&state=${encodeURIComponent(state)}`;
+    `&locale=ko_KR` +
+    `&inapp_view=` +
+    `&oauth_os=`;
+
+  const authUrl =
+    "https://nid.naver.com/nidlogin.login" +
+    `?mode=qrcode` +
+    `&url=${encodeURIComponent(innerAuthorizeUrl)}` +
+    `&locale=ko_KR` +
+    `&svctype=64` +
+    `&client_id=${encodeURIComponent(NAVER_CLIENT_ID)}` +
+    `&logintp=oauth2`;
 
   res.status(202).json({
     sessionId,
