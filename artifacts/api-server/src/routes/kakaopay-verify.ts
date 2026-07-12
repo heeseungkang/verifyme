@@ -232,49 +232,41 @@ router.get("/v1/verify/kakaopay/callback", async (req, res) => {
       throw new Error(tokenData.error ?? "TOKEN_EXCHANGE_FAILED");
     }
 
-    // 2. 카카오 사용자 정보 조회 (kapi.kakao.com/v2/user/me — developers.kakao.com 앱)
-    //    카카오페이 전용 앱(developers.kakaopay.com)과 달리 일반 카카오 앱은 이 엔드포인트를 사용한다.
-    //    birthdate(YYYYMMDD)가 없고 birthyear(YYYY) + birthday(MMDD)로 분리 제공됨.
-    const profileRes = await fetch("https://kapi.kakao.com/v2/user/me", {
+    // 2. 카카오페이 사용자 정보 조회 (api.kakaopay.com/v1/user/info)
+    //    developers.kakaopay.com 전용 앱 전용 엔드포인트. birthdate를 YYYYMMDD로 직접 반환.
+    const profileRes = await fetch("https://api.kakaopay.com/v1/user/info", {
       headers: {
         Authorization: `Bearer ${tokenData.access_token}`,
+        "Content-Type": "application/json",
       },
     });
-    const profileRaw = (await profileRes.json()) as {
-      id?: number;
-      kakao_account?: {
-        name?: string;
-        name_needs_agreement?: boolean;
-        phone_number?: string;
-        phone_number_needs_agreement?: boolean;
-        birthday?: string;        // MMDD
-        birthday_needs_agreement?: boolean;
-        birthyear?: string;       // YYYY
-        birthyear_needs_agreement?: boolean;
-        gender?: "male" | "female";
-        gender_needs_agreement?: boolean;
-        ci?: string;              // account_ci (비즈니스 심사 후)
-        ci_authenticated_at?: string;
-      };
+    const profileData = (await profileRes.json()) as {
+      id?: string;
+      name?: string;
+      name_verified?: boolean;
+      phone_number?: string;
+      phone_number_verified?: boolean;
+      birthdate?: string;           // YYYYMMDD
+      birthdate_verified?: boolean;
+      gender?: "male" | "female";
+      gender_verified?: boolean;
+      kakao_pay_ci?: string;
     };
 
-    if (!profileRaw.id) {
+    if (!profileData.id) {
       throw new Error("PROFILE_FETCH_FAILED");
     }
 
-    const acct = profileRaw.kakao_account ?? {};
+    const kpPhone = normalizeKakaoPayPhone(profileData.phone_number);
+    // 카카오페이는 birthdate를 YYYYMMDD 형식으로 직접 반환
+    const kpBirthdate = profileData.birthdate ?? "";
 
-    const kpPhone = normalizeKakaoPayPhone(acct.phone_number);
-    // birthyear(YYYY) + birthday(MMDD) → YYYYMMDD 형식으로 합성해 입력값과 비교
-    const kpBirthdate =
-      acct.birthyear && acct.birthday ? `${acct.birthyear}${acct.birthday}` : "";
-
-    const hasName = !!acct.name;
+    const hasName = !!profileData.name;
     const nameSkipped = !hasName;
-    const nameMatch = nameSkipped ? true : acct.name!.trim() === (meta.expectedName ?? "").trim();
+    const nameMatch = nameSkipped ? true : profileData.name!.trim() === (meta.expectedName ?? "").trim();
     const phoneMatch = !!kpPhone && kpPhone === dbSession.phone;
     const birthdateMatch = !!kpBirthdate && kpBirthdate === (meta.expectedBirthdate ?? "");
-    const genderMatch = !!acct.gender && toMF(acct.gender) === (meta.expectedGender ?? "");
+    const genderMatch = !!profileData.gender && toMF(profileData.gender) === (meta.expectedGender ?? "");
 
     // 전화번호 + 생년월일 일치 시 성공
     const verified = phoneMatch && birthdateMatch;
@@ -291,9 +283,9 @@ router.get("/v1/verify/kakaopay/callback", async (req, res) => {
           genderMatch,
           hasPhone: !!kpPhone,
           hasBirthdate: !!kpBirthdate,
-          hasCi: !!acct.ci,
+          hasCi: !!profileData.kakao_pay_ci,
         },
-        "카카오 본인확인 불일치",
+        "카카오페이 본인확인 불일치",
       );
     }
 
@@ -302,10 +294,10 @@ router.get("/v1/verify/kakaopay/callback", async (req, res) => {
       .set({
         status: verified ? "verified" : "failed",
         verifiedAt: verified ? new Date() : undefined,
-        verifiedName: acct.name ?? null,
+        verifiedName: profileData.name ?? null,
         verifiedBirthdate: kpBirthdate || null,
-        verifiedGender: normalizeGender(acct.gender),
-        verifiedCi: acct.ci ?? null,
+        verifiedGender: normalizeGender(profileData.gender),
+        verifiedCi: profileData.kakao_pay_ci ?? null,
         metadata: JSON.stringify({
           ...meta,
           nameMatch,
@@ -318,10 +310,12 @@ router.get("/v1/verify/kakaopay/callback", async (req, res) => {
             hasName,
             hasPhone: !!kpPhone,
             hasBirthdate: !!kpBirthdate,
-            hasGender: !!acct.gender,
-            hasCi: !!acct.ci,
-            birthyear: acct.birthyear ?? null,
-            birthday: acct.birthday ?? null,
+            hasGender: !!profileData.gender,
+            hasCi: !!profileData.kakao_pay_ci,
+            nameVerified: profileData.name_verified ?? null,
+            phoneVerified: profileData.phone_number_verified ?? null,
+            birthdateVerified: profileData.birthdate_verified ?? null,
+            genderVerified: profileData.gender_verified ?? null,
           },
         }),
       })
