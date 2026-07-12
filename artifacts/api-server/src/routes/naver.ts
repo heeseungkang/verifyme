@@ -25,8 +25,14 @@ import { POPUP_FRESH_LOGIN_THRESHOLD_MS, popupDonePath } from "../lib/oauthPopup
 
 const router = Router();
 
-const NAVER_CLIENT_ID = process.env.NAVER_CLIENT_ID;
-const NAVER_CLIENT_SECRET = process.env.NAVER_CLIENT_SECRET;
+// 간편인증 OAuth 흐름은 NAVER_IDVERIFY_CLIENT_ID/SECRET 을 우선 사용한다.
+// 네이버 인증서 앱(NAVER_IDVERIFY_CLIENT_ID)이 네이버 로그인도 지원하기 때문에
+// 별도의 NAVER_CLIENT_ID/SECRET 없이 동일 앱으로 OAuth 인증 가능하다.
+// NAVER_IDVERIFY_* 가 없는 경우 NAVER_CLIENT_* 로 폴백 (하위 호환).
+const NAVER_CLIENT_ID =
+  process.env.NAVER_IDVERIFY_CLIENT_ID || process.env.NAVER_CLIENT_ID;
+const NAVER_CLIENT_SECRET =
+  process.env.NAVER_IDVERIFY_CLIENT_SECRET || process.env.NAVER_CLIENT_SECRET;
 
 // 프록시를 거치면 원래 host/proto가 유실되므로(Vite dev proxy는 x-forwarded-* 를 채우지 않음),
 // 요청 헤더 대신 이메일 발송 로직(lib/email.ts)과 동일한 방식으로 공개 도메인을 고정한다.
