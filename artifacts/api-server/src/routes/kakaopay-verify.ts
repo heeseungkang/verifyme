@@ -247,7 +247,8 @@ router.get("/v1/verify/kakaopay/callback", async (req, res) => {
 
   let redirectBase = "/dashboard?tab=unified&method=kakaopay";
 
-  if (oauthError || !code || !state) {
+  if (oauthError || !code) {
+    logger.warn({ oauthError, hasCode: !!code, hasState: !!state }, "카카오페이 콜백 오류 또는 필수 파라미터 누락");
     res.redirect(popupDonePath(apiBase, `${redirectBase}&naver_result=error`));
     return;
   }
@@ -257,16 +258,35 @@ router.get("/v1/verify/kakaopay/callback", async (req, res) => {
     .from(verificationSessionsTable)
     .where(eq(verificationSessionsTable.method, "kakaopay"));
 
-  const dbSession = sessions.find((s) => {
-    if (!s.metadata) return false;
-    try {
-      return (JSON.parse(s.metadata) as { state?: string }).state === state;
-    } catch {
-      return false;
-    }
-  });
+  // state로 세션 조회 (정상 경로)
+  // KakaoPay가 state를 반환하지 않을 경우 가장 최근 대기 중인 세션으로 fallback
+  let dbSession = state
+    ? sessions.find((s) => {
+        if (!s.metadata) return false;
+        try {
+          return (JSON.parse(s.metadata) as { state?: string }).state === state;
+        } catch {
+          return false;
+        }
+      })
+    : undefined;
+
+  if (!dbSession && !state) {
+    logger.warn("카카오페이 콜백: state 파라미터 없음 → 최근 대기 세션으로 fallback 시도");
+    // state 없이 온 경우: 10분 이내 생성된 pending 세션 중 가장 최근 것
+    const tenMinAgo = new Date(Date.now() - 10 * 60 * 1000);
+    dbSession = sessions
+      .filter(
+        (s) =>
+          s.status === "pending" &&
+          s.createdAt &&
+          new Date(s.createdAt) > tenMinAgo,
+      )
+      .sort((a, b) => new Date(b.createdAt!).getTime() - new Date(a.createdAt!).getTime())[0];
+  }
 
   if (!dbSession) {
+    logger.warn({ state: state || "(없음)" }, "카카오페이 콜백: 세션 없음");
     res.redirect(popupDonePath(apiBase, `${redirectBase}&naver_result=error&reason=session_not_found`));
     return;
   }

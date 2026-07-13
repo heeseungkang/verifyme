@@ -1152,7 +1152,7 @@ function GenericResult({ phase, onReset }: { phase: UPhase; onReset: () => void 
           새로 열린 팝업 창에서 로그인을 완료하면 이 창에서 자동으로 결과가 표시됩니다.
           팝업이 보이지 않으면 브라우저의 팝업 차단을 확인해주세요.
         </p>
-        {(phase.slug === "kakao" || phase.slug === "naver") && (
+        {(phase.slug === "kakao" || phase.slug === "naver" || phase.slug === "kakaopay") && (
           <div className="mt-2 space-y-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 p-3">
             <p className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-400">
               <QrCode className="h-3.5 w-3.5" /> QR코드로 로그인하세요
@@ -1167,6 +1167,17 @@ function GenericResult({ phase, onReset }: { phase: UPhase; onReset: () => void 
               <p className="text-xs leading-relaxed text-amber-800/90 dark:text-amber-300/90">
                 팝업 창에 QR코드가 표시됩니다. 휴대폰 네이버 앱을 열어{" "}
                 <b>우측 하단 ≡ → QR코드</b>로 촬영하거나, 기기의 카메라 앱으로 스캔하면 로그인됩니다.
+              </p>
+            )}
+            {phase.slug === "kakaopay" && (
+              <p className="text-xs leading-relaxed text-amber-800/90 dark:text-amber-300/90">
+                팝업 창에 QR코드가 표시됩니다.{" "}
+                <b>휴대폰 카메라 앱</b>으로 스캔하거나, 카카오톡 앱을 열어{" "}
+                <b>더보기(•••) → QR코드 스캔</b>으로 촬영하면 카카오페이 인증 화면이 열립니다.
+                <br />
+                <span className="text-amber-700/70 dark:text-amber-400/70">
+                  ※ 카카오페이 앱의 자체 QR 스캐너는 동작하지 않습니다.
+                </span>
               </p>
             )}
           </div>
