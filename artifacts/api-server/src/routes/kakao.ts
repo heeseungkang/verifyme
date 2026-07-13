@@ -334,13 +334,14 @@ router.get("/v1/verify/kakao/callback", async (req, res) => {
       if (wasFreshLogin && KAKAO_CLIENT_ID) {
         // 팝업에서 실제로 새로 로그인한 것으로 추정 → 완료 후 카카오 로그인 세션을 로그아웃시켜,
         // 이 테스트 때문에 사용자의 브라우저가 로그인된 상태로 남지 않도록 한다.
-        // 주의: logout_redirect_uri가 카카오 개발자 콘솔에 등록돼 있지 않으면 로그아웃 자체는
-        // 조용히 실패할 수 있지만, 팝업은 오프너 감지로 항상 스스로 닫히므로 기능에는 영향 없다.
-        const doneUrl = popupDonePath(apiBase, target);
+        // logout_redirect_uri는 Kakao 콘솔에 고정 경로로 등록되어야 함.
+        // query string이 달라지는 popupDonePath를 직접 쓰면 KOE007 발생.
+        // 대신 sessionId만 붙인 고정 경로(/logout-done)를 사용하고, 거기서 DB 조회해 redirect.
+        const logoutDoneUrl = `${apiBase}/v1/verify/kakao/logout-done?sessionId=${encodeURIComponent(dbSession.id)}`;
         const logoutUrl =
           "https://kauth.kakao.com/oauth/logout" +
           `?client_id=${encodeURIComponent(KAKAO_CLIENT_ID)}` +
-          `&logout_redirect_uri=${encodeURIComponent(doneUrl)}`;
+          `&logout_redirect_uri=${encodeURIComponent(logoutDoneUrl)}`;
         res.redirect(logoutUrl);
         return;
       }
@@ -356,6 +357,49 @@ router.get("/v1/verify/kakao/callback", async (req, res) => {
       .catch(() => {});
     res.redirect(popupDonePath(apiBase, `${redirectBase}&naver_result=error&sessionId=${dbSession.id}`));
   }
+});
+
+// ---------------------------------------------------------------------------
+// GET /v1/verify/kakao/logout-done
+// 카카오 로그아웃 후 리다이렉트 받는 고정 경로.
+// Kakao 콘솔에 등록된 URI: https://verify.me.kr/api/v1/verify/kakao/logout-done
+// (query string 제외한 base URL만 등록 — Kakao는 query string 무시하고 path만 비교)
+// sessionId query param으로 DB 조회 → popupDonePath로 최종 redirect.
+// ---------------------------------------------------------------------------
+router.get("/v1/verify/kakao/logout-done", async (req, res) => {
+  const apiPrefix = req.originalUrl.startsWith("/api/") ? "/api" : "";
+  const apiBase = `https://${APP_DOMAIN}${apiPrefix}`;
+  const sessionId = String(req.query["sessionId"] ?? "");
+
+  if (!sessionId.match(/^[0-9a-f-]{36}$/i)) {
+    res.redirect(popupDonePath(apiBase, "/dashboard?tab=easy-auth&method=kakao&naver_result=error"));
+    return;
+  }
+
+  const sessions = await db
+    .select()
+    .from(verificationSessionsTable)
+    .where(eq(verificationSessionsTable.id, sessionId))
+    .catch(() => []);
+
+  const session = sessions[0];
+  if (!session) {
+    res.redirect(popupDonePath(apiBase, "/dashboard?tab=easy-auth&method=kakao&naver_result=error&sessionId=" + sessionId));
+    return;
+  }
+
+  let returnTab = "easy-auth";
+  try {
+    const m = JSON.parse(session.metadata ?? "{}") as { returnTab?: string };
+    if (m.returnTab) returnTab = m.returnTab;
+  } catch { /* ignore */ }
+
+  const result =
+    session.status === "verified" ? "success" :
+    session.status === "failed" ? "mismatch" : "error";
+
+  const target = `/dashboard?tab=${returnTab}&method=kakao&naver_result=${result}&sessionId=${sessionId}`;
+  res.redirect(popupDonePath(apiBase, target));
 });
 
 // ---------------------------------------------------------------------------
