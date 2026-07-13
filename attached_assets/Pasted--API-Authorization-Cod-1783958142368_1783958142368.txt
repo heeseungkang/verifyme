@@ -1,0 +1,72 @@
+액세스 토큰 발급
+이 문서는 액세스 토큰 발급 API 사용 방법을 안내합니다.
+
+약관 동의 화면에서 사용자 동의를 얻은 후 발급받은 인가 코드(Authorization Code)로 액세스 토큰(Access Token)을 획득할 수 있습니다.
+
+요청 파라미터에는 애플리케이션의 발급정보와 인가 코드(Authorization Code) 그리고 redirect_uri를 포함하여 POST으로 요청합니다.
+액세스 토큰(Access Token) 발급에 필요한 정보가 일치하지 않은 경우 오류를 반환합니다. 자세한 사항은 Sample을 참고합니다.
+
+유의사항
+
+redirect_uri에서 발급받은 인가 코드(Authorization Code)는 유효 시간이 1분입니다.
+액세스 토큰(Access Token) 발급 요청에 실패한 경우 재사용이 불가하여 OAuth Authorize URL을 다시 실행해야 합니다.
+
+Request
+Request Syntax
+POST /oauth/token HTTP/1.1
+Host: open-api.kakaopay.com
+Content-Type: application/x-www-form-urlencoded;charset=utf-8
+Request Body Payload
+Name	Data Type	Required	Description
+grant_type	String	O	인증 방식 (authorization_code 문자열 값으로 고정)
+client_id	String	O	애플리케이션 기본정보의 Client ID
+client_secret	String	O	애플리케이션 기본정보의 Client Secret
+code	String	O	사용자 약관 동의 후 redirect_uri에서 전달 받은 인가 코드(Authorization Code)
+redirect_uri	String	O	애플리케이션 플랫폼에 등록한 Web의 Redirect URL
+Response
+Response Body Payload
+Name	Data Type	Required	Description
+token_type	String	O	토큰 타입
+access_token	String	O	액세스 토큰(Access Token)
+expires_in	Integer	O	토큰 만료까지 남은 시간 (초)
+refresh_token	String	O	리프레시 토큰(Refresh Token)
+scope	String	X	부여된 권한
+Sample
+Request
+curl --location --request POST 'https://open-api.kakaopay.com/oauth/token' \
+--header "Content-Type: application/x-www-form-urlencoded" \
+--data-urlencode "grant_type=authorization_code" \
+--data-urlencode "client_id=505710C7C063AB9CAA93" \
+--data-urlencode "client_secret=34512OC23481AA2" \
+--data-urlencode "code=eyJ0eXAiOOiJIUz...5Wuz7HdrK4KiOZgfISbQTqrNDw" \
+--data-urlencode "redirect_uri=https://kakaopay.com"
+Response : 정상적으로 요청에 성공한 경우
+{
+  "token_type": "Bearer",
+  "access_token": "7e045a912cedbf2da9d58dab9b38fdec6686aacfeac0d3d9e889ccf9a2e55a03d7dade0a",
+  "expires_in": 86400,
+  "refresh_token": "b45cc56594abfd5c239138e1360590fd66ace64f6dab6c1f152a7ed1466d0b88c661cbc3",
+  "scope": "user.name,user.birthday,user.gender,user.email,user.phone_number,user.ci,users.private,user.phone_carrier,user.year_of_birth"
+}
+Response : 유효하지 않은 인가 코드(Authorization Code)로 요청에 실패한 경우
+HTTP/1.1 400 Bad Request
+Content-type: application/json; charset=UTF-8
+{
+  "error_code": -400,
+  "error_message": "Authorized information is not found by the code",
+  "error": {
+    "code": -400,
+    "message": "Authorized information is not found by the code"
+  }
+}
+Response : 유효하지 않은 redirect_uri 로 요청에 실패한 경우
+HTTP/1.1 401 Unauthorized
+Content-type: application/json; charset=UTF-8
+{
+  "error_code": -401,
+  "error_message": "Redirect Uri Mismatch",
+  "error": {
+    "code": -401,
+    "message": "Redirect Uri Mismatch"
+  }
+}

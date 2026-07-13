@@ -27,9 +27,9 @@
  *                             redirect_uri·client_id가 이미 포함된 완성 URL
  *   KAKAOPAY_AUTHORIZE_URL2 — 위와 동일하나 Redirect URL2 (https://verify.me.kr/v1/verify/kakaopay/callback) 용
  *
- * ⚠️ 사용자 정보 응답 스키마는 문서 비공개로 확인 불가.
- *   첫 실사용 시 로그의 "카카오페이 사용자정보 raw 구조"를 확인해
- *   parseKakaoPayProfile() 함수의 필드명을 조정해야 할 수 있음.
+ * 사용자 정보 응답 스키마 (공식 문서 확인):
+ *   flat 구조: { id, name, birthday(YYYYMMDD), year_of_birth(YYYY),
+ *                gender(MALE|FEMALE), phone_number, phone_carrier, ci, email }
  */
 
 import { Router, type Request } from "express";
@@ -129,13 +129,18 @@ function normalizeKakaoPayPhone(raw: string | undefined | null): string {
 /**
  * open-api.kakaopay.com/users/v2/me 응답 파싱.
  *
- * ⚠️ 문서 비공개로 정확한 스키마 미확인.
- * 아래 우선순위로 폴백 시도:
- *   1. flat 구조: { name, phone_number, birthdate(YYYYMMDD), gender }
- *   2. nested kakao_pay_account: { kakao_pay_account: { name, phone_number, ... } }
- *   3. Kakao 호환 kakao_account: { kakao_account: { name, phone_number, birthyear, birthday, ... } }
+ * 공식 스키마 (flat 구조):
+ *   id            String   사용자 고유 ID (APP USER ID)
+ *   name          String?  사용자 이름
+ *   birthday      String?  생년월일 YYYYMMDD
+ *   year_of_birth String?  출생 연도 YYYY (birthday가 MMDD인 경우 조합용)
+ *   gender        String?  MALE | FEMALE (대문자)
+ *   phone_number  String?  01012345678 형식
+ *   phone_carrier String?  SKT | KT | LGT | SKTMVNO | KTMVNO | LGTMVNO
+ *   ci            String?  CI
+ *   email         String?  이메일
  *
- * 첫 실사용 시 로그 "카카오페이 사용자정보 raw 구조"를 확인해 수정 필요 여부를 판단.
+ * 중첩 구조(kakao_pay_account / kakao_account) fallback 유지.
  */
 function parseKakaoPayProfile(raw: Record<string, unknown>): {
   userId: string | number | undefined;
@@ -145,25 +150,35 @@ function parseKakaoPayProfile(raw: Record<string, unknown>): {
   gender: string | undefined;
   ci: string | undefined;
 } {
-  // nested 구조 우선 (kakao_pay_account → kakao_account → 루트)
+  // 공식 응답은 flat. nested 구조는 혹시 모를 변경에 대비한 fallback.
   const acct = (
     (raw["kakao_pay_account"] as Record<string, unknown> | undefined) ??
     (raw["kakao_account"] as Record<string, unknown> | undefined) ??
     raw
   );
 
-  const userId = (raw["user_id"] ?? raw["id"]) as string | number | undefined;
+  // 공식 필드: id (not user_id)
+  const userId = (raw["id"] ?? raw["user_id"]) as string | number | undefined;
   const name = (acct["name"] as string | undefined);
   const rawPhone = (acct["phone_number"] as string | undefined);
 
-  // birthdate: 단일 YYYYMMDD 또는 birthyear(YYYY) + birthday(MMDD) 분리 형식 모두 지원
+  // 공식 필드: birthday (YYYYMMDD 8자리) + year_of_birth (YYYY)
+  // birthday가 8자리이면 그대로 사용; 4자리(MMDD)이면 year_of_birth와 조합
+  const birthdayRaw = (acct["birthday"] as string | undefined) ?? "";
+  const yearOfBirth = (acct["year_of_birth"] as string | undefined) ?? "";
   const rawBirthdate =
-    (acct["birthdate"] as string | undefined) ??
-    (acct["birthyear"] && acct["birthday"]
-      ? `${acct["birthyear"]}${acct["birthday"]}`
-      : "");
+    birthdayRaw.length === 8
+      ? birthdayRaw
+      : yearOfBirth && birthdayRaw
+        ? `${yearOfBirth}${birthdayRaw}`
+        : yearOfBirth
+          ? yearOfBirth        // YYYY만 있으면 일단 보관
+          : (acct["birthdate"] as string | undefined) ?? ""; // legacy fallback
 
-  const gender = (acct["gender"] as string | undefined);
+  // 공식 필드: gender = "MALE" | "FEMALE" (대문자) → 내부에서는 소문자로 정규화
+  const rawGender = (acct["gender"] as string | undefined);
+  const gender = rawGender ? rawGender.toLowerCase() : undefined;
+
   const ci = (acct["ci"] as string | undefined);
 
   return {
@@ -321,14 +336,19 @@ router.get("/v1/verify/kakaopay/callback", async (req, res) => {
   const tokenClientId = meta.clientId ?? "";
 
   try {
+    // client_secret는 KakaoPay 토큰 엔드포인트 필수 파라미터
+    if (!KAKAOPAY_CLIENT_SECRET) {
+      throw new Error("KAKAOPAY_CLIENT_SECRET 환경변수가 설정되지 않았습니다");
+    }
+
     // 1. code → access_token 교환 (open-api.kakaopay.com)
     const tokenRes = await fetch(KAKAOPAY_TOKEN_URL, {
       method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      headers: { "Content-Type": "application/x-www-form-urlencoded;charset=utf-8" },
       body: new URLSearchParams({
         grant_type: "authorization_code",
         client_id: tokenClientId,
-        ...(KAKAOPAY_CLIENT_SECRET ? { client_secret: KAKAOPAY_CLIENT_SECRET } : {}),
+        client_secret: KAKAOPAY_CLIENT_SECRET,
         redirect_uri: tokenRedirectUri,
         code,
       }),
