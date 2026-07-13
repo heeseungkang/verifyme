@@ -7,19 +7,28 @@
  *
  * 흐름:
  *   1. 사용자가 이름/전화번호/생년월일/성별 입력 후 /start 호출 → 세션 생성, authUrl 반환
- *   2. 브라우저를 authUrl로 리디렉션 → 사용자가 카카오페이 로그인 진행
- *   3. kauth.kakao.com이 /callback으로 code+state와 함께 리디렉션
- *   4. code → access_token 교환 → api.kakaopay.com/v1/user/info 사용자 정보 조회
- *   5. 이름/전화번호/생년월일/성별 비교 검증, CI(kakao_pay_ci) 저장
- *   6. 프론트엔드로 리디렉션 (성공/실패 + sessionId)
+ *   2. 브라우저를 authUrl로 리디렉션 → 사용자가 카카오페이 로그인 진행 (KakaoTalk 필요)
+ *   3. KakaoPay 인증서버가 /callback으로 code+state와 함께 리디렉션
+ *   4. code → access_token 교환 (open-api.kakaopay.com/oauth/token)
+ *   5. open-api.kakaopay.com/users/v2/me 사용자 정보 조회
+ *   6. 이름/전화번호/생년월일/성별 비교 검증
+ *   7. 프론트엔드로 리디렉션 (성공/실패 + sessionId)
  *
  * 카카오페이 로그인은 developers.kakaopay.com에서 별도 앱 등록 필요.
- * 인증 서버는 kauth.kakao.com(카카오 공통)을 사용하지만, client_id와 scope는 카카오페이 전용이다.
- * CI(kakao_pay_ci)는 카카오페이 비즈니스 파트너 심사 후 제공된다.
+ * 카카오 로그인(kauth.kakao.com)과 완전히 별개의 인증 서버를 사용하며,
+ * 발급 토큰은 소문자+숫자 72자 형식 (Kakao 토큰과 다름).
+ * 카카오페이 로그인은 KakaoTalk이 설치된 모바일 환경에서만 가능.
  *
  * 환경변수:
  *   KAKAOPAY_CLIENT_ID     — developers.kakaopay.com 앱의 Client ID
- *   KAKAOPAY_CLIENT_SECRET — developers.kakaopay.com 앱의 Client Secret (Secret key)
+ *   KAKAOPAY_CLIENT_SECRET — developers.kakaopay.com 앱의 Client Secret
+ *   KAKAOPAY_AUTHORIZE_URL — 개발자센터 [애플리케이션 > 카카오페이 로그인 > OAuth Authorize URL 조회]
+ *                            에서 확인한 Authorize URL (redirect_uri, state는 코드에서 추가)
+ *                            예: https://open-api.kakaopay.com/oauth/authorize?client_id=XXX&...
+ *
+ * ⚠️ 사용자 정보 응답 스키마는 문서 비공개로 확인 불가.
+ *   첫 실사용 시 로그의 "카카오페이 사용자정보 raw 구조"를 확인해
+ *   parseKakaoPayProfile() 함수의 필드명을 조정해야 할 수 있음.
  */
 
 import { Router, type Request } from "express";
@@ -35,13 +44,13 @@ const router = Router();
 
 const KAKAOPAY_CLIENT_ID = process.env.KAKAOPAY_CLIENT_ID;
 const KAKAOPAY_CLIENT_SECRET = process.env.KAKAOPAY_CLIENT_SECRET;
+/** developers.kakaopay.com 콘솔 [애플리케이션 > 카카오페이 로그인 > OAuth Authorize URL 조회] */
+const KAKAOPAY_AUTHORIZE_URL = process.env.KAKAOPAY_AUTHORIZE_URL;
 
-/**
- * 카카오 로그인 scope (developers.kakao.com 앱, REST API 키 기준)
- * - birthday: 생일 MMDD, birthyear: 출생연도 YYYY → 합쳐서 YYYYMMDD 비교
- * - birthdate / kakao_pay_ci 는 developers.kakaopay.com 전용 scope → 일반 앱에서 KOE205
- */
-const KAKAOPAY_SCOPE = "name phone_number birthday birthyear gender";
+/** 카카오페이 토큰 발급 엔드포인트 (open-api.kakaopay.com — kauth.kakao.com과 다름) */
+const KAKAOPAY_TOKEN_URL = "https://open-api.kakaopay.com/oauth/token";
+/** 카카오페이 사용자 정보 조회 엔드포인트 */
+const KAKAOPAY_USERINFO_URL = "https://open-api.kakaopay.com/users/v2/me";
 
 const APP_DOMAIN = process.env.APP_DOMAIN ?? process.env.REPLIT_DEV_DOMAIN ?? "verify.me.kr";
 
@@ -88,12 +97,64 @@ function normalizeKakaoPayPhone(raw: string | undefined | null): string {
   return s;
 }
 
+/**
+ * open-api.kakaopay.com/users/v2/me 응답 파싱.
+ *
+ * ⚠️ 문서 비공개로 정확한 스키마 미확인.
+ * 아래 우선순위로 폴백 시도:
+ *   1. flat 구조: { name, phone_number, birthdate(YYYYMMDD), gender }
+ *   2. nested kakao_pay_account: { kakao_pay_account: { name, phone_number, ... } }
+ *   3. Kakao 호환 kakao_account: { kakao_account: { name, phone_number, birthyear, birthday, ... } }
+ *
+ * 첫 실사용 시 로그 "카카오페이 사용자정보 raw 구조"를 확인해 수정 필요 여부를 판단.
+ */
+function parseKakaoPayProfile(raw: Record<string, unknown>): {
+  userId: string | number | undefined;
+  name: string | undefined;
+  phone: string;
+  birthdate: string;
+  gender: string | undefined;
+  ci: string | undefined;
+} {
+  // nested 구조 우선 (kakao_pay_account → kakao_account → 루트)
+  const acct = (
+    (raw["kakao_pay_account"] as Record<string, unknown> | undefined) ??
+    (raw["kakao_account"] as Record<string, unknown> | undefined) ??
+    raw
+  );
+
+  const userId = (raw["user_id"] ?? raw["id"]) as string | number | undefined;
+  const name = (acct["name"] as string | undefined);
+  const rawPhone = (acct["phone_number"] as string | undefined);
+
+  // birthdate: 단일 YYYYMMDD 또는 birthyear(YYYY) + birthday(MMDD) 분리 형식 모두 지원
+  const rawBirthdate =
+    (acct["birthdate"] as string | undefined) ??
+    (acct["birthyear"] && acct["birthday"]
+      ? `${acct["birthyear"]}${acct["birthday"]}`
+      : "");
+
+  const gender = (acct["gender"] as string | undefined);
+  const ci = (acct["ci"] as string | undefined);
+
+  return {
+    userId,
+    name,
+    phone: normalizeKakaoPayPhone(rawPhone),
+    birthdate: rawBirthdate,
+    gender,
+    ci,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // POST /v1/verify/kakaopay/start
 // ---------------------------------------------------------------------------
 router.post("/v1/verify/kakaopay/start", requireJwt, async (req: AuthRequest, res) => {
-  if (!KAKAOPAY_CLIENT_ID) {
-    res.status(503).json({ error: "카카오페이 로그인이 설정되지 않았습니다 (KAKAOPAY_CLIENT_ID 누락)" });
+  if (!KAKAOPAY_AUTHORIZE_URL || !KAKAOPAY_CLIENT_ID) {
+    res.status(503).json({
+      error: "카카오페이 로그인이 설정되지 않았습니다 (KAKAOPAY_AUTHORIZE_URL 또는 KAKAOPAY_CLIENT_ID 누락)",
+    });
     return;
   }
 
@@ -127,22 +188,13 @@ router.post("/v1/verify/kakaopay/start", requireJwt, async (req: AuthRequest, re
 
   const callbackUrl = getCallbackUrl(req);
 
-  // QR 로그인 URL: 카카오페이 authorize URL을 accounts.kakao.com/qr_login/ 페이지로 래핑.
-  const innerAuthorizeUrl =
-    "https://kauth.kakao.com/oauth/authorize" +
-    `?response_type=code` +
-    `&client_id=${encodeURIComponent(KAKAOPAY_CLIENT_ID)}` +
-    `&redirect_uri=${encodeURIComponent(callbackUrl)}` +
-    `&state=${encodeURIComponent(state)}` +
-    `&scope=${encodeURIComponent(KAKAOPAY_SCOPE)}`;
-
-  const authUrl =
-    "https://accounts.kakao.com/qr_login/" +
-    `?append_stay_signed_in=false` +
-    `&continue=${encodeURIComponent(innerAuthorizeUrl)}` +
-    `&lang=ko` +
-    `&showHeader=false` +
-    `&stay_signed_in=false`;
+  // Authorize URL = 콘솔에서 발급된 고정 URL + redirect_uri + state
+  // KakaoPay는 모바일 전용(KakaoTalk 필요)이므로 QR 래퍼 없이 직접 URL 반환.
+  // 프론트엔드에서 PC 사용자에게 QR 코드를 표시하거나 모바일 안내를 해야 함.
+  const authUrlObj = new URL(KAKAOPAY_AUTHORIZE_URL);
+  authUrlObj.searchParams.set("redirect_uri", callbackUrl);
+  authUrlObj.searchParams.set("state", state);
+  const authUrl = authUrlObj.toString();
 
   res.status(202).json({
     sessionId,
@@ -152,7 +204,7 @@ router.post("/v1/verify/kakaopay/start", requireJwt, async (req: AuthRequest, re
 });
 
 // ---------------------------------------------------------------------------
-// GET /v1/verify/kakaopay/callback  (공개 — kauth.kakao.com이 브라우저를 리디렉션)
+// GET /v1/verify/kakaopay/callback  (공개 — KakaoPay 인증서버가 브라우저를 리디렉션)
 // ---------------------------------------------------------------------------
 router.get("/v1/verify/kakaopay/callback", async (req, res) => {
   const calledAt = Date.now();
@@ -215,8 +267,8 @@ router.get("/v1/verify/kakaopay/callback", async (req, res) => {
   try {
     const callbackUrl = getCallbackUrl(req);
 
-    // 1. code → access_token 교환
-    const tokenRes = await fetch("https://kauth.kakao.com/oauth/token", {
+    // 1. code → access_token 교환 (open-api.kakaopay.com — kauth.kakao.com과 다른 서버)
+    const tokenRes = await fetch(KAKAOPAY_TOKEN_URL, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
@@ -227,49 +279,61 @@ router.get("/v1/verify/kakaopay/callback", async (req, res) => {
         code,
       }),
     });
-    const tokenData = (await tokenRes.json()) as { access_token?: string; error?: string; error_description?: string };
+    const tokenData = (await tokenRes.json()) as {
+      access_token?: string;
+      error?: string;
+      error_message?: string;
+      error_code?: number;
+    };
     if (!tokenData.access_token) {
-      throw new Error(tokenData.error ?? "TOKEN_EXCHANGE_FAILED");
+      throw new Error(
+        tokenData.error ??
+          (tokenData.error_message ? `KP_ERR ${tokenData.error_code}: ${tokenData.error_message}` : "TOKEN_EXCHANGE_FAILED"),
+      );
     }
 
-    // 2. 카카오 사용자 정보 조회 (kapi.kakao.com/v2/user/me — developers.kakao.com 앱)
-    //    birthdate 없음: birthyear(YYYY) + birthday(MMDD) 를 합쳐 YYYYMMDD로 비교.
-    const profileRes = await fetch("https://kapi.kakao.com/v2/user/me", {
+    // 2. 카카오페이 사용자 정보 조회 (open-api.kakaopay.com/users/v2/me)
+    //    ⚠️ 응답 스키마 미확인 — parseKakaoPayProfile()로 유연하게 파싱
+    const profileRes = await fetch(KAKAOPAY_USERINFO_URL, {
       headers: { Authorization: `Bearer ${tokenData.access_token}` },
     });
-    const profileRaw = (await profileRes.json()) as {
-      id?: number;
-      kakao_account?: {
-        name?: string;
-        name_needs_agreement?: boolean;
-        phone_number?: string;
-        phone_number_needs_agreement?: boolean;
-        birthday?: string;       // MMDD
-        birthday_needs_agreement?: boolean;
-        birthyear?: string;      // YYYY
-        birthyear_needs_agreement?: boolean;
-        gender?: "male" | "female";
-        gender_needs_agreement?: boolean;
-        ci?: string;
-      };
-    };
+    const profileRaw = (await profileRes.json()) as Record<string, unknown>;
 
-    if (!profileRaw.id) {
-      throw new Error("PROFILE_FETCH_FAILED");
+    // 첫 실사용 시 이 로그로 실제 필드 구조를 확인해 parseKakaoPayProfile() 조정
+    logger.info(
+      {
+        sessionId: dbSession.id,
+        httpStatus: profileRes.status,
+        responseKeys: Object.keys(profileRaw),
+        hasKakaoPayAccount: "kakao_pay_account" in profileRaw,
+        hasKakaoAccount: "kakao_account" in profileRaw,
+        topLevelFields: Object.fromEntries(
+          Object.entries(profileRaw).map(([k, v]) => [
+            k,
+            typeof v === "object" && v !== null ? `{${Object.keys(v as object).join(",")}}` : typeof v,
+          ]),
+        ),
+      },
+      "카카오페이 사용자정보 raw 구조",
+    );
+
+    if (!profileRes.ok) {
+      const errMsg = (profileRaw["error_message"] as string | undefined) ?? "PROFILE_FETCH_FAILED";
+      throw new Error(`USERINFO_HTTP_${profileRes.status}: ${errMsg}`);
     }
 
-    const acct = profileRaw.kakao_account ?? {};
-    const kpPhone = normalizeKakaoPayPhone(acct.phone_number);
-    // birthyear(YYYY) + birthday(MMDD) → YYYYMMDD
-    const kpBirthdate =
-      acct.birthyear && acct.birthday ? `${acct.birthyear}${acct.birthday}` : "";
+    const profile = parseKakaoPayProfile(profileRaw);
 
-    const hasName = !!acct.name;
+    if (!profile.userId && !profile.phone) {
+      throw new Error("PROFILE_EMPTY");
+    }
+
+    const hasName = !!profile.name;
     const nameSkipped = !hasName;
-    const nameMatch = nameSkipped ? true : acct.name!.trim() === (meta.expectedName ?? "").trim();
-    const phoneMatch = !!kpPhone && kpPhone === dbSession.phone;
-    const birthdateMatch = !!kpBirthdate && kpBirthdate === (meta.expectedBirthdate ?? "");
-    const genderMatch = !!acct.gender && toMF(acct.gender) === (meta.expectedGender ?? "");
+    const nameMatch = nameSkipped ? true : profile.name!.trim() === (meta.expectedName ?? "").trim();
+    const phoneMatch = !!profile.phone && profile.phone === dbSession.phone;
+    const birthdateMatch = !!profile.birthdate && profile.birthdate === (meta.expectedBirthdate ?? "");
+    const genderMatch = !!profile.gender && toMF(profile.gender) === (meta.expectedGender ?? "");
 
     // 전화번호 + 생년월일 일치 시 성공
     const verified = phoneMatch && birthdateMatch;
@@ -284,13 +348,11 @@ router.get("/v1/verify/kakaopay/callback", async (req, res) => {
           phoneMatch,
           birthdateMatch,
           genderMatch,
-          hasPhone: !!kpPhone,
-          hasBirthdate: !!kpBirthdate,
-          hasCi: !!acct.ci,
-          birthyear: acct.birthyear,
-          birthday: acct.birthday,
+          hasPhone: !!profile.phone,
+          hasBirthdate: !!profile.birthdate,
+          hasCi: !!profile.ci,
         },
-        "카카오 본인확인 불일치",
+        "카카오페이 본인확인 불일치",
       );
     }
 
@@ -299,10 +361,10 @@ router.get("/v1/verify/kakaopay/callback", async (req, res) => {
       .set({
         status: verified ? "verified" : "failed",
         verifiedAt: verified ? new Date() : undefined,
-        verifiedName: acct.name ?? null,
-        verifiedBirthdate: kpBirthdate || null,
-        verifiedGender: normalizeGender(acct.gender),
-        verifiedCi: acct.ci ?? null,
+        verifiedName: profile.name ?? null,
+        verifiedBirthdate: profile.birthdate || null,
+        verifiedGender: normalizeGender(profile.gender),
+        verifiedCi: profile.ci ?? null,
         metadata: JSON.stringify({
           ...meta,
           nameMatch,
@@ -313,12 +375,10 @@ router.get("/v1/verify/kakaopay/callback", async (req, res) => {
           error: verified ? undefined : "MISMATCH",
           diagnostics: {
             hasName,
-            hasPhone: !!kpPhone,
-            hasBirthdate: !!kpBirthdate,
-            hasGender: !!acct.gender,
-            hasCi: !!acct.ci,
-            birthyear: acct.birthyear ?? null,
-            birthday: acct.birthday ?? null,
+            hasPhone: !!profile.phone,
+            hasBirthdate: !!profile.birthdate,
+            hasGender: !!profile.gender,
+            hasCi: !!profile.ci,
           },
         }),
       })
@@ -326,30 +386,23 @@ router.get("/v1/verify/kakaopay/callback", async (req, res) => {
 
     const target = `${redirectBase}&naver_result=${verified ? "success" : "mismatch"}&sessionId=${dbSession.id}`;
 
-    if (isPopup) {
-      const elapsedMs = calledAt - new Date(dbSession.createdAt).getTime();
-      const wasFreshLogin = elapsedMs >= POPUP_FRESH_LOGIN_THRESHOLD_MS;
-      logger.info({ sessionId: dbSession.id, elapsedMs, wasFreshLogin }, "카카오페이 팝업 로그인 경과시간 판정");
-      if (wasFreshLogin && KAKAOPAY_CLIENT_ID) {
-        // logout_redirect_uri는 Kakao 콘솔에 고정 경로로 등록되어야 함.
-        // query string이 달라지는 popupDonePath를 직접 쓰면 KOE007 발생.
-        // 대신 sessionId만 붙인 고정 경로(/logout-done)를 사용하고, 거기서 DB 조회해 redirect.
-        const logoutDoneUrl = `${apiBase}/v1/verify/kakaopay/logout-done?sessionId=${encodeURIComponent(dbSession.id)}`;
-        const logoutUrl =
-          "https://kauth.kakao.com/oauth/logout" +
-          `?client_id=${encodeURIComponent(KAKAOPAY_CLIENT_ID)}` +
-          `&logout_redirect_uri=${encodeURIComponent(logoutDoneUrl)}`;
-        res.redirect(logoutUrl);
-        return;
-      }
-    }
+    // 카카오페이 로그인은 로그아웃 API가 없음.
+    // 팝업 흐름에서도 로그아웃 없이 바로 popupDonePath로 이동.
+    void calledAt; // 사용 안 함 (logout elapsed 계산 제거)
     res.redirect(popupDonePath(apiBase, target));
   } catch (err: unknown) {
     const errMsg = err instanceof Error ? err.message : String(err);
     logger.error({ sessionId: dbSession.id, errMsg }, "카카오페이 OAuth 콜백 실패");
     await db
       .update(verificationSessionsTable)
-      .set({ status: "failed", metadata: JSON.stringify({ ...JSON.parse(dbSession.metadata ?? "{}"), error: "AUTOMATION_ERROR", detail: errMsg }) })
+      .set({
+        status: "failed",
+        metadata: JSON.stringify({
+          ...JSON.parse(dbSession.metadata ?? "{}"),
+          error: "AUTOMATION_ERROR",
+          detail: errMsg,
+        }),
+      })
       .where(eq(verificationSessionsTable.id, dbSession.id))
       .catch(() => {});
     res.redirect(popupDonePath(apiBase, `${redirectBase}&naver_result=error&sessionId=${dbSession.id}`));
@@ -358,10 +411,9 @@ router.get("/v1/verify/kakaopay/callback", async (req, res) => {
 
 // ---------------------------------------------------------------------------
 // GET /v1/verify/kakaopay/logout-done
-// 카카오 로그아웃 후 리다이렉트 받는 고정 경로.
+// 이전 버전(카카오 로그인 방식)과의 호환을 위해 유지.
+// 카카오페이 로그인은 로그아웃 API가 없으므로 이 경로는 더 이상 호출되지 않음.
 // Kakao 콘솔에 등록된 URI: https://verify.me.kr/api/v1/verify/kakaopay/logout-done
-// (query string 제외한 base URL만 등록하면 됨 — Kakao는 query string 무시하고 path만 비교)
-// sessionId query param으로 DB 조회 → popupDonePath로 최종 redirect.
 // ---------------------------------------------------------------------------
 router.get("/v1/verify/kakaopay/logout-done", async (req, res) => {
   const apiPrefix = req.originalUrl.startsWith("/api/") ? "/api" : "";
