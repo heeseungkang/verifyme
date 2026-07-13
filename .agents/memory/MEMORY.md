@@ -35,3 +35,4 @@
 - [OAuth popup done-page pattern](oauth-popup-done-page.md) — shared opener-aware close/redirect page for popup OAuth; JSON.stringify doesn't escape `</script>` (XSS), validate dest against `//` (open redirect), freshLogin via elapsed-time heuristic.
 - [PortOne 다날 V1→V2 전환 & 위조 방지](portone-v1-to-v2-switch.md) — 외부 인증 ID는 항상 서버가 sessionId로부터 결정론적으로 유도, 클라이언트 제공값은 절대 신뢰 금지.
 - [Kakao QR login has no force-default param](kakao-qr-login-no-force-param.md) — no official authorize-URL param makes QR the default screen; use an on-screen instructional banner instead.
+- [KakaoPay Login OAuth 아키텍처](kakaopay-login-oauth.md) — 카카오 로그인과 완전히 별개; authorize=oauth.kakaopay.com, token/userinfo=open-api.kakaopay.com; 콘솔 URL에 redirect_uri·client_id 포함됨.

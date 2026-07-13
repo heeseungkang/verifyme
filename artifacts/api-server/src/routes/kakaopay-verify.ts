@@ -1,5 +1,5 @@
 /**
- * 카카오페이 로그인 기반 본인인증 (kakaopay.com 별도 앱)
+ * 카카오페이 로그인 기반 본인인증 (developers.kakaopay.com 별도 앱)
  *
  * POST /v1/verify/kakaopay/start        — 세션 생성 + KakaoPay authorize URL 발급 (JWT 필요)
  * GET  /v1/verify/kakaopay/callback     — OAuth 콜백 (공개, state로 세션 조회)
@@ -7,24 +7,25 @@
  *
  * 흐름:
  *   1. 사용자가 이름/전화번호/생년월일/성별 입력 후 /start 호출 → 세션 생성, authUrl 반환
- *   2. 브라우저를 authUrl로 리디렉션 → 사용자가 카카오페이 로그인 진행 (KakaoTalk 필요)
- *   3. KakaoPay 인증서버가 /callback으로 code+state와 함께 리디렉션
+ *   2. 브라우저를 authUrl로 리디렉션 (KakaoTalk 딥링크 경유, 모바일 전용)
+ *      oauth.kakaopay.com/v1/authorize → link.kakaopay.com → fest.kakaopay.com (KakaoTalk 내부)
+ *   3. 인증 완료 후 /callback으로 code+state 리디렉션
  *   4. code → access_token 교환 (open-api.kakaopay.com/oauth/token)
  *   5. open-api.kakaopay.com/users/v2/me 사용자 정보 조회
  *   6. 이름/전화번호/생년월일/성별 비교 검증
  *   7. 프론트엔드로 리디렉션 (성공/실패 + sessionId)
  *
- * 카카오페이 로그인은 developers.kakaopay.com에서 별도 앱 등록 필요.
- * 카카오 로그인(kauth.kakao.com)과 완전히 별개의 인증 서버를 사용하며,
- * 발급 토큰은 소문자+숫자 72자 형식 (Kakao 토큰과 다름).
- * 카카오페이 로그인은 KakaoTalk이 설치된 모바일 환경에서만 가능.
+ * 인증 서버 구조 (Kakao 로그인과 완전히 별개):
+ *   Authorize : oauth.kakaopay.com/v1/authorize
+ *   Token     : open-api.kakaopay.com/oauth/token  (소문자+숫자 72자 토큰)
+ *   User info : open-api.kakaopay.com/users/v2/me
  *
  * 환경변수:
- *   KAKAOPAY_CLIENT_ID     — developers.kakaopay.com 앱의 Client ID
  *   KAKAOPAY_CLIENT_SECRET — developers.kakaopay.com 앱의 Client Secret
- *   KAKAOPAY_AUTHORIZE_URL — 개발자센터 [애플리케이션 > 카카오페이 로그인 > OAuth Authorize URL 조회]
- *                            에서 확인한 Authorize URL (redirect_uri, state는 코드에서 추가)
- *                            예: https://open-api.kakaopay.com/oauth/authorize?client_id=XXX&...
+ *   KAKAOPAY_AUTHORIZE_URL  — 콘솔 [애플리케이션 > 카카오페이 로그인 > OAuth Authorize URL]
+ *                             Redirect URL1 (https://verify.me.kr/api/v1/verify/kakaopay/callback) 용
+ *                             redirect_uri·client_id가 이미 포함된 완성 URL
+ *   KAKAOPAY_AUTHORIZE_URL2 — 위와 동일하나 Redirect URL2 (https://verify.me.kr/v1/verify/kakaopay/callback) 용
  *
  * ⚠️ 사용자 정보 응답 스키마는 문서 비공개로 확인 불가.
  *   첫 실사용 시 로그의 "카카오페이 사용자정보 raw 구조"를 확인해
@@ -38,18 +39,25 @@ import { and, eq, notInArray } from "drizzle-orm";
 import { db, verificationSessionsTable } from "@workspace/db";
 import { requireJwt, type AuthRequest } from "../middlewares/requireJwt";
 import { logger } from "../lib/logger";
-import { POPUP_FRESH_LOGIN_THRESHOLD_MS, popupDonePath } from "../lib/oauthPopup";
+import { popupDonePath } from "../lib/oauthPopup";
 
 const router = Router();
 
-const KAKAOPAY_CLIENT_ID = process.env.KAKAOPAY_CLIENT_ID;
 const KAKAOPAY_CLIENT_SECRET = process.env.KAKAOPAY_CLIENT_SECRET;
-/** developers.kakaopay.com 콘솔 [애플리케이션 > 카카오페이 로그인 > OAuth Authorize URL 조회] */
+/**
+ * 콘솔 Authorize URL1 — redirect_uri = https://verify.me.kr/api/v1/verify/kakaopay/callback
+ * client_id·redirect_uri가 이미 포함된 완성형 URL. state만 추가해서 사용.
+ */
 const KAKAOPAY_AUTHORIZE_URL = process.env.KAKAOPAY_AUTHORIZE_URL;
+/**
+ * 콘솔 Authorize URL2 — redirect_uri = https://verify.me.kr/v1/verify/kakaopay/callback
+ * /api 접두사 없는 경로로 진입할 때 사용.
+ */
+const KAKAOPAY_AUTHORIZE_URL2 = process.env.KAKAOPAY_AUTHORIZE_URL2;
 
-/** 카카오페이 토큰 발급 엔드포인트 (open-api.kakaopay.com — kauth.kakao.com과 다름) */
+/** 카카오페이 토큰 발급 엔드포인트 (확인됨: 400 "잘못된 요청" = 앱 인식, 코드만 무효) */
 const KAKAOPAY_TOKEN_URL = "https://open-api.kakaopay.com/oauth/token";
-/** 카카오페이 사용자 정보 조회 엔드포인트 */
+/** 카카오페이 사용자 정보 조회 엔드포인트 (확인됨: 401 Unauthorized) */
 const KAKAOPAY_USERINFO_URL = "https://open-api.kakaopay.com/users/v2/me";
 
 const APP_DOMAIN = process.env.APP_DOMAIN ?? process.env.REPLIT_DEV_DOMAIN ?? "verify.me.kr";
@@ -75,9 +83,30 @@ function toMF(g: string | undefined): "M" | "F" | null {
   return null;
 }
 
-function getCallbackUrl(req: Request): string {
-  const prefix = req.originalUrl.startsWith("/api/") ? "/api" : "";
-  return `https://${APP_DOMAIN}${prefix}/v1/verify/kakaopay/callback`;
+/**
+ * 요청 경로에 따라 적합한 Authorize URL 객체와 baked-in redirect_uri / client_id를 반환.
+ * - /api/v1/... 경로 → KAKAOPAY_AUTHORIZE_URL  (URL1: verify.me.kr/api/...)
+ * - /v1/...     경로 → KAKAOPAY_AUTHORIZE_URL2 (URL2: verify.me.kr/v1/...)
+ * redirect_uri·client_id는 콘솔 URL에 이미 포함되어 있으므로 그대로 사용.
+ */
+function selectAuthorizeContext(req: Request): {
+  authorizeBaseUrl: URL;
+  redirectUri: string;
+  clientId: string;
+} | null {
+  const hasApiPrefix = req.originalUrl.startsWith("/api/");
+  const rawUrl = hasApiPrefix
+    ? (KAKAOPAY_AUTHORIZE_URL ?? KAKAOPAY_AUTHORIZE_URL2)
+    : (KAKAOPAY_AUTHORIZE_URL2 ?? KAKAOPAY_AUTHORIZE_URL);
+
+  if (!rawUrl) return null;
+
+  const urlObj = new URL(rawUrl);
+  const redirectUri = urlObj.searchParams.get("redirect_uri") ?? "";
+  const clientId = urlObj.searchParams.get("client_id") ?? "";
+  if (!redirectUri || !clientId) return null;
+
+  return { authorizeBaseUrl: urlObj, redirectUri, clientId };
 }
 
 function normalizePhone(raw: string | undefined | null): string {
@@ -151,9 +180,10 @@ function parseKakaoPayProfile(raw: Record<string, unknown>): {
 // POST /v1/verify/kakaopay/start
 // ---------------------------------------------------------------------------
 router.post("/v1/verify/kakaopay/start", requireJwt, async (req: AuthRequest, res) => {
-  if (!KAKAOPAY_AUTHORIZE_URL || !KAKAOPAY_CLIENT_ID) {
+  const authCtx = selectAuthorizeContext(req);
+  if (!authCtx) {
     res.status(503).json({
-      error: "카카오페이 로그인이 설정되지 않았습니다 (KAKAOPAY_AUTHORIZE_URL 또는 KAKAOPAY_CLIENT_ID 누락)",
+      error: "카카오페이 로그인이 설정되지 않았습니다 (KAKAOPAY_AUTHORIZE_URL 누락)",
     });
     return;
   }
@@ -182,17 +212,17 @@ router.post("/v1/verify/kakaopay/start", requireJwt, async (req: AuthRequest, re
       expectedGender: gender,
       returnTab,
       popup: !!popup,
+      // 토큰 교환 시 사용할 redirect_uri·client_id (authorize URL에서 추출)
+      redirectUri: authCtx.redirectUri,
+      clientId: authCtx.clientId,
     }),
     expiresAt,
   });
 
-  const callbackUrl = getCallbackUrl(req);
-
-  // Authorize URL = 콘솔에서 발급된 고정 URL + redirect_uri + state
-  // KakaoPay는 모바일 전용(KakaoTalk 필요)이므로 QR 래퍼 없이 직접 URL 반환.
-  // 프론트엔드에서 PC 사용자에게 QR 코드를 표시하거나 모바일 안내를 해야 함.
-  const authUrlObj = new URL(KAKAOPAY_AUTHORIZE_URL);
-  authUrlObj.searchParams.set("redirect_uri", callbackUrl);
+  // Authorize URL = 콘솔 발급 URL(redirect_uri·client_id 포함) + state만 추가
+  // KakaoPay는 모바일 전용(KakaoTalk 딥링크). 흐름:
+  //   oauth.kakaopay.com/v1/authorize → link.kakaopay.com → fest.kakaopay.com (KakaoTalk 내부)
+  const authUrlObj = authCtx.authorizeBaseUrl;
   authUrlObj.searchParams.set("state", state);
   const authUrl = authUrlObj.toString();
 
@@ -248,11 +278,13 @@ router.get("/v1/verify/kakaopay/callback", async (req, res) => {
     expectedGender?: string;
     returnTab?: string;
     popup?: boolean;
+    // start 시점에 authorize URL에서 추출해 저장
+    redirectUri?: string;
+    clientId?: string;
   };
   if (meta.returnTab === "unified") {
     redirectBase = "/dashboard?tab=unified&method=kakaopay";
   }
-  const isPopup = meta.popup === true;
 
   if (new Date() > new Date(dbSession.expiresAt)) {
     await db
@@ -264,18 +296,20 @@ router.get("/v1/verify/kakaopay/callback", async (req, res) => {
     return;
   }
 
-  try {
-    const callbackUrl = getCallbackUrl(req);
+  // redirect_uri·client_id는 start 시 저장된 값 사용 (authorize URL의 baked-in 값과 정확히 일치)
+  const tokenRedirectUri = meta.redirectUri ?? "";
+  const tokenClientId = meta.clientId ?? "";
 
-    // 1. code → access_token 교환 (open-api.kakaopay.com — kauth.kakao.com과 다른 서버)
+  try {
+    // 1. code → access_token 교환 (open-api.kakaopay.com)
     const tokenRes = await fetch(KAKAOPAY_TOKEN_URL, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
         grant_type: "authorization_code",
-        client_id: KAKAOPAY_CLIENT_ID ?? "",
+        client_id: tokenClientId,
         ...(KAKAOPAY_CLIENT_SECRET ? { client_secret: KAKAOPAY_CLIENT_SECRET } : {}),
-        redirect_uri: callbackUrl,
+        redirect_uri: tokenRedirectUri,
         code,
       }),
     });
@@ -386,9 +420,7 @@ router.get("/v1/verify/kakaopay/callback", async (req, res) => {
 
     const target = `${redirectBase}&naver_result=${verified ? "success" : "mismatch"}&sessionId=${dbSession.id}`;
 
-    // 카카오페이 로그인은 로그아웃 API가 없음.
-    // 팝업 흐름에서도 로그아웃 없이 바로 popupDonePath로 이동.
-    void calledAt; // 사용 안 함 (logout elapsed 계산 제거)
+    // 카카오페이 로그인은 로그아웃 API가 없으므로 바로 popupDonePath로 이동.
     res.redirect(popupDonePath(apiBase, target));
   } catch (err: unknown) {
     const errMsg = err instanceof Error ? err.message : String(err);
