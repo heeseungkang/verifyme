@@ -40,7 +40,8 @@ import { formatPhoneDisplay } from "@/lib/utils";
 import passLogo from "@assets/image_1783405321829.png";
 import naverLogo from "@assets/image_1783347389053.png";
 import kakaoLogo from "@assets/image_1783347398943.png";
-import kakaoPayLogo from "@assets/image_1783859401230.png";
+// 주석 처리: 카카오페이 로그인 제휴 미정로 비활성화
+// import kakaoPayLogo from "@assets/image_1783859401230.png";
 import sktLogo from "@assets/image_1783348958900.png";
 import ktLogo from "@assets/image_1783348987366.png";
 import lguLogo from "@assets/image_1783350290929.png";
@@ -79,7 +80,7 @@ interface MethodDef {
   id: string;
   label: string;
   kind: MethodKind;
-  apiSlug?: "naver" | "naver-idverify" | "kakao" | "kakaopay";
+  apiSlug?: "naver" | "naver-idverify" | "kakao";
   portal?: "kt" | "lgu" | "skt";
   tile: ReactNode;
 }
@@ -109,7 +110,8 @@ function TextTile({ label, className }: { label: string; className: string }) {
 const METHODS: MethodDef[] = [
   { id: "naver", label: "네이버 로그인", kind: "redirect", apiSlug: "naver", tile: <LogoTile src={naverLogo} alt="네이버" flush /> },
   { id: "kakao", label: "카카오 로그인", kind: "redirect", apiSlug: "kakao", tile: <LogoTile src={kakaoLogo} alt="카카오" flush /> },
-  { id: "kakaopay", label: "카카오페이 인증", kind: "redirect", apiSlug: "kakaopay", tile: <LogoTile src={kakaoPayLogo} alt="카카오페이" flush /> },
+  // 주석 처리: 카카오페이 로그인 제휴 미정로 비활성화
+  // { id: "kakaopay", label: "카카오페이 인증", kind: "redirect", apiSlug: "kakaopay", tile: <LogoTile src={kakaoPayLogo} alt="카카오페이" flush /> },
   { id: "sms", label: "문자발송인증", kind: "sms", tile: <LogoTile src={smsLogo} alt="SMS" /> },
   { id: "email", label: "문자메일인증", kind: "email", tile: <LogoTile src={mailIcon} alt="문자메일인증" flush /> },
   { id: "skt", label: "SKT인증", kind: "carrier", portal: "skt", tile: <LogoTile src={sktLogo} alt="SKT" flush /> },
@@ -165,7 +167,7 @@ type UPhase =
   | { kind: "redirecting" }
   | { kind: "checking" }
   | { kind: "waiting_push"; sessionId: string; expiresAt: string }
-  | { kind: "waiting_popup"; sessionId: string; expiresAt: string; slug: "naver" | "kakao" | "kakaopay" }
+  | { kind: "waiting_popup"; sessionId: string; expiresAt: string; slug: "naver" | "kakao" }
   | { kind: "sms_polling"; sessionId: string; expiresAt: Date; otp: string; targetPhone: string }
   | { kind: "email_polling"; sessionId: string; expiresAt: Date; code: string; targetEmail: string; lastError?: string | null }
   | { kind: "danal_waiting"; sessionId: string; verificationUrl: string; expiresAt: Date }
@@ -383,7 +385,8 @@ export function UnifiedVerifySection() {
   }, []);
   useEffect(() => () => closePopup(), [closePopup]);
 
-  const method = METHODS.find((m) => m.id === selectedId)!;
+  const method = METHODS.find((m) => m.id === selectedId) ?? METHODS[0]!;
+  // 비활성화된 방법이 선택되어 있으면 첫 번째 것으로 fallback
   const isCarrier = method.kind === "carrier";
 
   // 인증 헤더 getter -----------------------------------------------------------
@@ -431,7 +434,7 @@ export function UnifiedVerifySection() {
     const params = new URLSearchParams(search);
     const m = params.get("method");
     const result = params.get("naver_result");
-    if (!m || !["naver", "kakao", "kakaopay"].includes(m) || !result) return;
+    if (!m || !["naver", "kakao"].includes(m) || !result) return;
     const sessionId = params.get("sessionId");
 
     setSelectedId(m);
@@ -711,7 +714,7 @@ export function UnifiedVerifySection() {
     }
   }, [apiKeyHeaders, stopPoll]);
 
-  const startNaverKakao = useCallback(async (slug: "naver" | "kakao" | "kakaopay", popupWin?: Window | null) => {
+  const startNaverKakao = useCallback(async (slug: "naver" | "kakao", popupWin?: Window | null) => {
     const headers = jwtHeaders();
     if (!headers) {
       try { popupWin?.close(); } catch { /* noop */ }
@@ -801,7 +804,7 @@ export function UnifiedVerifySection() {
       }
       case "poll": void startIdverify(); break;
       case "redirect": {
-        const slug = method.apiSlug as "naver" | "kakao" | "kakaopay";
+        const slug = method.apiSlug as "naver" | "kakao";
         if (isTestUser) {
           // 팝업 차단을 피하려면 window.open()을 클릭 핸들러 안에서 동기적으로 호출해야 한다.
           // 네이버/카카오 QR 페이지가 충분히 표시되도록 높이를 700으로 늘린다.
@@ -1152,7 +1155,7 @@ function GenericResult({ phase, onReset }: { phase: UPhase; onReset: () => void 
           새로 열린 팝업 창에서 로그인을 완료하면 이 창에서 자동으로 결과가 표시됩니다.
           팝업이 보이지 않으면 브라우저의 팝업 차단을 확인해주세요.
         </p>
-        {(phase.slug === "kakao" || phase.slug === "naver" || phase.slug === "kakaopay") && (
+        {(phase.slug === "kakao" || phase.slug === "naver") && (
           <div className="mt-2 space-y-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 p-3">
             <p className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-400">
               <QrCode className="h-3.5 w-3.5" /> QR코드로 로그인하세요
@@ -1167,17 +1170,6 @@ function GenericResult({ phase, onReset }: { phase: UPhase; onReset: () => void 
               <p className="text-xs leading-relaxed text-amber-800/90 dark:text-amber-300/90">
                 팝업 창에 QR코드가 표시됩니다. 휴대폰 네이버 앱을 열어{" "}
                 <b>우측 하단 ≡ → QR코드</b>로 촬영하거나, 기기의 카메라 앱으로 스캔하면 로그인됩니다.
-              </p>
-            )}
-            {phase.slug === "kakaopay" && (
-              <p className="text-xs leading-relaxed text-amber-800/90 dark:text-amber-300/90">
-                팝업 창에 QR코드가 표시됩니다.{" "}
-                <b>휴대폰 카메라 앱</b>으로 스캔하거나, 카카오톡 앱을 열어{" "}
-                <b>더보기(•••) → QR코드 스캔</b>으로 촬영하면 카카오페이 인증 화면이 열립니다.
-                <br />
-                <span className="text-amber-700/70 dark:text-amber-400/70">
-                  ※ 카카오페이 앱의 자체 QR 스캐너는 동작하지 않습니다.
-                </span>
               </p>
             )}
           </div>
