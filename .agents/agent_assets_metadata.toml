@@ -17,3 +17,9 @@ id = "R_VnODszDZ19uvTjnibtT"
 uri = "file://patent_draft/휴대폰인증_특허출원_초안.md"
 type = "text"
 title = "이메일·문자 기반 본인확인 특허출원 초안"
+
+[[outputs]]
+id = "AKGsgLNUargW_Us2OWJBY"
+uri = "file://rcs-sender.zip"
+type = "unspecified"
+title = "RCS Sender APK 소스 (rcs-sender.zip)"
