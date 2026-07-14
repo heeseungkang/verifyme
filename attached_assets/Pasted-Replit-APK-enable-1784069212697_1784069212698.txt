@@ -1,0 +1,117 @@
+Replit 로 APK 개발 시 서버에서 메시지가 입력되는데 발송 버튼 클릭이 안 되는 문제는 주로 포커스/클릭 가능 속성, 리모컨 키 이벤트 처리, 또는 버튼 상태 (enabled/clickable) 문제입니다.
+
+1. 버튼 속성 확인 (XML)
+버튼이 클릭 불가능하게 설정되어 있는지 XML 을 먼저 확인하세요:
+
+xml
+<Button
+    android:id="@+id/sendButton"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:text="전송"
+    android:clickable="true"
+    android:focusable="true"
+    android:focusableInTouchMode="true"
+    android:enabled="true" />
+android:clickable="false" 또는 android:focusable="false"로 설정되어 있으면 클릭이 안 됩니다.
+
+android:enabled="false"로 되어 있으면 버튼이 비활성화됩니다.
+
+2. 코드에서 버튼 상태 확인 (Java/Kotlin)
+java
+Button sendButton = findViewById(R.id.sendButton);
+
+// 버튼 상태 확인
+sendButton.setEnabled(true);
+sendButton.setClickable(true);
+sendButton.setFocusable(true);
+sendButton.setFocusableInTouchMode(true);
+
+// OnClickListener 설정
+sendButton.setOnClickListener(v -> {
+    // 서버로 메시지 발송 로직
+    sendMessage();
+});
+setClickable(false)나 setEnabled(false)가 호출되어 있는지 확인하세요.
+
+3. dispatchKeyEvent 문제 (리모컨/키보드 입력)
+dispatchKeyEvent()를 사용 중이라면 버튼 클릭이 아닌 키 이벤트만 처리되기 때문에 터치 클릭이 안 될 수 있습니다.
+
+해결 방법: performClick() 사용
+java
+@Override
+public boolean dispatchKeyEvent(KeyEvent event) {
+    if (event.getAction() == KeyEvent.ACTION_DOWN 
+        && event.getKeyCode() == KeyEvent.KEYCODE_ENTER) {
+        
+        // 버튼이 포커스를 가지고 있으면 클릭 실행
+        sendButton.performClick();
+        return true;
+    }
+    return super.dispatchKeyEvent(event);
+}
+dispatchKeyEvent()는 물리적 키보드/리모컨 입력만 처리하므로, 터치 클릭은 OnClickListener로 처리해야 합니다.
+
+4. 포커스 문제 해결
+버튼이 포커스를 받지 못하면 클릭이 안 될 수 있습니다:
+
+java
+sendButton.requestFocus();
+sendButton.setFocusableInTouchMode(true);
+입력창 (EditText) 에 포커스가 가 있으면 버튼 클릭이 안 될 수 있으므로, 입력 후 포커스 해제를 고려하세요:
+
+java
+EditText messageInput = findViewById(R.id.messageInput);
+sendButton.setOnClickListener(v -> {
+    String message = messageInput.getText().toString();
+    if (!message.isEmpty()) {
+        sendMessage(message);
+        messageInput.clearFocus(); // 포커스 해제
+    }
+});
+5. Replit APK 빌드/배포 문제
+Replit 에서 APK 를 빌드할 때 디버그 모드와 릴리스 모드의 동작 차이가 있을 수 있습니다:
+
+Replit Mobile Preview에서 테스트 시 클릭이 안 되면, 실제 기기에 APK 설치하여 테스트하세요.
+
+APK 서명 문제나 권한 (INTERNET 등) 이 누락되면 UI 이벤트가 제대로 처리되지 않을 수 있습니다.
+
+AndroidManifest.xml 확인
+xml
+<uses-permission android:name="android.permission.INTERNET" />
+<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+6. 디버깅 팁
+로그 추가
+java
+sendButton.setOnClickListener(v -> {
+    Log.d("SendButton", "버튼 클릭됨!");
+    // 발송 로직
+});
+
+sendButton.setOnTouchListener((v, event) -> {
+    Log.d("SendButton", "터치 이벤트: " + event.getAction());
+    return false; // 이벤트 전파
+});
+Log.d()로 버튼 클릭이 감지되는지 확인하세요.
+
+포커스 로그
+java
+sendButton.setOnFocusChangeListener((v, hasFocus) -> {
+    Log.d("SendButton", "포커스 상태: " + hasFocus);
+});
+7. 빠른 해결 체크리스트
+android:clickable="true" 확인
+
+android:focusable="true" 확인
+
+setEnabled(true) 호출 확인
+
+OnClickListener가 제대로 설정되어 있는지 확인
+
+dispatchKeyEvent()가 터치 클릭을 가로막지 않는지 확인
+
+Replit 미리보기 대신 실제 APK 설치 테스트
+
+Log.d()로 버튼 클릭 이벤트 도달 여부 확인
+
+대부분의 경우 clickable/focusable 속성이나 dispatchKeyEvent vs performClick 혼용으로 인해 발생합니다. 위 단계를 순서대로 확인해 보세요.

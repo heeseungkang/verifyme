@@ -19,11 +19,16 @@ import android.widget.Toast
 import kr.verifyme.rcssender.WakeScreenActivity
 
 /**
- * Samsung Messages(삼성 메시지) 자동화 — Intent로 작성 화면을 연 후
+ * Samsung Messages 자동화 — Intent로 작성 화면을 연 후
  * AccessibilityService로 입력창 채우기 → 전송 버튼 클릭.
  *
- * 텍스트 입력: 클립보드 복사 + ACTION_PASTE (키보드 입력처럼 인식 → 발송 버튼 활성화)
- * 버튼 클릭: GestureDescription 좌표 터치 우선, ACTION_CLICK 폴백
+ * 클릭 3단계 폴백:
+ *   1. GestureDescription (좌표 기반 실제 터치 시뮬레이션)
+ *   2. ACTION_CLICK (노드 직접 클릭)
+ *   3. 부모 노드 탐색 후 클릭 (최대 6레벨)
+ *
+ * flagIncludeNotImportantViews: Samsung이 버튼을 "비중요"로 마킹해도 탐색 가능
+ * canPerformGestures: dispatchGesture() 허용
  */
 class RcsSendAccessibilityService : AccessibilityService() {
 
@@ -112,7 +117,7 @@ class RcsSendAccessibilityService : AccessibilityService() {
     }
 
     // ────────────────────────────────────────────────────────────────
-    // Intent — 삼성 메시지 우선, Chat+ / 기본앱 순서 fallback
+    // Intent 실행
     // ────────────────────────────────────────────────────────────────
 
     private fun openMessagingApp(phone: String, body: String) {
@@ -123,7 +128,6 @@ class RcsSendAccessibilityService : AccessibilityService() {
             try {
                 startActivity(Intent(Intent.ACTION_SENDTO).apply {
                     data = uri
-                    // sms_body는 힌트용 — 실제 입력은 클립보드+붙여넣기로 처리
                     putExtra("sms_body", body)
                     setPackage(pkg)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -188,11 +192,7 @@ class RcsSendAccessibilityService : AccessibilityService() {
     }
 
     // ────────────────────────────────────────────────────────────────
-    // Phase 1: 텍스트 입력 — 클립보드 복사 후 붙여넣기
-    //
-    // ACTION_SET_TEXT는 Samsung 커스텀 EditText에서 발송 버튼을
-    // 활성화하지 않는 경우가 있음. 클립보드+PASTE는 실제 키 입력처럼
-    // 인식되어 버튼 활성화를 트리거함.
+    // Phase 1: 텍스트 입력 — 클립보드 붙여넣기 우선
     // ────────────────────────────────────────────────────────────────
 
     private fun trySetText(root: AccessibilityNodeInfo, pkg: String) {
@@ -205,54 +205,51 @@ class RcsSendAccessibilityService : AccessibilityService() {
             return
         }
 
-        // 1) 클립보드에 메시지 복사
+        // 클립보드 복사 후 붙여넣기 (실제 키보드 입력처럼 인식 → 발송 버튼 활성화)
         try {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             clipboard.setPrimaryClip(ClipData.newPlainText("msg", req.message))
-        } catch (e: Exception) {
-            Log.w(TAG, "Clipboard copy failed: ${e.message} — falling back to ACTION_SET_TEXT")
+
+            field.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+            field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+
+            // 기존 내용 지우기
             field.performAction(
                 AccessibilityNodeInfo.ACTION_SET_TEXT,
                 Bundle().apply {
-                    putCharSequence(
-                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                        req.message,
-                    )
-                },
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+                }
+            )
+
+            // 붙여넣기
+            field.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            textSetDone = true
+            Log.i(TAG, "Text pasted via clipboard for job=${req.jobId} pkg=$pkg")
+            toast("✏️ 3단계: 텍스트 입력 완료")
+        } catch (e: Exception) {
+            // 폴백: ACTION_SET_TEXT
+            field.performAction(
+                AccessibilityNodeInfo.ACTION_SET_TEXT,
+                Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, req.message)
+                }
             )
             textSetDone = true
-            toast("✏️ 3단계: 텍스트 입력 (SET_TEXT 폴백)")
-            handler.postDelayed({ scheduleClickSend(0) }, 500L)
-            return
+            Log.w(TAG, "Clipboard failed, used SET_TEXT: ${e.message}")
+            toast("✏️ 3단계: 텍스트 입력 완료 (SET_TEXT 폴백)")
         }
 
-        // 2) 입력창에 포커스
-        field.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
-        field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-
-        // 3) 기존 내용 전체 선택 후 붙여넣기 (덮어쓰기)
-        field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,
-            Bundle().apply {
-                putCharSequence(
-                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
-            })
-
-        // 4) 붙여넣기 — 실제 키보드 입력처럼 인식
-        field.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-
-        textSetDone = true
-        Log.i(TAG, "Text pasted via clipboard for job=${req.jobId} pkg=$pkg")
-        toast("✏️ 3단계: 클립보드 붙여넣기 완료 — 버튼 탐색 시작")
-
-        // 붙여넣기 후 Samsung Messages UI가 버튼 활성화하도록 800ms 대기
+        // 붙여넣기 후 Samsung Messages UI 업데이트 대기
         handler.postDelayed({ scheduleClickSend(0) }, 800L)
     }
 
     // ────────────────────────────────────────────────────────────────
-    // Phase 2: 전송 버튼 클릭 — GestureDescription 우선, ACTION_CLICK 폴백
+    // Phase 2: 전송 버튼 클릭 (재시도 루프)
     //
-    // GestureDescription: 실제 손가락 터치를 시뮬레이션 → Samsung 보안 우회
-    // ACTION_CLICK: GestureDescription 실패 시 폴백
+    // 3단계 폴백:
+    //   1. GestureDescription (좌표 터치)
+    //   2. ACTION_CLICK (노드 직접)
+    //   3. 부모 노드 탐색 후 클릭
     // ────────────────────────────────────────────────────────────────
 
     private fun scheduleClickSend(attempt: Int) {
@@ -279,25 +276,33 @@ class RcsSendAccessibilityService : AccessibilityService() {
         }
 
         val btn = findSendButton(root, pkg)
+
+        // recycle 전에 모든 속성 및 좌표 저장
         val btnEnabled   = btn?.isEnabled   == true
         val btnClickable = btn?.isClickable  == true
-        val btnReady     = btn != null && btnEnabled && btnClickable
-
-        // 버튼 좌표 (GestureDescription용) — recycle 전에 저장
+        val btnVisible   = btn?.isVisibleToUser == true
+        val hasClickAction = btn?.actionList?.any {
+            it.id == AccessibilityNodeInfo.ACTION_CLICK
+        } == true
         val btnBounds = if (btn != null) Rect().also { btn.getBoundsInScreen(it) } else null
 
+        // 버튼 준비 조건: enabled + (clickable 또는 actionList에 ACTION_CLICK 존재)
+        val btnReady = btn != null && btnEnabled && (btnClickable || hasClickAction)
+
         if (attempt % 3 == 0) {
-            toast("🔍 4단계: 버튼 탐색 (${attempt + 1}/${SEND_MAX_ATTEMPTS}) found=${btn != null} ready=$btnReady")
+            toast("🔍 4단계: 버튼 탐색 (${attempt + 1}/${SEND_MAX_ATTEMPTS}) found=${btn != null} enabled=$btnEnabled clickable=$btnClickable action=$hasClickAction visible=$btnVisible")
         }
 
         if (btnReady && btnBounds != null) {
+            // 1순위: GestureDescription (실제 터치)
             val gestureOk = gestureClick(btnBounds)
+
+            // 2순위: ACTION_CLICK
             if (!gestureOk) {
-                // GestureDescription 실패 시 ACTION_CLICK 폴백
-                btn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                btn!!.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             }
 
-            Log.i(TAG, "Send clicked (attempt=$attempt gestureOk=$gestureOk) job=${pending?.jobId}")
+            Log.i(TAG, "Send clicked attempt=$attempt gestureOk=$gestureOk job=${pending?.jobId}")
             toast("🖱️ 5단계: 전송 버튼 클릭! (${attempt + 1}번째, gesture=$gestureOk)")
             state = State.SENT
             root.recycle()
@@ -305,36 +310,74 @@ class RcsSendAccessibilityService : AccessibilityService() {
             val freshRoot = rootInActiveWindow
             val sendType = if (freshRoot != null) {
                 detectSendType(freshRoot, pkg).also { freshRoot.recycle() }
-            } else {
-                "sms"
-            }
+            } else "sms"
 
             handler.postDelayed({ finalize("submitted", sendType, null) }, 1_500L)
+
+        } else if (btn != null && btnEnabled && !btnClickable && btnBounds != null) {
+            // 3순위: 부모 노드 탐색 클릭 (버튼이 있지만 clickable=false인 경우)
+            Log.d(TAG, "Trying parent node click (attempt=$attempt)")
+            toast("🔍 부모 노드 탐색 클릭 시도")
+            val parentClicked = clickClickableParent(btn)
+            if (!parentClicked) {
+                // 부모도 안 되면 좌표 클릭
+                gestureClick(btnBounds)
+            }
+            state = State.SENT
+            root.recycle()
+
+            val freshRoot = rootInActiveWindow
+            val sendType = if (freshRoot != null) {
+                detectSendType(freshRoot, pkg).also { freshRoot.recycle() }
+            } else "sms"
+            handler.postDelayed({ finalize("submitted", sendType, null) }, 1_500L)
+
         } else {
-            Log.d(TAG, "Send btn not ready (attempt=$attempt found=${btn != null} enabled=$btnEnabled clickable=$btnClickable) pkg=$pkg")
+            Log.d(TAG, "Send btn not ready attempt=$attempt found=${btn != null} enabled=$btnEnabled clickable=$btnClickable pkg=$pkg")
             root.recycle()
             handler.postDelayed({ scheduleClickSend(attempt + 1) }, SEND_RETRY_INTERVAL)
         }
     }
 
-    /**
-     * GestureDescription으로 좌표 터치 시뮬레이션.
-     * ACTION_CLICK과 달리 실제 손가락 입력처럼 처리되어
-     * Samsung 앱 내부 보안 검사를 우회할 수 있음.
-     */
+    // ────────────────────────────────────────────────────────────────
+    // GestureDescription — 좌표 기반 실제 터치 시뮬레이션
+    // canPerformGestures="true" 필요 (accessibility_service_config.xml)
+    // ────────────────────────────────────────────────────────────────
+
     private fun gestureClick(bounds: Rect): Boolean {
         if (bounds.isEmpty) return false
         return try {
             val x = bounds.centerX().toFloat()
             val y = bounds.centerY().toFloat()
             val path = Path().apply { moveTo(x, y) }
-            val stroke = GestureDescription.StrokeDescription(path, 0L, 50L)
+            val stroke = GestureDescription.StrokeDescription(path, 0L, 100L)
             val gesture = GestureDescription.Builder().addStroke(stroke).build()
             dispatchGesture(gesture, null, null)
         } catch (e: Exception) {
             Log.w(TAG, "GestureDescription failed: ${e.message}")
             false
         }
+    }
+
+    // ────────────────────────────────────────────────────────────────
+    // 부모 노드 탐색 클릭 — 최대 6레벨까지 올라가며 클릭 가능한 노드 탐색
+    // 원인 4: 아이콘 노드(clickable=false)의 부모 레이아웃이 실제 클릭 대상인 경우
+    // ────────────────────────────────────────────────────────────────
+
+    private fun clickClickableParent(node: AccessibilityNodeInfo): Boolean {
+        var current: AccessibilityNodeInfo? = node
+        var depth = 0
+        while (current != null && depth < 6) {
+            if (current.isEnabled && current.isClickable &&
+                current.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }) {
+                val result = current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                Log.i(TAG, "Parent click at depth=$depth result=$result")
+                return result
+            }
+            current = current.parent
+            depth++
+        }
+        return false
     }
 
     // ────────────────────────────────────────────────────────────────
@@ -370,12 +413,12 @@ class RcsSendAccessibilityService : AccessibilityService() {
     }
 
     // ────────────────────────────────────────────────────────────────
-    // 전송 버튼 탐색
+    // 전송 버튼 탐색 — ID → content-desc → 재귀 순서
+    // flagIncludeNotImportantViews 덕분에 Samsung이 "비중요"로 마킹한 버튼도 탐색 가능
     // ────────────────────────────────────────────────────────────────
 
     private fun findSendButton(root: AccessibilityNodeInfo, pkg: String): AccessibilityNodeInfo? {
-        val candidates = buildList {
-            // send_button(clickable=true)을 send_button_icon(clickable=false)보다 앞에 배치
+        val idCandidates = buildList {
             add("$PKG_SAMSUNG:id/send_button")
             add("$PKG_SAMSUNG:id/send_button_icon")
             add("$PKG_SAMSUNG:id/button_send")
@@ -394,27 +437,44 @@ class RcsSendAccessibilityService : AccessibilityService() {
             add("$PKG_GOOGLE:id/send_message_button")
         }
 
-        for (id in candidates) {
-            root.findAccessibilityNodeInfosByViewId(id)
+        // 전략 1: 알려진 ID — enabled + (clickable 또는 ACTION_CLICK 액션 보유)
+        for (id in idCandidates) {
+            val node = root.findAccessibilityNodeInfosByViewId(id)
                 ?.firstOrNull { node ->
                     val desc = node.contentDescription?.toString() ?: ""
                     val isVoice = desc.contains("음성") || desc.contains("voice", ignoreCase = true)
-                    node.isEnabled && node.isClickable && !isVoice
+                    val hasAction = node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }
+                    node.isEnabled && !isVoice && (node.isClickable || hasAction)
                 }
-                ?.let { return it }
+            if (node != null) return node
         }
 
+        // 전략 2: content-desc 완전 일치
         for (desc in listOf("전송", "보내기", "Send message", "메시지 전송", "Send")) {
-            root.findAccessibilityNodeInfosByText(desc)
-                ?.firstOrNull { it.isEnabled && it.isClickable }
-                ?.let { return it }
+            val node = root.findAccessibilityNodeInfosByText(desc)
+                ?.firstOrNull { it.isEnabled && (it.isClickable || it.actionList.any { a -> a.id == AccessibilityNodeInfo.ACTION_CLICK }) }
+            if (node != null) return node
         }
 
-        return findByContentDescContains(
+        // 전략 3: content-desc 부분 일치 재귀 (음성 메시지 제외)
+        val byDesc = findByContentDescContains(
             root,
             keywords = listOf("전송", "보내기", "Send"),
             exclude  = listOf("안 됨", "failed", "음성", "voice"),
         )
+        if (byDesc != null) return byDesc
+
+        // 전략 4: ID에 "send" 포함된 활성화된 버튼 (가장 넓은 매칭)
+        val allNodes = mutableListOf<AccessibilityNodeInfo>()
+        collectAllNodes(root, allNodes)
+        return allNodes.find { node ->
+            val id = node.viewIdResourceName ?: ""
+            val cls = node.className?.toString() ?: ""
+            id.contains("send", ignoreCase = true) &&
+            node.isEnabled &&
+            (node.isClickable || node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }) &&
+            !id.contains("icon", ignoreCase = true)
+        }
     }
 
     // ────────────────────────────────────────────────────────────────
@@ -446,6 +506,13 @@ class RcsSendAccessibilityService : AccessibilityService() {
     // 유틸리티
     // ────────────────────────────────────────────────────────────────
 
+    private fun collectAllNodes(node: AccessibilityNodeInfo, list: MutableList<AccessibilityNodeInfo>) {
+        list.add(node)
+        for (i in 0 until node.childCount) {
+            node.getChild(i)?.let { collectAllNodes(it, list) }
+        }
+    }
+
     private fun findFirstByClass(root: AccessibilityNodeInfo, classNameFragment: String): AccessibilityNodeInfo? {
         if (root.className?.contains(classNameFragment) == true) return root
         for (i in 0 until root.childCount) {
@@ -461,7 +528,8 @@ class RcsSendAccessibilityService : AccessibilityService() {
         exclude: List<String> = emptyList(),
     ): AccessibilityNodeInfo? {
         val desc = root.contentDescription?.toString() ?: ""
-        if (root.isClickable && root.isEnabled &&
+        if (root.isEnabled &&
+            (root.isClickable || root.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }) &&
             keywords.any { desc.contains(it, ignoreCase = true) } &&
             exclude.none { desc.contains(it, ignoreCase = true) }
         ) return root

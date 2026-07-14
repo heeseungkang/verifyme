@@ -1,0 +1,244 @@
+1. 먼저 원인 파악하기
+발송 버튼을 찾지 못하는 대표적인 이유들:
+Table
+원인	증상
+View ID가 다름	findAccessibilityNodeInfosByViewId()가 null 반환
+버튼이 아직 활성화되지 않음	메시지 입력 전에는 isEnabled = false
+UI 로딩 타이밍	Intent 실행 후 화면이 완전히 그려지기 전에 탐색
+포커스/스크롤 문제	키보드가 올라와서 버튼이 가려짐
+다른 패키지명	삼성/구글/통신사별 메시지 앱 UI 구조 다름
+2. 디버깅 코드 먼저 추가
+kotlin
+class MessageAutomationService : AccessibilityService() {
+    
+    override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        val rootNode = rootInActiveWindow ?: run {
+            Log.e("RCS", "rootInActiveWindow is null")
+            return
+        }
+        
+        // 🔍 현재 화면의 모든 요소를 로그로 출력 (디버깅용)
+        logAllNodes(rootNode, 0)
+        
+        // 메시지 입력 화면인지 확인
+        if (isComposeScreen(rootNode)) {
+            handleSend(rootNode)
+        }
+    }
+    
+    // 🔍 전체 트리 로깅
+    private fun logAllNodes(node: AccessibilityNodeInfo, depth: Int) {
+        val indent = "  ".repeat(depth)
+        val className = node.className ?: "null"
+        val text = node.text ?: ""
+        val contentDesc = node.contentDescription ?: ""
+        val viewId = node.viewIdResourceName ?: "no-id"
+        val isClickable = node.isClickable
+        val isEnabled = node.isEnabled
+        
+        Log.d("RCS_TREE", "${indent}[${className}] text='${text}' desc='${contentDesc}' id='${viewId}' clickable=${isClickable} enabled=${isEnabled}")
+        
+        for (i in 0 until node.childCount) {
+            node.getChild(i)?.let { logAllNodes(it, depth + 1) }
+        }
+    }
+    
+    private fun isComposeScreen(root: AccessibilityNodeInfo): Boolean {
+        // 메시지 입력 화면인지 판별 (EditText + 전송 관련 요소 존재)
+        val editTexts = root.findAccessibilityNodeInfosByText("")
+        return editTexts.any { it.className == "android.widget.EditText" }
+    }
+}
+로그캣에서 RCS_TREE 태그를 필터링하면 현재 화면의 모든 요소와 ID를 볼 수 있습니다.
+3. 발송 버튼 탐색 전략 (4단계 폴백)
+kotlin
+private fun handleSend(root: AccessibilityNodeInfo) {
+    // 1. 메시지 입력 필드 찾기
+    val messageField = findMessageField(root)
+    if (messageField == null) {
+        Log.e("RCS", "Message field not found")
+        return
+    }
+    
+    // 2. 메시지 입력
+    setText(messageField, pendingMessageBody)
+    
+    // ⏳ 중요: 입력 후 잠깐 대기 (UI 업데이트 시간)
+    Handler(Looper.getMainLooper()).postDelayed({
+        val updatedRoot = rootInActiveWindow ?: return@postDelayed
+        findAndClickSendButton(updatedRoot)
+    }, 300) // 300ms 정도 대기
+}
+
+private fun findMessageField(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    // 전략 1: EditText 클래스로 찾기
+    val allNodes = mutableListOf<AccessibilityNodeInfo>()
+    collectAllNodes(root, allNodes)
+    
+    return allNodes.find { 
+        it.className == "android.widget.EditText" && it.isEnabled 
+    }
+}
+
+private fun findAndClickSendButton(root: AccessibilityNodeInfo) {
+    val allNodes = mutableListOf<AccessibilityNodeInfo>()
+    collectAllNodes(root, allNodes)
+    
+    // 전략 1: ContentDescription이 "Send" 또는 "전송"인 버튼
+    var sendButton = allNodes.find {
+        val desc = it.contentDescription?.toString()?.lowercase() ?: ""
+        (desc.contains("send") || desc.contains("전송")) && it.isClickable
+    }
+    
+    // 전략 2: View ID에 "send"가 포함된 버튼
+    if (sendButton == null) {
+        sendButton = allNodes.find {
+            val id = it.viewIdResourceName ?: ""
+            (id.contains("send") || id.contains("action")) && it.isClickable
+        }
+    }
+    
+    // 전략 3: ImageButton/ImageView 중 enabled이고 메시지 필드 근처에 있는 것
+    if (sendButton == null) {
+        val messageField = findMessageField(root)
+        sendButton = allNodes.find {
+            val cls = it.className?.toString() ?: ""
+            (cls.contains("ImageButton") || cls.contains("ImageView") || cls.contains("Button")) 
+                && it.isEnabled 
+                && it.isClickable
+                && (it.viewIdResourceName?.contains("send") == true 
+                    || it.viewIdResourceName?.contains("action") == true)
+        }
+    }
+    
+    // 전략 4: 메시지 입력 후 활성화되는 마지막 버튼 (가장 넓은 매칭)
+    if (sendButton == null) {
+        val enabledButtons = allNodes.filter {
+            val cls = it.className?.toString() ?: ""
+            (cls.contains("Button") || cls.contains("Image")) 
+                && it.isEnabled 
+                && it.isClickable
+        }
+        // 메시지 입력 후 활성화되는 버튼은 보통 1~2개 (첨부, 전송)
+        sendButton = enabledButtons.lastOrNull()
+    }
+    
+    if (sendButton != null) {
+        Log.d("RCS", "Found send button: ${sendButton.viewIdResourceName}, clicking...")
+        val clicked = sendButton.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        Log.d("RCS", "Click result: $clicked")
+    } else {
+        Log.e("RCS", "Send button not found! Dumping all clickable nodes:")
+        allNodes.filter { it.isClickable }.forEach {
+            Log.d("RCS", "  clickable: ${it.className} id=${it.viewIdResourceName} desc=${it.contentDescription}")
+        }
+    }
+}
+
+private fun collectAllNodes(node: AccessibilityNodeInfo, list: MutableList<AccessibilityNodeInfo>) {
+    list.add(node)
+    for (i in 0 until node.childCount) {
+        node.getChild(i)?.let { collectAllNodes(it, list) }
+    }
+}
+
+private fun setText(node: AccessibilityNodeInfo, text: String) {
+    val args = Bundle().apply {
+        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+    }
+    val result = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    Log.d("RCS", "Text set result: $result")
+}
+4. 특정 메시지 앱별 View ID 참고
+로그캣으로 실제 ID를 확인하는 것이 정확하지만, 일반적으로 사용되는 ID들:
+Table
+메시지 앱	전송 버튼 View ID	메시지 입력 필드 ID
+Google Messages	send_button 또는 compose_send	compose_message_text
+삼성 메시지	send_button 또는 button_send	message_edit_text
+SKT 채팅+	send_btn	edit_message
+KT/LG	통신사/단말별 상이	통신사/단말별 상이
+5. Intent 실행 후 화면 전환 타이밍 문제
+kotlin
+// 메시지 앱 실행 후 화면이 완전히 로드될 때까지 기다리는 로직
+fun sendMessage(context: Context, phone: String, body: String) {
+    val intent = Intent(Intent.ACTION_SENDTO).apply {
+        data = Uri.parse("smsto:$phone")
+        putExtra("sms_body", body)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    context.startActivity(intent)
+    
+    // ⏳ 중요: 화면 전환 후 AccessibilityEvent가 발생할 때까지 대기
+    // 실제로는 onAccessibilityEvent에서 상태를 관리
+    pendingPhone = phone
+    pendingBody = body
+    currentState = State.WAITING_FOR_COMPOSE
+}
+kotlin
+// 서비스 내부 상태 관리
+enum class State { IDLE, WAITING_FOR_COMPOSE, TYPING, SENDING, DONE }
+
+private var currentState = State.IDLE
+private var pendingBody = ""
+private var retryCount = 0
+
+override fun onAccessibilityEvent(event: AccessibilityEvent) {
+    val root = rootInActiveWindow ?: return
+    
+    when (currentState) {
+        State.WAITING_FOR_COMPOSE -> {
+            if (isComposeScreen(root)) {
+                currentState = State.TYPING
+                handleSend(root)
+            }
+        }
+        State.SENDING -> {
+            // 전송 후 결과 확인 (전송 중 → 전송됨 상태 변화)
+            if (isMessageSent(root)) {
+                currentState = State.DONE
+                notifyServerSuccess()
+            }
+        }
+        else -> {}
+    }
+}
+
+private fun isMessageSent(root: AccessibilityNodeInfo): Boolean {
+    // "전송됨", "Sent", 체크마크 아이콘 등으로 확인
+    val allNodes = mutableListOf<AccessibilityNodeInfo>()
+    collectAllNodes(root, allNodes)
+    return allNodes.any { 
+        it.text?.toString()?.contains("전송") == true ||
+        it.contentDescription?.toString()?.contains("sent") == true
+    }
+}
+6. 가장 빠른 해결 방법: 직접 로그 확인
+앱 실행 → 메시지 앱 열림 → adb logcat에서 RCS_TREE 로그 확인
+전송 버튼의 정확한 className, viewIdResourceName, contentDescription 확인
+해당 값을 findAndClickSendButton()에 반영
+예시 로그:
+plain
+D/RCS_TREE:   [android.widget.ImageButton] text='' desc='Send' id='com.google.android.apps.messaging:id/send_button' clickable=true enabled=true
+이 경우:
+kotlin
+val sendButton = allNodes.find {
+    it.viewIdResourceName == "com.google.android.apps.messaging:id/send_button"
+}
+7. 추가 팁: performAction이 실패할 경우
+kotlin
+// 클릭이 안 될 경우 Gesture 기반 클릭으로 폴백
+private fun clickByGesture(node: AccessibilityNodeInfo): Boolean {
+    val rect = Rect()
+    node.getBoundsInScreen(rect)
+    val x = rect.centerX().toFloat()
+    val y = rect.centerY().toFloat()
+    
+    val gesture = GestureDescription.Builder()
+        .addStroke(GestureDescription.StrokeDescription(
+            Path().apply { moveTo(x, y) },
+            0, 100
+        ))
+        .build()
+    
+    return dispatchGesture(gesture, null, null)
+}

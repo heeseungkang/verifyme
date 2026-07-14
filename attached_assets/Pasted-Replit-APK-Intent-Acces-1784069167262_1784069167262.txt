@@ -1,0 +1,88 @@
+Replit에서 구현한 서버 연동 APK에서 Intent로 삼성 메시지 앱을 켜고 데이터(번호, 내용)를 넣는 것까지 성공했으나, 최종 발송 버튼이 클릭되지 않는 문제는 AccessibilityService(접근성 서비스) 구현 과정에서 가장 흔히 발생하는 병목 현상입니다.이 문제가 발생하는 대표적인 원인 4가지와 해결을 위한 구체적인 가이드 및 코드를 제시해 드립니다.원인 1: 삼성 메시지 앱의 전송 버튼 Resource ID가 맞지 않음가장 흔한 이유입니다. 삼성 One UI 버전(안드로이드 버전)이나 단말기 기종, 또는 수신자(RCS 채팅+ 대상인지 일반 SMS 대상인지)에 따라 전송 버튼의 ID가 유동적으로 변하거나 다를 수 있습니다.🛠️ 해결책:특정 ID 하나에만 의존하지 말고, ID 검색 / 텍스트(한글 "전송", 영어 "Send") 검색 / Content-Description 검색을 모두 시도하는 폴백(Fallback) 로직을 구현해야 합니다.Kotlinoverride fun onAccessibilityEvent(event: AccessibilityEvent) {
+    val rootNode = rootInActiveWindow ?: return
+
+    // 1. 패키지명이 삼성 메시지 앱인지 확인
+    val packageName = rootNode.packageName?.toString() ?: ""
+    if (packageName.contains("samsung.android.messaging") || packageName.contains("android.mms")) {
+        
+        // 발송 버튼 찾기 시도
+        var sendButton: AccessibilityNodeInfo? = findSendButton(rootNode)
+        
+        if (sendButton != null) {
+            // 버튼 클릭 수행
+            val clicked = sendButton.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            if (clicked) {
+                Log.d("Accessibility", "발송 버튼 클릭 성공!")
+            } else {
+                Log.d("Accessibility", "버튼은 찾았으나 클릭 액션 실패")
+            }
+        } else {
+            Log.d("Accessibility", "발송 버튼을 찾지 못함")
+        }
+    }
+}
+
+// 다각도로 전송 버튼을 찾는 헬퍼 메소드
+private fun findSendButton(rootNode: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    // 방법 A: 알려진 삼성 메시지 앱의 리소스 ID 후보군으로 검색
+    val buttonIds = arrayOf(
+        "com.samsung.android.messaging:id/send_button",
+        "com.samsung.android.messaging:id/send_button_icon",
+        "com.samsung.android.messaging:id/button_send",
+        "com.android.mms:id/send_button"
+    )
+    for (id in buttonIds) {
+        val nodes = rootNode.findAccessibilityNodeInfosByViewId(id)
+        if (!nodes.isNullOrEmpty()) {
+            return nodes[0]
+        }
+    }
+
+    // 방법 B: 버튼 내부 텍스트(한글/영어)로 검색
+    val textNodes = rootNode.findAccessibilityNodeInfosByText("전송")
+    if (!textNodes.isNullOrEmpty()) return textNodes[0]
+    
+    val englishNodes = rootNode.findAccessibilityNodeInfosByText("Send")
+    if (!englishNodes.isNullOrEmpty()) return englishNodes[0]
+
+    // 방법 C: UI 트리를 전체 순회하여 '설명(Description)'에 "전송" 또는 "Send"가 포함된 클릭 가능한 노드 검색
+    return findClickableSendNode(rootNode)
+}
+
+// 재귀적으로 탐색하는 메소드
+private fun findClickableSendNode(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    val desc = node.contentDescription?.toString() ?: ""
+    if ((desc.contains("전송") || desc.contains("보내기") || desc.contains("Send")) && node.isClickable) {
+        return node
+    }
+    for (i in 0 until node.childCount) {
+        val child = node.getChild(i) ?: continue
+        val result = findClickableSendNode(child)
+        if (result != null) return result
+    }
+    return null
+}
+원인 2: xml 설정에서 canPerformGestures 또는 accessibilityFlags 누락접근성 서비스가 화면을 터치(클릭)하는 등의 제스처/액션을 수행하려면 서비스 설정 XML 파일(res/xml/accessibility_service_config.xml)에 명시적인 권한 플래그가 있어야 합니다.🛠️ 해결책:res/xml/accessibility_service_config.xml 설정을 다음과 같이 확실하게 지정해 줍니다.XML<?xml version="1.0" encoding="utf-8"?>
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowContentChanged|typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagIncludeNotImportantViews"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="true"
+    android:packageNames="com.samsung.android.messaging,com.android.mms" />
+flagIncludeNotImportantViews: 보이지 않거나 중요하지 않다고 판단되어 누락되는 버튼 UI 노드까지 강제로 가져옵니다.canPerformGestures: 제스처나 클릭 연산을 수행할 수 있도록 허용합니다.원인 3: 화면이 아직 완전히 열리기 전에 클릭을 시도함 (타이밍 문제)  Replit 에이전트 앱이 Intent를 실행하여 삼성 메시지 앱을 띄우는 신호와 접근성 이벤트(onAccessibilityEvent)가 수신되는 타이밍이 꼬일 수 있습니다. 화면이 채 뜨지도 않았거나 텍스트가 입력되기 전에 클릭 로직이 먼저 돌아서 스쳐 지나가 버리는 현상입니다.🛠️ 해결책:Intent 실행 후 약 0.5초 ~ 1초 정도의 딜레이(Delay)를 준 뒤 버튼 클릭을 시도하거나, 메시지 입력 창에 텍스트가 채워졌는지 유무를 확인한 후 클릭하도록 타이밍을 맞추는 스레드 처리가 필요합니다.Kotlin// 단순 딜레이 후 시도하는 방법 (Coroutines 사용 예시)
+CoroutineScope(Dispatchers.Main).launch {
+    delay(800) // 0.8초 대기 후 전송 실행
+    // 여기서 전송 버튼 찾아서 클릭 실행
+}
+원인 4: 전송 버튼 상위 노드가 클릭을 막고 있음 (Non-clickable node)AccessibilityNodeInfo로 전송 버튼 아이콘(예: 종이비행기 이미지)은 찾았으나 해당 이미지 뷰 자체의 isClickable 속성이 false이고, 그것을 감싸고 있는 상위 레이아웃(Parent Layout)만 클릭 가능한 상태일 수 있습니다. 이미지 자체에 클릭 액션을 넣으면 동작하지 않습니다.🛠️ 해결책:찾아낸 노드가 클릭할 수 없는 상태라면, 클릭할 수 있는 최상위 부모 노드를 찾아서 위로 올라가며 클릭을 시도해야 합니다.Kotlinprivate fun performClickSafely(node: AccessibilityNodeInfo?): Boolean {
+    var tempNode = node
+    while (tempNode != null) {
+        if (tempNode.isClickable) {
+            return tempNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }
+        tempNode = tempNode.parent // 클릭 가능할 때까지 부모 노드로 이동
+    }
+    return false
+}
+💡 디버깅 꿀팁: 내 폰의 정확한 Resource ID 확인하는 법만약 위 방법으로도 작동하지 않는다면, 현재 타겟 기기의 삼성 메시지 앱 전송 버튼 리소스 ID가 예측과 다른 것입니다.안드로이드 개발자 설정에서 "포인터 위치" 혹은 "레이아웃 범위 표시"를 켜서 뷰 영역을 확인합니다.PC에 스마트폰을 연결한 뒤 Android Studio의 "Layout Inspector" 기능이나 uiautomatorviewer 도구를 사용하면 화면을 캡처하여 발송 버튼의 정확한 resource-id와 구조를 눈으로 바로 확인할 수 있습니다. 이 방식을 통해 ID를 확보하면 100% 성공합니다.

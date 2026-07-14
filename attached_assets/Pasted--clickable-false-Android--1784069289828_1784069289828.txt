@@ -1,0 +1,345 @@
+가능성이 가장 높은 원인은 발송 아이콘 노드 자체가 clickable=false이고, 실제 클릭 대상은 부모 노드이거나 좌표 클릭이 필요한 구조이기 때문입니다.
+
+Android 접근성 자동화에서는 노드에 ACTION_CLICK이 있어야 performAction(ACTION_CLICK)이 정상 작동합니다. 버튼처럼 보여도 접근성 노드에 클릭 액션이 노출되지 않으면 실패할 수 있습니다.
+
+1. 먼저 ui.xml에서 발송 버튼 확인
+
+메시지가 입력된 상태에서 다시 추출합니다.
+
+adb shell uiautomator dump /sdcard/ui.xml
+adb pull /sdcard/ui.xml
+
+Windows에서 발송 관련 노드를 검색합니다.
+
+findstr /i "보내기 전송 send content-desc clickable" ui.xml
+
+찾아야 할 정보는 다음과 같습니다.
+
+text=""
+resource-id="..."
+class="android.widget.ImageButton"
+content-desc="보내기"
+clickable="true"
+enabled="true"
+bounds="[924,2075][1068,2219]"
+
+중요한 값은 다음 네 가지입니다.
+
+resource-id
+content-desc
+clickable
+bounds
+2. 부모 노드까지 올라가서 클릭
+
+발송 아이콘이 clickable=false인 경우 가장 흔히 사용하는 방법입니다.
+
+private fun clickNodeOrClickableParent(
+    originalNode: AccessibilityNodeInfo?
+): Boolean {
+    var node = originalNode
+    var depth = 0
+
+    while (node != null && depth < 6) {
+        if (
+            node.isEnabled &&
+            node.isClickable &&
+            node.actionList.any {
+                it.id == AccessibilityNodeInfo.ACTION_CLICK
+            }
+        ) {
+            return node.performAction(
+                AccessibilityNodeInfo.ACTION_CLICK
+            )
+        }
+
+        node = node.parent
+        depth++
+    }
+
+    return false
+}
+
+발송 버튼 탐색:
+
+private fun findAndClickSendButton(
+    root: AccessibilityNodeInfo
+): Boolean {
+    val candidates = mutableListOf<AccessibilityNodeInfo>()
+
+    candidates += root.findAccessibilityNodeInfosByText("보내기")
+    candidates += root.findAccessibilityNodeInfosByText("전송")
+    candidates += root.findAccessibilityNodeInfosByText("Send")
+
+    for (node in candidates) {
+        if (clickNodeOrClickableParent(node)) {
+            return true
+        }
+    }
+
+    return false
+}
+3. contentDescription으로 재귀 탐색
+
+삼성 메시지나 채팅+의 전송 아이콘은 text 없이 content-desc만 존재할 수 있습니다.
+
+private fun findNodeByDescription(
+    node: AccessibilityNodeInfo?,
+    keywords: List<String>
+): AccessibilityNodeInfo? {
+    if (node == null) return null
+
+    val description = node.contentDescription
+        ?.toString()
+        ?.trim()
+        .orEmpty()
+
+    if (
+        keywords.any {
+            description.contains(it, ignoreCase = true)
+        }
+    ) {
+        return node
+    }
+
+    for (i in 0 until node.childCount) {
+        val found = findNodeByDescription(
+            node.getChild(i),
+            keywords
+        )
+
+        if (found != null) {
+            return found
+        }
+    }
+
+    return null
+}
+
+사용:
+
+val sendNode = findNodeByDescription(
+    rootInActiveWindow,
+    listOf("보내기", "전송", "send")
+)
+
+val clicked = clickNodeOrClickableParent(sendNode)
+4. 리소스 ID로 찾기
+
+ui.xml에 다음처럼 ID가 있다면 가장 안정적입니다.
+
+resource-id="com.samsung.android.messaging:id/send_button"
+
+코드:
+
+val sendNodes =
+    root.findAccessibilityNodeInfosByViewId(
+        "com.samsung.android.messaging:id/send_button"
+    )
+
+for (node in sendNodes) {
+    if (clickNodeOrClickableParent(node)) {
+        return
+    }
+}
+
+다만 삼성 메시지 앱 버전과 단말에 따라 ID는 달라질 수 있으므로 반드시 실제 ui.xml 값을 사용해야 합니다.
+
+5. 클릭 직전에 입력창 포커스를 해제
+
+키보드가 열린 상태에서 전송 버튼이 가려지거나 UI가 아직 갱신되지 않을 수 있습니다.
+
+메시지 입력 후 바로 누르지 말고 약간 기다립니다.
+
+Handler(Looper.getMainLooper()).postDelayed({
+    val root = rootInActiveWindow ?: return@postDelayed
+
+    findAndClickSendButton(root)
+}, 700)
+
+필요하면 키보드를 닫습니다.
+
+performGlobalAction(
+    AccessibilityService.GLOBAL_ACTION_BACK
+)
+
+다만 일부 메시지 앱에서는 키보드를 닫으면 화면 구조가 바뀌므로 다음 순서가 좋습니다.
+
+텍스트 입력
+→ 500~1,000ms 대기
+→ 발송 버튼 재탐색
+→ 클릭
+
+입력 전에 확보한 노드는 화면 변경 후 폐기될 수 있습니다. 따라서 메시지 입력 후 반드시 rootInActiveWindow를 다시 조회해야 합니다.
+
+6. 좌표 제스처 클릭으로 대체
+
+노드 클릭이 계속 실패하면 bounds 중앙을 좌표 클릭합니다.
+
+private fun clickByGesture(
+    node: AccessibilityNodeInfo
+): Boolean {
+    val rect = Rect()
+    node.getBoundsInScreen(rect)
+
+    if (rect.isEmpty) return false
+
+    val x = rect.centerX().toFloat()
+    val y = rect.centerY().toFloat()
+
+    val path = Path().apply {
+        moveTo(x, y)
+    }
+
+    val gesture = GestureDescription.Builder()
+        .addStroke(
+            GestureDescription.StrokeDescription(
+                path,
+                0,
+                100
+            )
+        )
+        .build()
+
+    return dispatchGesture(
+        gesture,
+        null,
+        null
+    )
+}
+
+사용 순서:
+
+val clicked =
+    clickNodeOrClickableParent(sendNode)
+        || clickByGesture(sendNode)
+
+dispatchGesture()를 쓰려면 접근성 서비스 XML 설정에 다음이 필요합니다.
+
+android:canPerformGestures="true"
+
+예:
+
+<accessibility-service
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeAllMask"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:notificationTimeout="100"
+    android:canRetrieveWindowContent="true"
+    android:canPerformGestures="true"
+    android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
+    android:description="@string/accessibility_service_description" />
+7. 접근성 서비스 대상 패키지 확인
+
+삼성 메시지 앱 패키지는 단말에 따라 다를 수 있습니다.
+
+확인:
+
+adb shell dumpsys window | findstr /i "mCurrentFocus"
+
+또는:
+
+adb shell pm list packages | findstr /i "message messaging"
+
+예상 패키지:
+
+com.samsung.android.messaging
+com.google.android.apps.messaging
+
+접근성 서비스 코드에서 잘못된 패키지만 허용하면 이벤트는 받지만 원하는 화면 노드를 못 찾을 수 있습니다.
+
+override fun onAccessibilityEvent(
+    event: AccessibilityEvent?
+) {
+    val packageName = event?.packageName
+        ?.toString()
+        ?: return
+
+    if (
+        packageName != "com.samsung.android.messaging" &&
+        packageName != "com.google.android.apps.messaging"
+    ) {
+        return
+    }
+
+    // 자동화 진행
+}
+8. 로그를 넣어 실제 실패 원인 확인
+private fun logNode(
+    tag: String,
+    node: AccessibilityNodeInfo?
+) {
+    if (node == null) {
+        Log.d("ChatPlusAuto", "$tag node=null")
+        return
+    }
+
+    val rect = Rect()
+    node.getBoundsInScreen(rect)
+
+    Log.d(
+        "ChatPlusAuto",
+        """
+        $tag
+        text=${node.text}
+        desc=${node.contentDescription}
+        id=${node.viewIdResourceName}
+        class=${node.className}
+        clickable=${node.isClickable}
+        enabled=${node.isEnabled}
+        visible=${node.isVisibleToUser}
+        actions=${node.actionList.map { it.id }}
+        bounds=$rect
+        """.trimIndent()
+    )
+}
+
+확인:
+
+adb logcat | findstr ChatPlusAuto
+권장 최종 클릭 함수
+private fun clickSendButton(): Boolean {
+    val root = rootInActiveWindow ?: return false
+
+    val keywords = listOf(
+        "보내기",
+        "전송",
+        "send"
+    )
+
+    val node = findNodeByDescription(root, keywords)
+        ?: root.findAccessibilityNodeInfosByText("보내기")
+            .firstOrNull()
+        ?: root.findAccessibilityNodeInfosByText("전송")
+            .firstOrNull()
+
+    if (node == null) {
+        Log.e("ChatPlusAuto", "Send button not found")
+        return false
+    }
+
+    logNode("SEND_NODE", node)
+
+    if (clickNodeOrClickableParent(node)) {
+        Log.d("ChatPlusAuto", "Clicked by ACTION_CLICK")
+        return true
+    }
+
+    if (clickByGesture(node)) {
+        Log.d("ChatPlusAuto", "Clicked by gesture")
+        return true
+    }
+
+    Log.e("ChatPlusAuto", "Send click failed")
+    return false
+}
+
+가장 먼저 적용할 수정은 다음입니다.
+
+메시지 입력 완료
+→ 700ms 대기
+→ rootInActiveWindow 재조회
+→ content-desc로 발송 버튼 검색
+→ clickable 부모 노드 ACTION_CLICK
+→ 실패하면 bounds 중앙 dispatchGesture
+
+그리고 반드시 메시지가 입력된 최종 화면에서 추출한 ui.xml과 adb exec-out screencap -p > screen.png를 함께 확인해야 정확한 resource-id와 전송 좌표를 확정할 수 있습니다.
