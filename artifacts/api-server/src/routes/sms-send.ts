@@ -19,6 +19,7 @@ import {
   eq, and, isNull, sql, or, lt, desc, gte,
 } from "drizzle-orm";
 import { requireApiKey, type ApiKeyRequest } from "../middlewares/requireApiKey";
+import { requireJwt, type AuthRequest } from "../middlewares/requireJwt";
 import { logger } from "../lib/logger";
 import { pushJobToDevice, triggerPollForDevice, triggerPollAll, getConnectedDevices } from "../lib/sms-device-ws";
 
@@ -470,6 +471,86 @@ router.get(
   async (_req: ApiKeyRequest, res) => {
     const devices = getConnectedDevices();
     res.json({ connected: devices.length, devices });
+  },
+);
+
+// ---------------------------------------------------------------------------
+// 내부 세션 인증 엔드포인트 (daniel@dotname.co.kr 전용 대시보드 테스트용)
+// ---------------------------------------------------------------------------
+
+const TEST_EMAIL = "daniel@dotname.co.kr";
+
+function requireTestUser(req: AuthRequest, res: any, next: any) {
+  if (req.userEmail !== TEST_EMAIL) {
+    res.status(403).json({ error: "Forbidden" });
+    return;
+  }
+  next();
+}
+
+// POST /v1/internal/sms/queue — 대시보드에서 직접 발송 테스트
+router.post(
+  "/v1/internal/sms/queue",
+  requireJwt,
+  requireTestUser,
+  async (req: AuthRequest, res) => {
+    const parsed = z.object({
+      recipient: z.string().min(9).max(20),
+      message: z.string().min(1).max(2000),
+      send_at: z.string().optional(),
+      priority: z.enum(["high", "normal", "low"]).optional(),
+      device_id: z.string().uuid().optional(),
+    }).safeParse(req.body);
+
+    if (!parsed.success) {
+      res.status(400).json({ error: "Invalid payload", details: parsed.error.flatten() });
+      return;
+    }
+
+    const result = await queueJob({
+      recipient: parsed.data.recipient,
+      message: parsed.data.message,
+      sendAt: parsed.data.send_at,
+      priority: parsed.data.priority,
+      source: "dashboard_test",
+      deviceId: parsed.data.device_id,
+    });
+
+    res.status(result.existing ? 200 : 201).json({
+      status: result.status,
+      job_id: result.jobId,
+    });
+  },
+);
+
+// GET /v1/internal/sms/status — 최근 job 목록 + 연결 기기
+router.get(
+  "/v1/internal/sms/status",
+  requireJwt,
+  requireTestUser,
+  async (_req: AuthRequest, res) => {
+    const jobs = await db
+      .select({
+        id: smsSendJobsTable.id,
+        recipient: smsSendJobsTable.recipient,
+        message: smsSendJobsTable.message,
+        status: smsSendJobsTable.status,
+        sendType: smsSendJobsTable.sendType,
+        priority: smsSendJobsTable.priority,
+        source: smsSendJobsTable.source,
+        retryCount: smsSendJobsTable.retryCount,
+        createdAt: smsSendJobsTable.createdAt,
+        sentAt: smsSendJobsTable.sentAt,
+        errorMessage: smsSendJobsTable.errorMessage,
+      })
+      .from(smsSendJobsTable)
+      .where(eq(smsSendJobsTable.source, "dashboard_test"))
+      .orderBy(desc(smsSendJobsTable.createdAt))
+      .limit(30);
+
+    const devices = getConnectedDevices();
+
+    res.json({ jobs, devices, connected: devices.length });
   },
 );
 
