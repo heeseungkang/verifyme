@@ -2,7 +2,7 @@
 <accessibility-service
     xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/accessibility_description"
-    android:packageNames="com.samsung.android.messaging,com.google.android.apps.messaging"
+    android:packageNames="com.samsung.android.chat,com.samsung.android.messaging,com.google.android.apps.messaging"
     android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
     android:accessibilityFlags="flagRetrieveInteractiveWindows|flagReportViewIds"
     android:canRetrieveWindowContent="true"
