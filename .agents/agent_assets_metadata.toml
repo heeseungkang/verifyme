@@ -23,3 +23,9 @@ id = "AKGsgLNUargW_Us2OWJBY"
 uri = "file://rcs-sender.zip"
 type = "unspecified"
 title = "RCS Sender APK 소스 (rcs-sender.zip)"
+
+[[outputs]]
+id = "P7Ksv9MU01le00BKWr3_H"
+uri = "file://rcs-sender-apk.zip"
+type = "unspecified"
+title = "RCS Sender APK 다운로드 (rcs-sender-apk.zip, 5.3MB)"

@@ -1,0 +1,19 @@
+{
+    "logs": [
+        {
+            "outputFile": "kr.verifyme.rcssender.app-mergeDebugResources-41:/values-w600dp-land-v13/values-w600dp-land-v13.xml",
+            "map": [
+                {
+                    "source": "/home/runner/.gradle/caches/transforms-4/3286b72a4c1c7e38731852b58a6e1806/transformed/material-1.12.0/res/values-w600dp-land-v13/values-w600dp-land-v13.xml",
+                    "from": {
+                        "startLines": "2",
+                        "startColumns": "4",
+                        "startOffsets": "55",
+                        "endColumns": "54",
+                        "endOffsets": "105"
+                    }
+                }
+            ]
+        }
+    ]
+}
