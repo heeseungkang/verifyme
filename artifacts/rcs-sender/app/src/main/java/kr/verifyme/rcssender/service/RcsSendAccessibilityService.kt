@@ -229,12 +229,14 @@ class RcsSendAccessibilityService : AccessibilityService() {
         }
 
         val btn = findSendButton(root, pkg)
-        root.recycle()
+        // isEnabled를 root.recycle() 전에 확인 — recycle 후에는 자식 노드 속성이 무효화됨
+        val btnReady = btn != null && btn.isEnabled
 
-        if (btn != null && btn.isEnabled) {
-            btn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (btnReady) {
+            btn!!.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             Log.i(TAG, "Send button clicked (attempt=$attempt) job=${pending?.jobId} pkg=$pkg")
             state = State.SENT
+            root.recycle()
 
             // sendType 감지 — 신선한 root로
             val freshRoot = rootInActiveWindow
@@ -246,7 +248,8 @@ class RcsSendAccessibilityService : AccessibilityService() {
 
             handler.postDelayed({ finalize("submitted", sendType, null) }, 1_500L)
         } else {
-            Log.d(TAG, "Send btn not ready (attempt=$attempt found=${btn != null} enabled=${btn?.isEnabled}) pkg=$pkg")
+            Log.d(TAG, "Send btn not ready (attempt=$attempt found=${btn != null}) pkg=$pkg")
+            root.recycle()
             handler.postDelayed({ scheduleClickSend(attempt + 1) }, SEND_RETRY_INTERVAL)
         }
     }
