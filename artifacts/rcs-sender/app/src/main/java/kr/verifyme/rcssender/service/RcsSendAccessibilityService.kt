@@ -229,8 +229,8 @@ class RcsSendAccessibilityService : AccessibilityService() {
         }
 
         val btn = findSendButton(root, pkg)
-        // isEnabled를 root.recycle() 전에 확인 — recycle 후에는 자식 노드 속성이 무효화됨
-        val btnReady = btn != null && btn.isEnabled
+        // isEnabled/isClickable을 root.recycle() 전에 확인 — recycle 후에는 자식 노드 속성이 무효화됨
+        val btnReady = btn != null && btn.isEnabled && btn.isClickable
 
         if (btnReady) {
             btn!!.performAction(AccessibilityNodeInfo.ACTION_CLICK)
@@ -298,8 +298,9 @@ class RcsSendAccessibilityService : AccessibilityService() {
     private fun findSendButton(root: AccessibilityNodeInfo, pkg: String): AccessibilityNodeInfo? {
         val candidates = buildList {
             // One UI 4~8 삼성 메시지 전송 버튼 ID 후보
-            add("$PKG_SAMSUNG:id/send_button_icon")
+            // send_button(clickable=true)을 send_button_icon(clickable=false)보다 앞에 배치
             add("$PKG_SAMSUNG:id/send_button")
+            add("$PKG_SAMSUNG:id/send_button_icon")
             add("$PKG_SAMSUNG:id/button_send")
             add("$PKG_SAMSUNG:id/action_send")
             add("$PKG_SAMSUNG:id/action_send_message")
@@ -324,7 +325,7 @@ class RcsSendAccessibilityService : AccessibilityService() {
                 ?.firstOrNull { node ->
                     val desc = node.contentDescription?.toString() ?: ""
                     val isVoice = desc.contains("음성") || desc.contains("voice", ignoreCase = true)
-                    node.isEnabled && !isVoice
+                    node.isEnabled && node.isClickable && !isVoice
                 }
                 ?.let { return it }
         }
