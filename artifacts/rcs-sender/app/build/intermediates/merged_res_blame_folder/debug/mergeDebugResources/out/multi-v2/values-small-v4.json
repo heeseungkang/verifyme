@@ -4,7 +4,7 @@
             "outputFile": "kr.verifyme.rcssender.app-mergeDebugResources-41:/values-small-v4/values-small-v4.xml",
             "map": [
                 {
-                    "source": "/home/runner/.gradle/caches/transforms-4/3286b72a4c1c7e38731852b58a6e1806/transformed/material-1.12.0/res/values-small-v4/values-small-v4.xml",
+                    "source": "/home/runner/.gradle/caches/transforms-4/014f88b0ac1aa6a82347b8a45045c035/transformed/material-1.12.0/res/values-small-v4/values-small-v4.xml",
                     "from": {
                         "startLines": "2,3,4,5",
                         "startColumns": "4,4,4,4",
