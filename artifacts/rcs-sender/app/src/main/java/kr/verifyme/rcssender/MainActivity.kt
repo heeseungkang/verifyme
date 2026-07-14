@@ -3,7 +3,9 @@ package kr.verifyme.rcssender
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
+import android.util.Log
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
@@ -42,6 +44,9 @@ class MainActivity : AppCompatActivity() {
         btnA11y         = findViewById(R.id.btnEnableA11y)
         btnHistory      = findViewById(R.id.btnHistory)
         btnIgnoreBattery = findViewById(R.id.btnIgnoreBattery)
+
+        // 첫 실행 시 배터리 최적화 제외 다이얼로그 자동 표시
+        requestBatteryOptimizationExemption()
 
         btnSettings.setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
@@ -85,6 +90,29 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         val deviceId = DeviceAuth.getDeviceId(this)
         tvDeviceId.text = if (deviceId.isNotBlank()) deviceId else "(미설정)"
+    }
+
+    /**
+     * 배터리 최적화 제외 요청.
+     * 아직 제외되지 않은 경우 시스템 다이얼로그를 즉시 표시한다.
+     * One UI 8.5 / Android 16에서 삼성의 공격적인 백그라운드 앱 종료를 방지하기 위해 필수.
+     */
+    private fun requestBatteryOptimizationExemption() {
+        val pm = getSystemService(PowerManager::class.java)
+        if (pm.isIgnoringBatteryOptimizations(packageName)) {
+            Log.i("MainActivity", "Battery optimization already exempted")
+            return
+        }
+        try {
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+            )
+            Log.i("MainActivity", "Requested battery optimization exemption")
+        } catch (e: Exception) {
+            Log.w("MainActivity", "Cannot request battery opt exemption: ${e.message}")
+        }
     }
 
     private suspend fun updateUi(db: AppDatabase, sdf: SimpleDateFormat) {

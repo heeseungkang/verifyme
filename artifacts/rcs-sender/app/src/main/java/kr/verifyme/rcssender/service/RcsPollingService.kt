@@ -11,6 +11,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.*
 import kr.verifyme.rcssender.MainActivity
 import kr.verifyme.rcssender.R
+import kr.verifyme.rcssender.WakeScreenActivity
 import kr.verifyme.rcssender.data.AppDatabase
 import kr.verifyme.rcssender.data.SendJobEntity
 import kr.verifyme.rcssender.network.ApiClient
@@ -151,7 +152,7 @@ class RcsPollingService : LifecycleService() {
     }
 
     private suspend fun doPoll() {
-        if (isSending.get()) return  // 발송 중이면 skip
+        if (isSending.get()) return
         try {
             val job = apiClient.pollJob() ?: return
             Log.i(TAG, "Poll: got job ${job.job_id}")
@@ -170,7 +171,6 @@ class RcsPollingService : LifecycleService() {
             return
         }
 
-        // 로컬 DB에 저장
         db.sendJobDao().insert(
             SendJobEntity(
                 jobId = job.job_id,
@@ -190,14 +190,19 @@ class RcsPollingService : LifecycleService() {
             return
         }
 
-        // 화면 켜기 (잠금 화면 허용 포함)
-        wakeScreen()
+        // 화면 켜기 — Android 16 대응 (FULL_WAKE_LOCK 제거)
+        val screenWasOff = wakeScreen()
+        if (screenWasOff) {
+            // WakeScreenActivity가 표시될 시간을 준 뒤 Samsung Messages 실행
+            delay(400L)
+        }
 
         val sent = a11y.sendMessage(
             RcsSendAccessibilityService.SendRequest(
                 jobId = job.job_id,
                 phone = job.recipient,
                 message = job.message,
+                screenWasOff = screenWasOff,
             ) { status, sendType ->
                 lifecycleScope.launch {
                     reportResult(job, status, sendType, null)
@@ -210,12 +215,12 @@ class RcsPollingService : LifecycleService() {
         if (!sent) {
             reportResult(job, "failed", null, "AccessibilityService가 사용 중입니다")
             isSending.set(false)
+            WakeScreenActivity.finishWake()
         }
     }
 
     private suspend fun reportResult(job: SendJob, status: String, sendType: String?, error: String?) {
         val isSuccess = status in listOf("sent", "submitted", "confirmed")
-        // 로컬 DB 업데이트
         db.sendJobDao().updateStatus(
             jobId = job.job_id,
             status = status,
@@ -223,7 +228,6 @@ class RcsPollingService : LifecycleService() {
             errorMessage = error,
             sentAt = if (isSuccess) Date() else null,
         )
-        // 서버 보고
         try {
             apiClient.reportResult(
                 jobId = job.job_id,
@@ -236,16 +240,37 @@ class RcsPollingService : LifecycleService() {
         }
     }
 
-    private fun wakeScreen() {
+    /**
+     * 화면 꺼짐 시 화면을 켠다.
+     *
+     * Android 16(API 36) 대응:
+     *   FULL_WAKE_LOCK은 API 26+에서 deprecated되어 백그라운드 앱에서 화면을 켜지 못함.
+     *   대신 WakeScreenActivity를 시작: setShowWhenLocked + setTurnScreenOn (API 27+).
+     *   CPU 유지는 PARTIAL_WAKE_LOCK (deprecated 아님) 사용.
+     *
+     * @return 화면이 꺼져 있었으면 true, 이미 켜져 있었으면 false
+     */
+    private fun wakeScreen(): Boolean {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        if (!pm.isInteractive) {
-            @Suppress("DEPRECATION")
-            val wl = pm.newWakeLock(
-                PowerManager.FULL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
-                "rcssender::WakeLock"
+        if (pm.isInteractive) return false  // 이미 화면 켜져 있음
+
+        // CPU 유지 (PARTIAL_WAKE_LOCK — deprecated 아님)
+        val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "rcssender::CpuWakeLock")
+        wl.acquire(30_000L)
+
+        // 화면 켜기: 투명 Activity 방식 (Android 8.1+ 공식 권장)
+        try {
+            startActivity(
+                Intent(this, WakeScreenActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
             )
-            wl.acquire(10_000L)
+            Log.i(TAG, "WakeScreenActivity launched to turn on screen")
+        } catch (e: Exception) {
+            Log.w(TAG, "WakeScreenActivity launch failed: ${e.message}")
         }
+
+        return true
     }
 
     private fun maskPhone(phone: String) =

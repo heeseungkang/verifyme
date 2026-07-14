@@ -35,6 +35,16 @@
         <!-- 발송 이력 화면 -->
         <activity android:name=".HistoryActivity" android:exported="false" />
 
+        <!-- 화면 꺼짐 시 화면 켜기용 투명 액티비티 (FULL_WAKE_LOCK 대체, Android 8.1+) -->
+        <activity
+            android:name=".WakeScreenActivity"
+            android:exported="false"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@style/Theme.Transparent"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance" />
+
         <!-- 발송 포그라운드 서비스 (poll + WebSocket) -->
         <service
             android:name=".service.RcsPollingService"
