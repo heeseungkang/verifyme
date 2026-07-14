@@ -9,20 +9,9 @@ import android.os.Looper
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Toast
 import kr.verifyme.rcssender.WakeScreenActivity
 
-/**
- * Samsung Messages(삼성 메시지) 자동화 — Intent로 작성 화면을 연 후
- * AccessibilityService로 입력창 채우기 → 전송 버튼 클릭.
- *
- * 핵심 수정 (One UI 8.5 / Android 16):
- *   - textSetDone 플래그 도입: Samsung 커스텀 EditText는 ACTION_SET_TEXT 후에도
- *     field.text가 ""를 반환하는 경우가 있어 "텍스트 미설정" 판단이 계속 반복됨.
- *     → 플래그로 "한 번 설정함"을 기록해 전송 버튼 단계로 진입.
- *   - scheduleClickSend(): 텍스트 설정 후 Samsung Messages UI 업데이트를 기다리며
- *     500ms 간격으로 최대 15회(7.5초) 전송 버튼을 재시도.
- *   - wakeScreen 완료 후 HOME 복귀: 화면이 꺼진 상태에서 발송 시 완료 후 홈으로.
- */
 class RcsSendAccessibilityService : AccessibilityService() {
 
     companion object {
@@ -37,10 +26,10 @@ class RcsSendAccessibilityService : AccessibilityService() {
         @Volatile var instance: RcsSendAccessibilityService? = null
             private set
 
-        private const val SEND_TIMEOUT_MS   = 25_000L
-        private const val COMPOSE_WAIT_MS   =  1_500L
-        private const val SEND_RETRY_INTERVAL = 500L
-        private const val SEND_MAX_ATTEMPTS   = 15
+        private const val SEND_TIMEOUT_MS    = 25_000L
+        private const val COMPOSE_WAIT_MS    =  1_500L
+        private const val SEND_RETRY_INTERVAL =  500L
+        private const val SEND_MAX_ATTEMPTS   =   15
     }
 
     data class SendRequest(
@@ -56,11 +45,20 @@ class RcsSendAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var timeoutRunnable: Runnable? = null
     private var lastPkg: String? = null
-
-    /** ACTION_SET_TEXT를 한 번 수행했음을 기록 — field.text 반환값과 무관 */
     private var textSetDone = false
 
     enum class State { IDLE, WAITING_COMPOSE, COMPOSING, SENT }
+
+    // ────────────────────────────────────────────────────────────────
+    // 디버그 Toast — 각 단계 진행 상황을 화면에 표시
+    // ────────────────────────────────────────────────────────────────
+
+    private fun toast(msg: String) {
+        Log.i(TAG, "[TOAST] $msg")
+        handler.post {
+            Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     // ────────────────────────────────────────────────────────────────
     // 공개 API
@@ -81,16 +79,19 @@ class RcsSendAccessibilityService : AccessibilityService() {
     fun sendMessage(req: SendRequest): Boolean {
         if (state != State.IDLE) {
             Log.w(TAG, "Busy — ignoring job ${req.jobId}")
+            toast("⚠️ 이전 발송 진행 중 — 무시됨")
             return false
         }
         pending = req
         state = State.WAITING_COMPOSE
         textSetDone = false
+        toast("📨 1단계: 메시지 앱 열기 (${req.phone})")
         openMessagingApp(req.phone, req.message)
 
         timeoutRunnable = Runnable {
             if (state != State.IDLE && state != State.SENT) {
                 Log.w(TAG, "Send timeout: job=${req.jobId}, pkg=$lastPkg")
+                toast("❌ 타임아웃 — 전송 버튼 탐색 실패")
                 finalize("failed", null, "Timeout — 전송 버튼 탐색 실패 (pkg=$lastPkg)")
             }
         }.also { handler.postDelayed(it, SEND_TIMEOUT_MS) }
@@ -114,6 +115,7 @@ class RcsSendAccessibilityService : AccessibilityService() {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 })
                 Log.i(TAG, "Opened $pkg for $cleanPhone")
+                toast("📱 앱 실행: $pkg")
                 return
             } catch (e: Exception) {
                 Log.w(TAG, "$pkg not available: ${e.message}")
@@ -127,8 +129,10 @@ class RcsSendAccessibilityService : AccessibilityService() {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             })
             Log.i(TAG, "Opened default messaging app for $cleanPhone")
+            toast("📱 기본 메시지 앱 실행")
         } catch (e: Exception) {
             Log.e(TAG, "No messaging app available: ${e.message}")
+            toast("❌ 메시지 앱 없음: ${e.message}")
             finalize("failed", null, "메시지 앱 실행 불가: ${e.message}")
         }
     }
@@ -149,6 +153,7 @@ class RcsSendAccessibilityService : AccessibilityService() {
             State.WAITING_COMPOSE -> {
                 if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                     state = State.COMPOSING
+                    toast("🪟 2단계: 작성 화면 감지 — ${COMPOSE_WAIT_MS}ms 후 텍스트 입력")
                     handler.postDelayed({
                         val r = rootInActiveWindow ?: return@postDelayed
                         trySetText(r, pkg)
@@ -157,7 +162,6 @@ class RcsSendAccessibilityService : AccessibilityService() {
                 }
             }
             State.COMPOSING -> {
-                // 텍스트가 아직 안 설정됐을 때만 이벤트마다 재시도
                 if (!textSetDone &&
                     (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
                      event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)) {
@@ -180,6 +184,7 @@ class RcsSendAccessibilityService : AccessibilityService() {
         val field = findMessageInput(root, pkg)
         if (field == null) {
             Log.d(TAG, "Input field not found yet (pkg=$pkg)")
+            toast("🔍 입력창 탐색 중... (pkg=$pkg)")
             return
         }
 
@@ -193,11 +198,9 @@ class RcsSendAccessibilityService : AccessibilityService() {
             },
         )
         textSetDone = true
-        Log.i(TAG, "Text set for job=${req.jobId} pkg=$pkg — scheduling send button retry loop")
+        Log.i(TAG, "Text set for job=${req.jobId} pkg=$pkg")
+        toast("✏️ 3단계: 텍스트 입력 완료 — 버튼 탐색 시작")
 
-        // Phase 2: 전송 버튼 클릭 재시도 루프 시작
-        // ACTION_SET_TEXT 후 Samsung Messages UI 업데이트(버튼 활성화)까지 지연이 있으므로
-        // 500ms 간격으로 최대 15회 재시도
         handler.postDelayed({ scheduleClickSend(0) }, 300L)
     }
 
@@ -209,7 +212,8 @@ class RcsSendAccessibilityService : AccessibilityService() {
         if (state != State.COMPOSING || pending == null) return
 
         if (attempt >= SEND_MAX_ATTEMPTS) {
-            Log.w(TAG, "Send button not found after $SEND_MAX_ATTEMPTS attempts — failing")
+            Log.w(TAG, "Send button not found after $SEND_MAX_ATTEMPTS attempts")
+            toast("❌ 전송 버튼 탐색 실패 (${SEND_MAX_ATTEMPTS}회 시도)")
             finalize("failed", null, "전송 버튼 탐색 실패 (${SEND_MAX_ATTEMPTS}회 시도, pkg=$lastPkg)")
             return
         }
@@ -230,15 +234,22 @@ class RcsSendAccessibilityService : AccessibilityService() {
 
         val btn = findSendButton(root, pkg)
         // isEnabled/isClickable을 root.recycle() 전에 확인 — recycle 후에는 자식 노드 속성이 무효화됨
-        val btnReady = btn != null && btn.isEnabled && btn.isClickable
+        val btnEnabled   = btn?.isEnabled   == true
+        val btnClickable = btn?.isClickable == true
+        val btnReady     = btn != null && btnEnabled && btnClickable
+
+        // 3회마다 Toast로 현재 상태 표시
+        if (attempt % 3 == 0) {
+            toast("🔍 4단계: 버튼 탐색 (${attempt + 1}/${SEND_MAX_ATTEMPTS}) found=${btn != null} enabled=$btnEnabled clickable=$btnClickable")
+        }
 
         if (btnReady) {
             btn!!.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             Log.i(TAG, "Send button clicked (attempt=$attempt) job=${pending?.jobId} pkg=$pkg")
+            toast("🖱️ 5단계: 전송 버튼 클릭! (${attempt + 1}번째 시도)")
             state = State.SENT
             root.recycle()
 
-            // sendType 감지 — 신선한 root로
             val freshRoot = rootInActiveWindow
             val sendType = if (freshRoot != null) {
                 detectSendType(freshRoot, pkg).also { freshRoot.recycle() }
@@ -248,7 +259,7 @@ class RcsSendAccessibilityService : AccessibilityService() {
 
             handler.postDelayed({ finalize("submitted", sendType, null) }, 1_500L)
         } else {
-            Log.d(TAG, "Send btn not ready (attempt=$attempt found=${btn != null}) pkg=$pkg")
+            Log.d(TAG, "Send btn not ready (attempt=$attempt found=${btn != null} enabled=$btnEnabled clickable=$btnClickable) pkg=$pkg")
             root.recycle()
             handler.postDelayed({ scheduleClickSend(attempt + 1) }, SEND_RETRY_INTERVAL)
         }
@@ -287,17 +298,11 @@ class RcsSendAccessibilityService : AccessibilityService() {
     }
 
     // ────────────────────────────────────────────────────────────────
-    // 전송 버튼 탐색 (One UI 8.5 / Android 16 대응 ID 추가)
-    //
-    // 탐색 전략:
-    //   1. 알려진 ID 목록 순서대로 시도
-    //   2. content-desc "전송"/"보내기"/"Send" 텍스트 매칭
-    //   3. 재귀 content-desc 부분 매칭 (음성 메시지 제외)
+    // 전송 버튼 탐색
     // ────────────────────────────────────────────────────────────────
 
     private fun findSendButton(root: AccessibilityNodeInfo, pkg: String): AccessibilityNodeInfo? {
         val candidates = buildList {
-            // One UI 4~8 삼성 메시지 전송 버튼 ID 후보
             // send_button(clickable=true)을 send_button_icon(clickable=false)보다 앞에 배치
             add("$PKG_SAMSUNG:id/send_button")
             add("$PKG_SAMSUNG:id/send_button_icon")
@@ -307,16 +312,13 @@ class RcsSendAccessibilityService : AccessibilityService() {
             add("$PKG_SAMSUNG:id/compose_send_button")
             add("$PKG_SAMSUNG:id/editor_send_button")
             add("$PKG_SAMSUNG:id/chat_send_button")
-            // record_button1 — 텍스트 입력 시 전송 버튼으로 전환되는 뷰
             add("$PKG_SAMSUNG:id/record_button1")
-            // 구형 Chat+ 단독 앱
             add("$PKG_CHAT_PLUS:id/chatSendButton")
             add("$PKG_CHAT_PLUS:id/send_button")
             add("$PKG_CHAT_PLUS:id/sendButton")
             add("$PKG_CHAT_PLUS:id/btn_send")
             add("$PKG_CHAT_PLUS:id/chatMessageSendButton")
             add("$PKG_CHAT_PLUS:id/input_send")
-            // 구글 메시지
             add("$PKG_GOOGLE:id/send_message_button")
         }
 
@@ -403,14 +405,16 @@ class RcsSendAccessibilityService : AccessibilityService() {
 
     private fun finalize(status: String, sendType: String?, error: String?) {
         timeoutRunnable?.let { handler.removeCallbacks(it) }
-        handler.removeCallbacksAndMessages("sendRetry")  // 진행 중인 재시도 취소
+        handler.removeCallbacksAndMessages("sendRetry")
         val req = pending
         pending = null
         state = State.IDLE
         lastPkg = null
         textSetDone = false
 
-        // 화면이 꺼진 상태에서 실행된 경우 홈으로 복귀
+        val resultMsg = if (status == "submitted") "✅ 발송 완료! ($sendType)" else "❌ 실패: $error"
+        toast(resultMsg)
+
         if (req?.screenWasOff == true) {
             handler.postDelayed({
                 try { performGlobalAction(GLOBAL_ACTION_HOME) } catch (_: Exception) {}
@@ -426,6 +430,7 @@ class RcsSendAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         Log.w(TAG, "AccessibilityService interrupted")
+        toast("⚠️ 접근성 서비스 인터럽트")
         finalize("failed", null, "접근성 서비스 인터럽트")
     }
 }
