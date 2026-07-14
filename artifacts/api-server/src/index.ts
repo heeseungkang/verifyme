@@ -9,6 +9,7 @@ import { restoreProfileFromStorage } from "./lib/profile-storage";
 import { getProfileDir } from "./lib/id-card-automation";
 import { startVncServer } from "./lib/vnc-server";
 import { initSshTunnel, isSshConfigured } from "./lib/ssh-tunnel";
+import { startSmsDeviceWs } from "./lib/sms-device-ws";
 
 const rawPort = process.env["PORT"];
 
@@ -34,6 +35,7 @@ const server = app.listen(port, (err) => {
   startSessionCleanupScheduler();
   startSmsProbeScheduler();
   startIpWatcherScheduler();
+  startSmsDeviceWs(server);
 
   // VNC 서버 시작 (x11vnc + WebSocket 프록시) — 개발 환경에서만 활성
   if (process.env.NODE_ENV !== "production") {

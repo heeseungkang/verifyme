@@ -1,6 +1,6 @@
 import { AdminLayout } from "@/components/layout";
 import { useState, useEffect, useCallback } from "react";
-import { Copy, Check, Download, Terminal, Smartphone, Wifi, Shield, Plus, Trash2, KeyRound, Activity, AlertTriangle, CheckCircle2, RefreshCw, TrendingUp, Server, Loader2 } from "lucide-react";
+import { Copy, Check, Download, Terminal, Smartphone, Wifi, Shield, Plus, Trash2, KeyRound, Activity, AlertTriangle, CheckCircle2, RefreshCw, TrendingUp, Server, Loader2, Send, BarChart3 } from "lucide-react";
 import { api, type SmsDevice, type SmsDeviceCreated, type SmsProbeStatus, type SmsProbeResult, type ServerInfo } from "@/lib/api";
 
 const PROD_WEBHOOK_URL = "https://api.verify.me.kr/api/v1/sms/webhook";
@@ -99,6 +99,238 @@ function formatDurationMs(ms: number): string {
   const days = Math.floor(hours / 24);
   const remHours = hours % 24;
   return remHours > 0 ? `${days}일 ${remHours}시간` : `${days}일`;
+}
+
+// ---------------------------------------------------------------------------
+// RCS 발송 큐 패널
+// ---------------------------------------------------------------------------
+type DailyCount = { date: string; total: number; sent: number; failed: number; pending: number; by_status: Record<string, number> };
+type SendJob = { id: string; recipient: string; status: string; sendType: string | null; priority: string; source: string | null; retryCount: number; createdAt: string; sentAt: string | null; errorMessage: string | null; requestId: string | null };
+type WsDevice = { deviceId: string; label: string; connectedAt: string; lastPongAt: string };
+
+function statusBadge(s: string) {
+  const map: Record<string, string> = {
+    sent: "bg-green-500/10 text-green-600",
+    confirmed: "bg-green-500/10 text-green-600",
+    submitted: "bg-blue-500/10 text-blue-600",
+    failed: "bg-red-500/10 text-red-600",
+    claimed: "bg-amber-500/10 text-amber-600",
+    queued: "bg-muted text-muted-foreground",
+    pushed: "bg-purple-500/10 text-purple-600",
+    sending: "bg-amber-500/10 text-amber-600",
+  };
+  return <span className={`text-[10px] rounded px-1.5 py-0.5 font-medium ${map[s] ?? "bg-muted text-muted-foreground"}`}>{s}</span>;
+}
+
+function SmsSendQueuePanel() {
+  const [daily, setDaily] = useState<DailyCount | null>(null);
+  const [jobs, setJobs] = useState<SendJob[] | null>(null);
+  const [wsDevices, setWsDevices] = useState<WsDevice[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [sendResult, setSendResult] = useState<string | null>(null);
+  const [form, setForm] = useState({ recipient: "", message: "", priority: "normal" });
+  const [statusFilter, setStatusFilter] = useState("");
+  const [showSendForm, setShowSendForm] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [d, j, w] = await Promise.all([
+        api.smsSendDailyCount().catch(() => null),
+        api.smsSendJobs(statusFilter || undefined, 30).catch(() => null),
+        api.smsWsDevices().catch(() => null),
+      ]);
+      if (d) setDaily(d);
+      if (j) setJobs(j.jobs);
+      if (w) setWsDevices(w.devices);
+    } finally {
+      setLoading(false);
+    }
+  }, [statusFilter]);
+
+  useEffect(() => {
+    void load();
+    const t = setInterval(() => { void load(); }, 15_000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  const queueJob = async () => {
+    if (!form.recipient.trim() || !form.message.trim()) return;
+    setSending(true);
+    setSendResult(null);
+    try {
+      const r = await api.smsSendQueue({ recipient: form.recipient.trim(), message: form.message.trim(), priority: form.priority });
+      setSendResult(`✅ ${r.status} — Job ID: ${r.job_id.slice(0, 8)}…`);
+      setForm({ recipient: "", message: "", priority: "normal" });
+      void load();
+    } catch (e) {
+      setSendResult(`❌ ${e instanceof Error ? e.message : "실패"}`);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div className="rounded-lg border p-5 space-y-5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 font-medium">
+          <Send className="h-4 w-4 text-primary" />
+          RCS 발송 큐
+        </div>
+        <button
+          onClick={() => { void load(); }}
+          disabled={loading}
+          className="p-1.5 rounded-md hover:bg-muted text-muted-foreground disabled:opacity-40 transition-colors"
+          title="새로고침"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+        </button>
+      </div>
+
+      {/* 오늘 발송 통계 */}
+      {daily && (
+        <div className="grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-4 rounded-md border bg-muted/30 px-4 py-3">
+          <div>
+            <p className="text-[11px] text-muted-foreground mb-0.5">오늘 전체</p>
+            <p className="text-lg font-semibold tabular-nums">{daily.total}</p>
+          </div>
+          <div>
+            <p className="text-[11px] text-muted-foreground mb-0.5">발송 완료</p>
+            <p className="text-lg font-semibold tabular-nums text-green-600">{daily.sent}</p>
+          </div>
+          <div>
+            <p className="text-[11px] text-muted-foreground mb-0.5">실패</p>
+            <p className={`text-lg font-semibold tabular-nums ${daily.failed > 0 ? "text-red-600" : "text-muted-foreground"}`}>{daily.failed}</p>
+          </div>
+          <div>
+            <p className="text-[11px] text-muted-foreground mb-0.5">대기 중</p>
+            <p className={`text-lg font-semibold tabular-nums ${daily.pending > 0 ? "text-amber-600" : "text-muted-foreground"}`}>{daily.pending}</p>
+          </div>
+        </div>
+      )}
+
+      {/* WebSocket 연결 기기 */}
+      <div>
+        <p className="text-xs font-medium text-muted-foreground mb-2 flex items-center gap-1.5">
+          <Activity className="h-3.5 w-3.5" />
+          실시간 연결 기기 (WebSocket)
+        </p>
+        {wsDevices === null ? (
+          <p className="text-xs text-muted-foreground">로딩 중…</p>
+        ) : wsDevices.length === 0 ? (
+          <p className="text-xs text-muted-foreground">현재 연결된 발송 기기 없음</p>
+        ) : (
+          <ul className="space-y-1">
+            {wsDevices.map((d) => (
+              <li key={d.deviceId} className="flex items-center gap-2 text-xs rounded-md border px-2.5 py-1.5">
+                <span className="inline-block h-2 w-2 rounded-full bg-green-500 shrink-0" />
+                <span className="font-medium">{d.label}</span>
+                <span className="text-muted-foreground">({d.deviceId.slice(0, 8)}…)</span>
+                <span className="text-muted-foreground ml-auto">마지막 pong: {new Date(d.lastPongAt).toLocaleTimeString()}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {/* 발송 폼 */}
+      <div>
+        <button
+          onClick={() => setShowSendForm((v) => !v)}
+          className="text-xs font-medium text-primary hover:underline flex items-center gap-1"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          {showSendForm ? "발송 폼 닫기" : "발송 작업 등록 (테스트)"}
+        </button>
+        {showSendForm && (
+          <div className="mt-3 space-y-2 rounded-md border p-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div>
+                <label className="text-[11px] text-muted-foreground">수신번호</label>
+                <input
+                  className="block w-full mt-0.5 rounded-md border px-2 py-1 text-xs font-mono"
+                  placeholder="01012345678"
+                  value={form.recipient}
+                  onChange={(e) => setForm((f) => ({ ...f, recipient: e.target.value }))}
+                />
+              </div>
+              <div>
+                <label className="text-[11px] text-muted-foreground">우선순위</label>
+                <select
+                  className="block w-full mt-0.5 rounded-md border px-2 py-1 text-xs"
+                  value={form.priority}
+                  onChange={(e) => setForm((f) => ({ ...f, priority: e.target.value }))}
+                >
+                  <option value="high">high</option>
+                  <option value="normal">normal</option>
+                  <option value="low">low</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="text-[11px] text-muted-foreground">메시지</label>
+              <textarea
+                className="block w-full mt-0.5 rounded-md border px-2 py-1 text-xs"
+                rows={2}
+                placeholder="발송할 메시지 내용"
+                value={form.message}
+                onChange={(e) => setForm((f) => ({ ...f, message: e.target.value }))}
+              />
+            </div>
+            <button
+              onClick={() => { void queueJob(); }}
+              disabled={sending || !form.recipient || !form.message}
+              className="px-3 py-1.5 rounded-md bg-primary text-primary-foreground text-xs font-medium disabled:opacity-40 transition-opacity"
+            >
+              {sending ? "등록 중…" : "발송 큐에 추가"}
+            </button>
+            {sendResult && <p className="text-xs mt-1">{sendResult}</p>}
+          </div>
+        )}
+      </div>
+
+      {/* Job 목록 */}
+      <div>
+        <div className="flex items-center gap-2 mb-2">
+          <p className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
+            <BarChart3 className="h-3.5 w-3.5" />
+            최근 발송 작업
+          </p>
+          <select
+            className="ml-auto text-xs rounded-md border px-1.5 py-0.5"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+          >
+            <option value="">전체</option>
+            <option value="queued">queued</option>
+            <option value="sent">sent</option>
+            <option value="failed">failed</option>
+            <option value="claimed">claimed</option>
+          </select>
+        </div>
+        {jobs === null ? (
+          <p className="text-xs text-muted-foreground">로딩 중…</p>
+        ) : jobs.length === 0 ? (
+          <p className="text-xs text-muted-foreground">발송 작업 없음</p>
+        ) : (
+          <ul className="space-y-1.5">
+            {jobs.slice(0, 20).map((j) => (
+              <li key={j.id} className="flex items-center gap-2 text-xs rounded-md border px-2.5 py-1.5">
+                {statusBadge(j.status)}
+                <span className="font-mono text-muted-foreground shrink-0">{j.recipient.slice(0, 4)}****</span>
+                <span className="text-muted-foreground truncate">{j.errorMessage ?? j.requestId ?? "—"}</span>
+                <span className="ml-auto text-muted-foreground shrink-0 tabular-nums">
+                  {new Date(j.createdAt).toLocaleTimeString()}
+                </span>
+                {j.sendType && <span className="text-[10px] text-muted-foreground shrink-0">[{j.sendType}]</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function ProbeOutageSummary({ history }: { history: SmsProbeResult[] }) {
@@ -662,6 +894,9 @@ export default function SmsReceiverPage() {
 
         {/* 전달 경로 헬스체크 */}
         <ProbeStatusCard />
+
+        {/* RCS 발송 큐 */}
+        <SmsSendQueuePanel />
 
         {/* 다운로드 */}
         <div className="rounded-lg border p-5 space-y-4">

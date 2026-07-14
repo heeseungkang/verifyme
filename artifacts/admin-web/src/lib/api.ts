@@ -215,6 +215,27 @@ export const api = {
   smsProbeHistory: (limit = 50) =>
     apiFetch<SmsProbeResult[]>(`/api/admin/sms-probe/history?limit=${limit}`),
 
+  smsSendDailyCount: () =>
+    apiFetch<{ date: string; total: number; sent: number; failed: number; pending: number; by_status: Record<string, number> }>(
+      "/api/v1/admin/sms/daily-count",
+    ),
+
+  smsSendJobs: (status?: string, limit = 50) =>
+    apiFetch<{ jobs: Array<{ id: string; recipient: string; status: string; sendType: string | null; priority: string; source: string | null; retryCount: number; createdAt: string; sentAt: string | null; errorMessage: string | null; requestId: string | null }> }>(
+      `/api/v1/admin/sms/jobs?limit=${limit}${status ? `&status=${status}` : ""}`,
+    ),
+
+  smsWsDevices: () =>
+    apiFetch<{ connected: number; devices: Array<{ deviceId: string; label: string; connectedAt: string; lastPongAt: string }> }>(
+      "/api/v1/admin/sms/ws-devices",
+    ),
+
+  smsSendQueue: (params: { recipient: string; message: string; request_id?: string; priority?: string; device_id?: string }) =>
+    apiFetch<{ status: string; job_id: string }>(
+      "/api/v1/admin/sms/queue",
+      { method: "POST", body: JSON.stringify(params) },
+    ),
+
   emailForceVerify: (params: { from: string; to: string; bodyCode: string }) =>
     apiFetch<{ ok: boolean; sessionId?: string; phone?: string; carrier?: string; message: string; reason?: string }>(
       "/api/admin/email/force-verify",

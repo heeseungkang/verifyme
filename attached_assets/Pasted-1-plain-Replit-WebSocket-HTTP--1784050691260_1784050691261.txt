@@ -1,0 +1,290 @@
+1. 제안하신 방식의 기술적 분석
+plain
+[Replit 웹앱] ←→ [WebSocket/HTTP] ←→ [안드로이드 제어 앱]
+                                    ↓ AccessibilityService
+                              [삼성 메시지 / Google Messages]
+                                    ↓
+                              [RCS/SMS 발송]
+Intent.ACTION_SENDTO 방식
+kotlin
+val intent = Intent(Intent.ACTION_SENDTO).apply {
+    data = Uri.parse("smsto:01012345678")
+    putExtra("sms_body", "[VerifyMe] 인증번호는 381924입니다.")
+    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+}
+startActivity(intent)
+이 방식의 핵심 문제: smsto: URI는 SMS만 보장합니다. RCS(채팅+) 발송은 메시지 앱 내부에서 수신자의 RCS 지원 여부에 따라 자동 결정됩니다. 즉, 외부에서 "RCS로 보내라"고 강제할 수 없습니다.
+Table
+상황	결과
+수신자가 RCS 지원 + 인터넷 연결	→ 메시지 앱이 자동으로 RCS(채팅+)로 전송
+수신자가 RCS 미지원 또는 오프라인	→ SMS로 폴백
+발신자가 RCS 미가입 또는 WiFi만 연결	→ SMS로 전송 또는 실패
+중요: smsto:로 열면 메시지 앱이 알아서 RCS/SMS를 결정합니다. 이것이 오히려 장점입니다 — 별도의 RCS 로직 없이도 채팅+가 가능한 경우 자동으로 RCS가 됩니다.
+2. AccessibilityService 구현 상세
+2.1 서비스 선언 (AndroidManifest.xml)
+xml
+<service
+    android:name=".MessageAutomationService"
+    android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+    android:exported="true">
+    <intent-filter>
+        <action android:name="android.accessibilityservice.AccessibilityService"/>
+    </intent-filter>
+    <meta-data
+        android:name="android.accessibilityservice"
+        android:resource="@xml/accessibility_service_config"/>
+</service>
+2.2 접근성 서비스 설정 (res/xml/accessibility_service_config.xml)
+xml
+<accessibility-service
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/accessibility_description"
+    android:packageNames="com.samsung.android.messaging,com.google.android.apps.messaging,com.skt.prod.dialer"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityFlags="flagRetrieveInteractiveWindows|flagReportViewIds"
+    android:canRetrieveWindowContent="true"
+    android:notificationTimeout="100"/>
+2.3 핵심 서비스 코드
+kotlin
+class MessageAutomationService : AccessibilityService() {
+    
+    private val pendingMessages = mutableListOf<MessageRequest>()
+    private var currentState = AutomationState.IDLE
+    
+    enum class AutomationState {
+        IDLE, WAITING_FOR_COMPOSE, COMPOSING, SENDING, DONE
+    }
+    
+    override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        val rootNode = rootInActiveWindow ?: return
+        val packageName = event.packageName?.toString() ?: return
+        
+        // 삼성 메시지 또는 Google Messages 확인
+        if (!isTargetApp(packageName)) return
+        
+        when (currentState) {
+            AutomationState.WAITING_FOR_COMPOSE -> handleComposeScreen(rootNode)
+            AutomationState.COMPOSING -> handleMessageInput(rootNode)
+            else -> {}
+        }
+    }
+    
+    private fun isTargetApp(pkg: String): Boolean {
+        return pkg in setOf(
+            "com.samsung.android.messaging",  // 삼성 메시지
+            "com.google.android.apps.messaging", // Google Messages
+            "com.skt.prod.dialer"  // SKT 채팅+
+        )
+    }
+    
+    private fun handleComposeScreen(root: AccessibilityNodeInfo) {
+        // 1. 메시지 입력 필드 찾기
+        val messageField = findNodeById(root, "message_edit_text") 
+            ?: findNodeById(root, "compose_message_text")
+            ?: findNodeByClass(root, "android.widget.EditText")
+        
+        if (messageField != null) {
+            // 2. 메시지 입력
+            val message = pendingMessages.firstOrNull() ?: return
+            setText(messageField, message.body)
+            
+            // 3. 전송 버튼 찾아 클릭
+            val sendButton = findNodeById(root, "send_button")
+                ?: findNodeById(root, "button_send")
+                ?: findNodeByContentDesc(root, "Send")
+            
+            if (sendButton != null && sendButton.isEnabled) {
+                sendButton.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                currentState = AutomationState.SENDING
+            }
+        }
+    }
+    
+    private fun setText(node: AccessibilityNodeInfo, text: String) {
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+    
+    private fun findNodeById(root: AccessibilityNodeInfo, id: String): AccessibilityNodeInfo? {
+        val fullId = "${root.packageName}:id/$id"
+        return root.findAccessibilityNodeInfosByViewId(fullId)?.firstOrNull()
+    }
+    
+    override fun onInterrupt() {}
+    
+    // 외부에서 호출 (BroadcastReceiver 또는 Service Binder)
+    fun queueMessage(phone: String, body: String) {
+        pendingMessages.add(MessageRequest(phone, body))
+        openMessageApp(phone, body)
+        currentState = AutomationState.WAITING_FOR_COMPOSE
+    }
+    
+    data class MessageRequest(val phone: String, val body: String)
+}
+3. Replit ↔ 안드로이드 연동 구조
+3.1 전체 아키텍처
+plain
+┌─────────────────┐     WebSocket/HTTP      ┌─────────────────────┐
+│   Replit 서버   │ ←────────────────────→ │  안드로이드 브리지 앱  │
+│  (Flask/FastAPI)│                        │  (포그라운드 서비스)   │
+└─────────────────┘                        └─────────────────────┘
+        ↑                                          ↓
+   [웹 대시보드]                          AccessibilityService
+   메시지 발송 요청                              ↓
+                                        ┌─────────────────┐
+                                        │  삼성/구글 메시지 │
+                                        │   (자동화 대상)  │
+                                        └─────────────────┘
+3.2 Replit 서버 (Python)
+Python
+from flask import Flask, render_template, request, jsonify
+from flask_socketio import SocketIO, emit
+from flask_cors import CORS
+
+app = Flask(__name__)
+CORS(app)
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
+
+# 연결된 안드로이드 기기 목록
+connected_devices = {}
+
+@app.route('/')
+def dashboard():
+    return render_template('dashboard.html')
+
+@app.route('/api/send', methods=['POST'])
+def send_message():
+    data = request.json
+    phone = data.get('to')
+    body = data.get('body')
+    
+    # WebSocket으로 안드로이드에 전달
+    socketio.emit('send_rcs', {
+        'phone': phone,
+        'body': body,
+        'timestamp': datetime.now().isoformat()
+    }, broadcast=True)
+    
+    return jsonify({'status': 'queued', 'phone': phone})
+
+@socketio.on('connect')
+def handle_connect():
+    print(f"Device connected: {request.sid}")
+    connected_devices[request.sid] = {
+        'status': 'online',
+        'connected_at': datetime.now()
+    }
+
+@socketio.on('message_sent')
+def handle_confirmation(data):
+    print(f"Message confirmed: {data}")
+    # DB에 저장하거나 웹훅 전송
+
+if __name__ == '__main__':
+    socketio.run(app, host='0.0.0.0', port=8080)
+3.3 안드로이드 브리지 앱 - WebSocket 클라이언트
+kotlin
+class BridgeWebSocketClient(private val context: Context) {
+    
+    private val client = OkHttpClient()
+    private var webSocket: WebSocket? = null
+    private val replitUrl = "wss://your-project.your-username.repl.co/ws"
+    
+    fun connect() {
+        val request = Request.Builder().url(replitUrl).build()
+        webSocket = client.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(ws: WebSocket, response: Response) {
+                Log.d("Bridge", "Connected to Replit")
+                // 기기 정보 전송
+                ws.send(JsonObject().apply {
+                    addProperty("type", "device_info")
+                    addProperty("model", Build.MODEL)
+                    addProperty("manufacturer", Build.MANUFACTURER)
+                    addProperty("android_version", Build.VERSION.RELEASE)
+                }.toString())
+            }
+            
+            override fun onMessage(ws: WebSocket, text: String) {
+                val json = JsonParser.parseString(text).asJsonObject
+                when (json.get("event").asString) {
+                    "send_rcs" -> {
+                        val phone = json.get("phone").asString
+                        val body = json.get("body").asString
+                        // AccessibilityService로 전달
+                        MessageAutomationService.getInstance()?.queueMessage(phone, body)
+                    }
+                }
+            }
+            
+            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                Log.e("Bridge", "Connection failed: ${t.message}")
+                // 5초 후 재연결
+                Handler(Looper.getMainLooper()).postDelayed({ connect() }, 5000)
+            }
+        })
+    }
+}
+4. 핵심 문제점과 해결책
+문제 1: 화면이 꺼진 상태 (Doze Mode)
+Table
+문제	해결책
+안드로이드 8+ Doze Mode	FOREGROUND_SERVICE 권한 + 지속적 알림
+배터리 최적화	Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+화면 OFF 상태	WakeLock + KeyguardManager로 화면 켜기
+kotlin
+// 포그라운드 서비스 + 화면 켜기
+class BridgeService : Service() {
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 1. 포그라운드 알림 생성
+        val notification = createNotification()
+        startForeground(1, notification)
+        
+        // 2. WebSocket 연결
+        BridgeWebSocketClient(this).connect()
+        
+        // 3. 화면 켜기 (발송 시)
+        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val wakeLock = powerManager.newWakeLock(
+            PowerManager.FULL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+            "ChatPlusBridge::WakeLock"
+        )
+        
+        return START_STICKY
+    }
+}
+문제 2: 메시지 앱 UI 변경 (가장 치명적)
+Table
+상황	대응
+삼성 One UI 업데이트	View ID가 변경됨
+Google Messages 업데이트	UI 구조 변경
+다크모드/폰트 크기	요소 탐색 실패
+해결책:
+ContentDescription 기반 탐색 (View ID보다 안정적)
+계층 구조 기반 탐색 (상대적 위치)
+OCR 기반 폴백 (ML Kit Text Recognition)
+kotlin
+// 더 안정적인 탐색 방식
+private fun findSendButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    // 1. ContentDescription으로 시도
+    val byDesc = findNodeByContentDesc(root, "Send message")
+    if (byDesc != null) return byDesc
+    
+    // 2. 클래스 + 텍스트가 없는 버튼 (이모지/첨부 없는 상태)
+    val buttons = root.findAccessibilityNodeInfosByText("")
+    return buttons.find { it.className == "android.widget.ImageButton" && it.isEnabled }
+}
+문제 3: RCS/SMS 구분 불가
+plain
+smsto: URI로 열면 → 메시지 앱이 자동 결정 → 외부에서 확인 불가
+해결책: 발송 후 메시지 앱의 전송 상태 UI를 AccessibilityService로 읽기
+kotlin
+// 전송 상태 확인 (삼성 메시지 기준)
+private fun checkDeliveryStatus(root: AccessibilityNodeInfo): String {
+    // "전송됨", "읽음", "RCS" 등의 텍스트 탐색
+    val statusNodes = root.findAccessibilityNodeInfosByViewId(
+        "${root.packageName}:id/message_status"
+    )
+    return statusNodes.firstOrNull()?.text?.toString() ?: "unknown"
+}

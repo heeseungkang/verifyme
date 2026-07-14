@@ -126,6 +126,7 @@
 | `password_reset_tokens` | 비밀번호 재설정 토큰 해시 (tokenHash, expiresAt, usedAt) |
 | `sms_devices` | 기기별 SMS 수신기 자격증명 (label, secret, lastSeenAt, lastUsedAt, revokedAt) |
 | `sms_probe_results` | SMS webhook 헬스체크 결과 (ok, detail, latencyMs, checkedAt) |
+| `sms_send_jobs` | RCS/SMS 발송 큐 (recipient, message, requestId idempotency, status 상태기계, priority, sendAt, claimExpiresAt, retryCount) |
 
 ### 인증 세션 상태 전이
 
@@ -145,7 +146,7 @@ pending → awaiting_otp → verified
 
 하드 캡 = includedRequests × 5 → 초과 시 429 반환 (**race condition 존재**)
 
-<!-- table-count: 8 -->
+<!-- table-count: 9 -->
 
 ---
 
@@ -215,8 +216,17 @@ pending → awaiting_otp → verified
 | POST | `/admin/email/force-verify` | Admin IP + Admin JWT | 이메일 강제 인증 |
 | GET | `/admin/server-info` | Admin IP + Admin JWT | 서버 정보 |
 | GET/GET | `/api/vnc`, `/vnc` | 없음 | noVNC 디버깅 뷰어 |
+| POST | `/v1/sms/jobs/poll` | 기기 HMAC | RCS 발송 기기가 pending job 가져가기 |
+| POST | `/v1/sms/jobs/:id/result` | 기기 HMAC | 발송 결과 보고 (sent/failed/submitted/retry) |
+| POST | `/v1/admin/sms/queue` | API Key | 발송 작업 직접 등록 |
+| POST | `/v1/admin/sms/webhook` | API Key | 외부 webhook 발송 요청 |
+| GET | `/v1/admin/sms/daily-count` | API Key | 오늘 발송 건수 (상태별) |
+| GET | `/v1/admin/sms/jobs` | API Key | job 목록 조회 |
+| POST | `/v1/device/push-trigger` | API Key | 기기에 즉시 poll 신호 |
+| GET | `/v1/admin/sms/ws-devices` | API Key | WebSocket 연결 기기 목록 |
+| WS | `/api/ws/sms-device` | 기기 인증 | WebSocket 발송 push 채널 |
 
-<!-- router-count: 22 -->
+<!-- router-count: 23 -->
 
 > **주의**: `adminRouter` 이후에 등록된 라우트는 모두 Admin IP + Admin JWT 가드를 상속한다 (→ `.agents/memory/api-router-admin-shadowing.md`).
 

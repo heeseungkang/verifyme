@@ -1,0 +1,182 @@
+기존 smsweb 안드로이드 앱을 대체할 새로운 Android APK 앱과 서버 연동 구조를 만들어 주세요.
+기존 smsweb 은 poll 방식으로 가령 시놀로지 nas 에서 ups 관련 알람을  https://www.dotname.co.kr/forwardsms.php?dotname=forever&number=821044309113&text=Hello+world 이런식으로 보내면 기존의 smsweb 이라는 앱이 주기적으로 내용을 받아가서 문자(SMS)를 보냈는데 이것을 RCS로 삼성 안드로이드폰 채팅 + 로 Intent + AccessibilityService 기반 자동화로 개발하는 것임
+목표:
+- 기존에는 웹서버가 문자 발송 요청을 저장하면 Android 앱이 이를 받아 SMS로 발송했습니다.
+- 새 앱은 SMS 대신 삼성 안드로이드폰의 기본 메시지 환경에서 "채팅+"(RCS)로 발송되도록 구현합니다.
+- 직접 SMS API를 쓰는 것이 아니라, Android 앱이 삼성 메시지/채팅+ UI를 열고 Intent + AccessibilityService 기반 자동화로 수신자/본문을 입력하고 전송 버튼을 눌러 발송하는 구조입니다.
+- 서버는 Replit에서 운영합니다.
+- 기본 구조는 queue 기반이지만, 필요 시 Replit 서버나 외부 서버가 webhook / websocket / push 트리거로 앱 측에 즉시 발송을 할 수 있게 해 주세요.
+- 즉, poll 기반과 push 기반을 병행 지원하는 구조로 설계해 주세요.
+
+구현 범위:
+
+1. Replit 서버
+- Node.js + Express 또는 Fastify 등 언어는 자유롭게 가능함
+- SQLite 또는 Postgres 사용 가능
+- 아래 API 제공
+
+POST /v1/sms/jobs/poll
+- Android 기기가 pending job을 가져감
+- 기기 인증은 HMAC 또는 device token 기반
+- 응답: { job_id, recipient, message, send_type, requested_at, priority, send_at }
+
+POST /v1/sms/jobs/:id/result
+- Android 앱이 발송 결과 보고
+- sent / failed / retry / submitted / confirmed
+- send_type 필드 포함: sms 또는 rcs
+- 실패 사유(error_message), 발송 시각(sent_at), 디바이스 식별(device_id) 저장
+
+GET /v1/admin/sms/daily-count
+- 관리자용 오늘 발송 건수 조회
+- 성공/실패/대기/재시도 분리
+
+POST /v1/admin/sms/queue
+- 발송 작업 등록
+- API key 인증
+- body: { recipient, message, request_id?, send_at?, priority?, fallback_sms? }
+- request_id 중복 방지 지원
+- 등록 후 해당 기기가 websocket 연결 중이면 즉시 push 트리거 가능
+
+POST /v1/admin/sms/webhook
+- 외부 시스템(webtizen.co.kr, NAS, 다른 서버)이 webhook 형태로 직접 발송 요청 가능
+- API key 또는 HMAC 인증
+- body: { recipient, message, request_id?, send_at?, source?, fallback_sms? }
+- 내부적으로는 queue 등록과 동일하게 처리
+- 응답에 accepted / queued / duplicate 여부 반환
+
+WS /api/ws/sms-device
+- Android 앱이 WebSocket 연결 유지
+- 서버는 새 작업이 있으면 push 알림
+- 실제 job payload 전체를 push하거나, 최소한 "poll now" 이벤트를 보냄
+- 앱이 연결 중이면 poll 주기를 길게 하고, push 수신 시 즉시 처리 가능하게 설계
+
+POST /v1/device/push-trigger
+- 선택 기능
+- 외부 서버 또는 내부 관리자 도구가 특정 device_id 에 대해 "지금 poll 하라" 또는 "긴급 작업 있음" 이벤트를 발생시킬 수 있음
+- 즉시 websocket 으로 해당 기기에 전달
+- websocket 미연결 시 no-op 또는 pending 상태만 기록
+
+2. Android APK
+- Kotlin
+- minSdk는 너무 낮지 않게, 안정적으로 구성
+- 단일 기기 또는 소수 기기 운영을 전제로 함
+- 앱 목적:
+- Replit 서버에서 발송 job 수신
+- 채팅+ 가능 시 RCS로 발송 시도
+- 불가능하면 실패로 보고하거나 설정에 따라 SMS fallback
+- 필요한 구성:
+- 로그인/기기등록 화면
+- 서버 URL, device_id, secret 저장
+- foreground service
+- WorkManager 또는 foreground loop 기반 poll
+- WebSocket 연결 유지 옵션
+- 서버 push 수신 시 즉시 발송 플로우 시작
+- AccessibilityService 사용
+- notification listener는 필요 시만 사용
+- 실행 로그 화면
+- 최근 발송 성공/실패 목록 화면
+
+3. Android 발송 동작
+- 가능한 경우 삼성 메시지 앱 또는 채팅+가 가능한 메시지 앱을 사용
+- Intent로 수신자와 메시지 작성 화면을 연 뒤
+- AccessibilityService로:
+- 수신자 입력 확인
+- 메시지 본문 입력 확인
+- 전송 버튼 탐색 및 클릭
+- 전송 성공 여부를 UI 상태 기반으로 판별
+- 성공 판별이 애매하면 submitted 와 confirmed 를 구분
+- 앱이 websocket push 이벤트를 받으면 즉시 poll 또는 즉시 job fetch 후 발송
+- poll 전용 모드, websocket 병행 모드 둘 다 지원
+- 앱이 백그라운드에서 몰래 동작하는 방식보다, 운영자가 허용한 기기에서 안정적으로 반복 실행되는 방식으로 설계
+- 접근성 권한, 배터리 최적화 제외, 기본 메시지 앱 연동 한계 등을 설정 안내 화면으로 제공
+
+4. 전송 방식 설계
+- 기본은 queue 저장 후 Android 앱이 가져가 발송
+- 병행 지원:
+1) Poll 방식: 앱이 주기적으로 /v1/sms/jobs/poll 호출
+2) WebSocket push 방식: 서버가 앱에 "새 작업 있음" 알림 push
+3) Webhook 등록 방식: 외부 서버가 Replit 서버에 직접 발송 요청
+- 중요한 점:
+- webhook 은 "직접 발송"이 아니라 "즉시 queue 등록 + 필요 시 push 트리거" 개념으로 구현
+- 실제 발송의 단일 책임자는 Android 앱이어야 함
+- 중복 발송 방지를 위해 request_id 와 상태머신 필수
+
+5. 상태머신
+- queued
+- pushed
+- claimed
+- sending
+- submitted
+- confirmed
+- sent
+- failed
+- retry_wait
+- cancelled
+
+설계 요구:
+- poll 과 websocket push 가 동시에 있어도 같은 job 이 중복 처리되지 않게 lease / lock / claimed_at / claimed_by_device_id 처리
+- job claim timeout 이 지나면 재할당 가능
+- request_id 중복 등록 방지
+- 동일 recipient/message 조합에 대한 짧은 시간 중복 방지 옵션
+
+6. 운영 정책
+- 무제한 대량 발송용이 아니라 기존 smsweb 대체 목적의 업무 알림 발송
+- 1일 발송량 제한 설정 가능
+- 중복 발송 방지
+- 예약 발송 지원
+- 재시도 횟수 제한
+- 발송 간격 throttle 지원
+- 동일 수신자에 대해 너무 짧은 시간 내 반복 발송 방지
+- 긴급발송(priority high)은 websocket push 우선 사용 가능
+- 일반발송은 poll 로도 안정적으로 처리 가능해야 함
+
+7. 관리자/연동 관점
+- 외부 시스템은 아래처럼 쉽게 호출 가능해야 함:
+- POST /v1/admin/sms/queue
+- POST /v1/admin/sms/webhook
+- 추후 기존 PHP 서버(webtizen.co.kr, 141번 서버)에서 curl 로 쉽게 연동 가능해야 함
+- 예시 PHP 연동 코드도 제공:
+- API key 헤더 포함
+- recipient/message/send_at/request_id 전송
+- request_id 기반 idempotency 지원 필수
+- webhook 호출 후, 대상 기기가 연결 중이면 websocket push 또는 내부 trigger 로 즉시 반응하도록 구현
+
+8. 보안
+- 관리자 API는 API key 인증
+- Android 기기 API는 HMAC 또는 device token 인증
+- webhook 도 동일하게 API key 또는 HMAC 인증
+- 입력값 검증
+- 발송 본문/전화번호 로그 마스킹 옵션
+- 최소한의 감사 로그 저장
+- IP allowlist 옵션이 있으면 좋음
+
+9. 산출물
+- Replit 서버 전체 코드
+- Android Studio 프로젝트 전체 코드
+- 설치 및 실행 방법
+- 접근성 권한 설정 방법
+- 삼성 메시지/채팅+ 자동화 시 주의사항
+- 테스트 시나리오
+- 장애 시 복구 방법
+- poll 방식과 websocket push 방식의 동작 차이 문서화
+- webhook 연동 예제(curl, PHP) 제공
+
+중요 제약:
+- 이 프로젝트는 공식 RCS 사업자 API 연동이 아니라, 삼성 안드로이드 단말에서 채팅+ 앱 UI를 자동 조작하는 방식입니다.
+- 따라서 UI 변경에 취약할 수 있으니, Accessibility selector를 최대한 견고하게 만들고, 실패 시 안전하게 중단 후 서버에 failed 보고해야 합니다.
+- 사용자 몰래 발송하는 구조가 아니라, 지정된 업무용 단말에서 관리자 승인 하에 동작하는 구조로 설계해 주세요.
+- 가능하면 코드 구조를 아래처럼 분리해 주세요:
+- server/
+- android-app/
+- docs/
+
+추가로 문서화해 주세요:
+- 어떤 경우 RCS 발송이 실패할 수 있는지
+- 상대방이 RCS 미지원일 때 처리 방식
+- 삼성 메시지 앱 업데이트로 UI가 바뀔 때 유지보수 포인트
+- websocket 이 끊겼을 때 poll 로 자동 복귀하는 방식
+- webhook 으로 요청이 들어왔지만 기기가 오프라인일 때 처리 방식
+
+실무적으로는 Replit에 아래 한 줄을 추가로 강조하는 게 좋습니다.
+
+핵심은 "외부 서버 -> Replit webhook/queue 등록 -> 필요 시 websocket push -> Android 앱이 실제 발송" 구조이며, poll만으로도 동작하고 push가 가능하면 더 빠르게 반응하는 이중 구조로 만들어 달라.

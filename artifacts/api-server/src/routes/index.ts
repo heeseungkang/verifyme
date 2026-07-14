@@ -21,6 +21,7 @@ import adminRouter from "./admin";
 import apkRouter from "./apk";
 import idCardRouter from "./id-card";
 import driverLicenseRouter from "./driver-license";
+import smsSendRouter from "./sms-send";
 
 const router: IRouter = Router();
 
@@ -46,5 +47,6 @@ router.use(adminRouter);
 router.use(apkRouter);
 router.use(idCardRouter);
 router.use(driverLicenseRouter);
+router.use(smsSendRouter);
 
 export default router;
