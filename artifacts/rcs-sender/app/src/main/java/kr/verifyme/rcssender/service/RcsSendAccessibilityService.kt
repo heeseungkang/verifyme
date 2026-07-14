@@ -11,44 +11,45 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
- * 삼성 채팅+(RCS) 앱 자동화 — Intent로 작성 화면을 연 후
- * AccessibilityService로 전송 버튼을 탐색해 클릭한다.
+ * Samsung Messages(삼성 메시지) 자동화 — Intent로 작성 화면을 연 후
+ * AccessibilityService로 입력창 채우기 → 전송 버튼 클릭.
  *
- * 지원 앱:
- *   - com.samsung.android.chat  (채팅+ — RCS 우선, 주 타겟)
- *   - com.samsung.android.messaging (기본 삼성 메시지 — SMS 폴백)
- *   - com.google.android.apps.messaging (구글 메시지)
+ * 지원 패키지 (우선순위 순):
+ *   1. com.samsung.android.messaging  — 삼성 메시지 (SMS + RCS/채팅+ 통합)
+ *   2. com.samsung.android.chat       — 구형 채팅+ 단독 앱 (fallback)
+ *   3. com.google.android.apps.messaging
+ *
+ * UI dump(compose_ui_1784056999395.xml)로 확인된 사항:
+ *   - 패키지: com.samsung.android.messaging
+ *   - RCS 지원: list_rcs_chat_badge ID 존재 확인
+ *   - sendType 판별: 대화창에 "채팅+" / RCS 뱃지 여부로 구분
  *
  * 발송 흐름:
- *  1. RcsPollingService → sendMessage() 호출
- *  2. Intent(ACTION_SENDTO, smsto:<phone>)로 채팅+ 작성 화면 열기
- *     (채팅+에 명시적으로 setPackage 지정)
- *  3. typeWindowStateChanged 이벤트로 화면 전환 감지
- *  4. 메시지 입력 → 전송 버튼 탐색 → 클릭
- *  5. onResult 콜백으로 "submitted" / "failed" 보고
- *
- * View ID 전략 (3단계):
- *  1순위: 채팅+ 전용 resource-id
- *  2순위: 삼성 메시지 / 구글 메시지 resource-id
- *  3순위: content-desc 한/영, 클래스명 폴백
+ *  1. RcsPollingService.sendMessage() 호출
+ *  2. smsto: Intent → com.samsung.android.messaging 명시 실행
+ *  3. TYPE_WINDOW_STATE_CHANGED 감지 → 1.5s 대기 후 UI 탐색 시작
+ *  4. 입력창(message_edit_text) 텍스트 설정
+ *  5. 전송버튼(send_button_icon) 클릭
+ *  6. onResult("submitted" / "failed", sendType) 콜백
  */
 class RcsSendAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val TAG = "RcsA11y"
 
-        // ── 패키지명 ──────────────────────────────────────────────
-        const val PKG_CHAT_PLUS = "com.samsung.android.chat"        // 채팅+  ← 주 타겟
-        const val PKG_SAMSUNG   = "com.samsung.android.messaging"    // 기본 삼성 메시지
+        // ── 패키지명 ──────────────────────────────────────────────────
+        // com.samsung.android.messaging = 삼성 메시지 앱 (SMS + RCS 통합 주 타겟)
+        const val PKG_SAMSUNG   = "com.samsung.android.messaging"
+        const val PKG_CHAT_PLUS = "com.samsung.android.chat"        // 구형 단독 채팅+ (fallback)
         const val PKG_GOOGLE    = "com.google.android.apps.messaging"
 
-        private val ALL_PKGS = setOf(PKG_CHAT_PLUS, PKG_SAMSUNG, PKG_GOOGLE)
+        private val ALL_PKGS = setOf(PKG_SAMSUNG, PKG_CHAT_PLUS, PKG_GOOGLE)
 
         @Volatile var instance: RcsSendAccessibilityService? = null
             private set
 
-        private const val SEND_TIMEOUT_MS  = 20_000L   // 채팅+ 초기 로딩이 느릴 수 있음
-        private const val COMPOSE_WAIT_MS  =  1_500L
+        private const val SEND_TIMEOUT_MS = 20_000L
+        private const val COMPOSE_WAIT_MS =  1_500L
     }
 
     data class SendRequest(
@@ -62,9 +63,13 @@ class RcsSendAccessibilityService : AccessibilityService() {
     private var state = State.IDLE
     private val handler = Handler(Looper.getMainLooper())
     private var timeoutRunnable: Runnable? = null
-    private var lastPkg: String? = null     // 실제로 열린 앱 패키지
+    private var lastPkg: String? = null
 
     enum class State { IDLE, WAITING_COMPOSE, COMPOSING, SENT }
+
+    // ────────────────────────────────────────────────────────────────
+    // 공개 API
+    // ────────────────────────────────────────────────────────────────
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -80,59 +85,66 @@ class RcsSendAccessibilityService : AccessibilityService() {
 
     fun sendMessage(req: SendRequest): Boolean {
         if (state != State.IDLE) {
-            Log.w(TAG, "Already sending, ignoring: ${req.jobId}")
+            Log.w(TAG, "Busy — ignoring job ${req.jobId}")
             return false
         }
         pending = req
         state = State.WAITING_COMPOSE
-        openChatPlus(req.phone, req.message)
+        openMessagingApp(req.phone, req.message)
 
         timeoutRunnable = Runnable {
             if (state != State.IDLE && state != State.SENT) {
-                Log.w(TAG, "Send timeout for job ${req.jobId}")
-                finalize("failed", null, "Timeout: 전송 버튼을 찾지 못했습니다 (pkg=$lastPkg)")
+                Log.w(TAG, "Send timeout: job=${req.jobId}, pkg=$lastPkg")
+                finalize("failed", null, "Timeout — 전송 버튼 탐색 실패 (pkg=$lastPkg)")
             }
         }.also { handler.postDelayed(it, SEND_TIMEOUT_MS) }
         return true
     }
 
     // ────────────────────────────────────────────────────────────────
-    // Intent — 채팅+를 명시적 타겟으로 열기
+    // Intent — 삼성 메시지 우선, 구형 Chat+ / 기본앱 순서 fallback
     // ────────────────────────────────────────────────────────────────
-    private fun openChatPlus(phone: String, message: String) {
-        // smsto: URI는 채팅+/삼성 메시지 양쪽에서 작동
-        val uri = Uri.parse("smsto:${phone.replace("-", "").replace(" ", "")}")
-        val intent = Intent(Intent.ACTION_SENDTO).apply {
-            data = uri
-            putExtra("sms_body", message)
-            // 채팅+를 명시적으로 지정 — 기본 앱과 무관하게 Chat+ 열기
-            setPackage(PKG_CHAT_PLUS)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        }
-        try {
-            startActivity(intent)
-            Log.i(TAG, "Opened Chat+ for $phone")
-        } catch (e: Exception) {
-            // 채팅+가 없으면 기본 메시지 앱으로 폴백
-            Log.w(TAG, "Chat+ not available, falling back: ${e.message}")
-            val fallback = Intent(Intent.ACTION_SENDTO).apply {
-                data = uri
-                putExtra("sms_body", message)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            }
+
+    private fun openMessagingApp(phone: String, body: String) {
+        val cleanPhone = phone.replace(Regex("[^0-9+]"), "")
+        val uri = Uri.parse("smsto:$cleanPhone")
+
+        // 1순위: 삼성 메시지 (RCS/채팅+ 통합 앱)
+        val pkgOrder = listOf(PKG_SAMSUNG, PKG_CHAT_PLUS)
+
+        for (pkg in pkgOrder) {
             try {
-                startActivity(fallback)
-                Log.i(TAG, "Opened default messaging app for $phone")
-            } catch (e2: Exception) {
-                Log.e(TAG, "Failed to open any messaging app: ${e2.message}")
-                finalize("failed", null, "메시지 앱을 열 수 없습니다: ${e2.message}")
+                startActivity(Intent(Intent.ACTION_SENDTO).apply {
+                    data = uri
+                    putExtra("sms_body", body)
+                    setPackage(pkg)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                })
+                Log.i(TAG, "Opened $pkg for $cleanPhone")
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "$pkg not available: ${e.message}")
             }
+        }
+
+        // 최종 fallback: 기본 메시지 앱
+        try {
+            startActivity(Intent(Intent.ACTION_SENDTO).apply {
+                data = uri
+                putExtra("sms_body", body)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            })
+            Log.i(TAG, "Opened default messaging app for $cleanPhone")
+        } catch (e: Exception) {
+            Log.e(TAG, "No messaging app available: ${e.message}")
+            finalize("failed", null, "메시지 앱 실행 불가: ${e.message}")
         }
     }
 
     // ────────────────────────────────────────────────────────────────
     // AccessibilityEvent 처리
     // ────────────────────────────────────────────────────────────────
+
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (state == State.IDLE || pending == null) return
         val pkg = event.packageName?.toString() ?: return
@@ -144,11 +156,12 @@ class RcsSendAccessibilityService : AccessibilityService() {
         when (state) {
             State.WAITING_COMPOSE -> {
                 if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                    state = State.COMPOSING
+                    // 화면 렌더링 완료 대기 후 UI 탐색
                     handler.postDelayed({
                         tryCompose(root, pkg)
                         root.recycle()
                     }, COMPOSE_WAIT_MS)
-                    state = State.COMPOSING
                     return
                 }
             }
@@ -166,125 +179,109 @@ class RcsSendAccessibilityService : AccessibilityService() {
     private fun tryCompose(root: AccessibilityNodeInfo, pkg: String) {
         val req = pending ?: return
 
-        // 1. 메시지 입력 필드 채우기
+        // Step 1: 입력창 텍스트 설정
         val field = findMessageInput(root, pkg)
         if (field != null) {
-            val cur = field.text?.toString() ?: ""
-            if (cur != req.message) {
-                val args = Bundle().apply {
-                    putCharSequence(
-                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                        req.message,
-                    )
-                }
-                field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                Log.d(TAG, "Message text set (pkg=$pkg)")
+            val current = field.text?.toString() ?: ""
+            if (current != req.message) {
+                field.performAction(
+                    AccessibilityNodeInfo.ACTION_SET_TEXT,
+                    Bundle().apply {
+                        putCharSequence(
+                            AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                            req.message,
+                        )
+                    },
+                )
+                Log.d(TAG, "Input text set (pkg=$pkg)")
             }
+        } else {
+            Log.d(TAG, "Input field not found yet (pkg=$pkg)")
         }
 
-        // 2. 전송 버튼 탐색 및 클릭
+        // Step 2: 전송 버튼 탐색 및 클릭
         val btn = findSendButton(root, pkg)
         if (btn != null && btn.isEnabled) {
             btn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            Log.i(TAG, "Send button clicked (pkg=$pkg, job=${req.jobId})")
+            Log.i(TAG, "Send button clicked — job=${req.jobId}, pkg=$pkg")
             state = State.SENT
-            val sendType = if (pkg == PKG_CHAT_PLUS) "rcs" else detectSendType(root)
+            val sendType = detectSendType(root, pkg)
             handler.postDelayed({ finalize("submitted", sendType, null) }, 1_500)
         } else {
-            Log.d(TAG, "Send button not found yet (pkg=$pkg), waiting for next event")
+            Log.d(TAG, "Send button not found/disabled yet (pkg=$pkg)")
         }
     }
 
     // ────────────────────────────────────────────────────────────────
-    // View 탐색 — 채팅+ 우선 3단계 폴백
+    // 메시지 입력창 탐색
+    //
+    // 삼성 메시지 표준 ID (최우선):
+    //   message_edit_text   — One UI 4~6 전 버전에서 확인된 ID
+    //   compose_message_text — 일부 버전
     // ────────────────────────────────────────────────────────────────
 
-    /**
-     * 메시지 입력창 탐색.
-     *
-     * 채팅+(com.samsung.android.chat) View ID 후보:
-     *   chatMessageInputField, messageInputView, chatInputMessage,
-     *   input_message, compose_message_text, message_edit_text
-     */
     private fun findMessageInput(root: AccessibilityNodeInfo, pkg: String): AccessibilityNodeInfo? {
-        val chatPlusIds = listOf(
-            "$PKG_CHAT_PLUS:id/chatMessageInputField",
-            "$PKG_CHAT_PLUS:id/messageInputView",
-            "$PKG_CHAT_PLUS:id/chatInputMessage",
-            "$PKG_CHAT_PLUS:id/input_message",
-            "$PKG_CHAT_PLUS:id/compose_message_text",
-            "$PKG_CHAT_PLUS:id/message_edit_text",
-            "$PKG_CHAT_PLUS:id/chatInputText",
-            "$PKG_CHAT_PLUS:id/chat_input_text",
-        )
-        val samsungIds = listOf(
-            "$PKG_SAMSUNG:id/message_edit_text",
-            "$PKG_SAMSUNG:id/compose_message_text",
-        )
-        val googleIds = listOf(
-            "$PKG_GOOGLE:id/compose_message_text",
-        )
-
-        val priorityList = when (pkg) {
-            PKG_CHAT_PLUS -> chatPlusIds + samsungIds + googleIds
-            PKG_SAMSUNG   -> samsungIds + chatPlusIds + googleIds
-            else          -> googleIds + chatPlusIds + samsungIds
+        val candidates = buildList {
+            // 삼성 메시지 (확인된 표준 ID 우선)
+            add("$PKG_SAMSUNG:id/message_edit_text")
+            add("$PKG_SAMSUNG:id/compose_message_text")
+            add("$PKG_SAMSUNG:id/message_input")
+            add("$PKG_SAMSUNG:id/input_message")
+            add("$PKG_SAMSUNG:id/chat_message_input")
+            // 구형 Chat+ 단독 앱
+            add("$PKG_CHAT_PLUS:id/chatMessageInputField")
+            add("$PKG_CHAT_PLUS:id/messageInputView")
+            add("$PKG_CHAT_PLUS:id/chatInputMessage")
+            add("$PKG_CHAT_PLUS:id/message_edit_text")
+            // 구글 메시지
+            add("$PKG_GOOGLE:id/compose_message_text")
         }
 
-        for (id in priorityList) {
+        for (id in candidates) {
             root.findAccessibilityNodeInfosByViewId(id)?.firstOrNull()?.let { return it }
         }
 
-        // content-desc 기반
-        for (desc in listOf("메시지 입력", "메시지를 입력하세요", "Message", "Text message")) {
-            root.findAccessibilityNodeInfosByText(desc)?.firstOrNull {
-                it.className?.contains("EditText") == true
-            }?.let { return it }
+        // content-desc / hint 텍스트 기반
+        for (hint in listOf("메시지 입력", "메시지를 입력하세요", "Text message", "Message")) {
+            root.findAccessibilityNodeInfosByText(hint)
+                ?.firstOrNull { it.className?.contains("EditText") == true }
+                ?.let { return it }
         }
 
-        // 클래스 폴백
-        return findFirstEditText(root)
+        // 마지막 폴백: 화면 내 첫 EditText
+        return findFirstByClass(root, "EditText")
     }
 
-    /**
-     * 전송 버튼 탐색.
-     *
-     * 채팅+ 전송 버튼 View ID 후보:
-     *   chatSendButton, send_button, sendButton, btn_send,
-     *   chatMessageSendButton, input_send
-     *
-     * 채팅+ 특이사항:
-     *   - 텍스트 미입력 상태: 마이크/음성 버튼
-     *   - 텍스트 입력 후: 전송(화살표/체크) 버튼으로 교체됨
-     *   - content-desc: "전송", "보내기", "Send"
-     */
-    private fun findSendButton(root: AccessibilityNodeInfo, pkg: String): AccessibilityNodeInfo? {
-        val chatPlusIds = listOf(
-            "$PKG_CHAT_PLUS:id/chatSendButton",
-            "$PKG_CHAT_PLUS:id/send_button",
-            "$PKG_CHAT_PLUS:id/sendButton",
-            "$PKG_CHAT_PLUS:id/btn_send",
-            "$PKG_CHAT_PLUS:id/chatMessageSendButton",
-            "$PKG_CHAT_PLUS:id/input_send",
-            "$PKG_CHAT_PLUS:id/chat_send_button",
-            "$PKG_CHAT_PLUS:id/action_send",
-        )
-        val samsungIds = listOf(
-            "$PKG_SAMSUNG:id/send_button_icon",
-            "$PKG_SAMSUNG:id/send_button",
-            "$PKG_SAMSUNG:id/button_send",
-        )
-        val googleIds = listOf(
-            "$PKG_GOOGLE:id/send_message_button",
-        )
+    // ────────────────────────────────────────────────────────────────
+    // 전송 버튼 탐색
+    //
+    // 삼성 메시지 표준 ID:
+    //   send_button_icon  — One UI 4~6 전 버전에서 확인된 ID (가장 범용)
+    //   send_button       — 일부 버전
+    //
+    // 특이사항: 텍스트 미입력 시 마이크 아이콘, 텍스트 입력 후 전송 아이콘으로 교체됨
+    //           → isEnabled 체크 필수
+    // ────────────────────────────────────────────────────────────────
 
-        val priorityList = when (pkg) {
-            PKG_CHAT_PLUS -> chatPlusIds + samsungIds + googleIds
-            PKG_SAMSUNG   -> samsungIds + chatPlusIds + googleIds
-            else          -> googleIds + chatPlusIds + samsungIds
+    private fun findSendButton(root: AccessibilityNodeInfo, pkg: String): AccessibilityNodeInfo? {
+        val candidates = buildList {
+            // 삼성 메시지 (확인된 표준 ID 우선)
+            add("$PKG_SAMSUNG:id/send_button_icon")
+            add("$PKG_SAMSUNG:id/send_button")
+            add("$PKG_SAMSUNG:id/button_send")
+            add("$PKG_SAMSUNG:id/action_send")
+            // 구형 Chat+ 단독 앱
+            add("$PKG_CHAT_PLUS:id/chatSendButton")
+            add("$PKG_CHAT_PLUS:id/send_button")
+            add("$PKG_CHAT_PLUS:id/sendButton")
+            add("$PKG_CHAT_PLUS:id/btn_send")
+            add("$PKG_CHAT_PLUS:id/chatMessageSendButton")
+            add("$PKG_CHAT_PLUS:id/input_send")
+            // 구글 메시지
+            add("$PKG_GOOGLE:id/send_message_button")
         }
 
-        for (id in priorityList) {
+        for (id in candidates) {
             root.findAccessibilityNodeInfosByViewId(id)
                 ?.firstOrNull { it.isEnabled }
                 ?.let { return it }
@@ -292,45 +289,65 @@ class RcsSendAccessibilityService : AccessibilityService() {
 
         // content-desc 기반 (한/영)
         for (desc in listOf("전송", "보내기", "Send", "Send message", "메시지 전송")) {
-            root.findAccessibilityNodeInfosByText(desc)?.firstOrNull {
-                it.isEnabled && (
-                    it.className?.contains("Button") == true ||
-                    it.className?.contains("Image") == true ||
-                    it.isClickable
-                )
-            }?.let { return it }
+            root.findAccessibilityNodeInfosByText(desc)
+                ?.firstOrNull { it.isEnabled && it.isClickable }
+                ?.let { return it }
         }
 
-        // 마지막 폴백: content-desc에 "전송" 포함된 clickable 노드
+        // content-desc 포함 검색 (부분 일치)
         return findByContentDescContains(root, listOf("전송", "Send"))
+    }
+
+    // ────────────────────────────────────────────────────────────────
+    // RCS vs SMS 판별
+    //
+    // 삼성 메시지에서 RCS 지원 확인:
+    //   - list_rcs_chat_badge / 채팅+  텍스트 존재 시 RCS
+    // ────────────────────────────────────────────────────────────────
+
+    private fun detectSendType(root: AccessibilityNodeInfo, pkg: String): String {
+        if (pkg == PKG_CHAT_PLUS) return "rcs"
+
+        // 삼성 메시지에서 RCS(채팅+) 판별
+        val rcsIds = listOf(
+            "$PKG_SAMSUNG:id/list_rcs_chat_badge",
+            "$PKG_SAMSUNG:id/rcs_chat_badge",
+            "$PKG_SAMSUNG:id/chat_badge",
+        )
+        for (id in rcsIds) {
+            if (!root.findAccessibilityNodeInfosByViewId(id).isNullOrEmpty()) return "rcs"
+        }
+
+        val rcsTexts = listOf("채팅+", "채팅 플러스", "Chat+", "RCS")
+        for (text in rcsTexts) {
+            if (!root.findAccessibilityNodeInfosByText(text).isNullOrEmpty()) return "rcs"
+        }
+
+        return "sms"
     }
 
     // ────────────────────────────────────────────────────────────────
     // 유틸리티
     // ────────────────────────────────────────────────────────────────
 
-    private fun detectSendType(root: AccessibilityNodeInfo): String {
-        val rcsIndicators = listOf("채팅+", "RCS", "Chat", "채팅")
-        for (ind in rcsIndicators) {
-            if (!root.findAccessibilityNodeInfosByText(ind).isNullOrEmpty()) return "rcs"
-        }
-        return "sms"
-    }
-
-    private fun findFirstEditText(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        if (root.className?.toString()?.contains("EditText") == true) return root
+    private fun findFirstByClass(root: AccessibilityNodeInfo, classNameFragment: String): AccessibilityNodeInfo? {
+        if (root.className?.contains(classNameFragment) == true) return root
         for (i in 0 until root.childCount) {
-            val found = findFirstEditText(root.getChild(i) ?: continue)
+            val found = findFirstByClass(root.getChild(i) ?: continue, classNameFragment)
             if (found != null) return found
         }
         return null
     }
 
-    private fun findByContentDescContains(root: AccessibilityNodeInfo, keywords: List<String>): AccessibilityNodeInfo? {
+    private fun findByContentDescContains(
+        root: AccessibilityNodeInfo,
+        keywords: List<String>,
+    ): AccessibilityNodeInfo? {
         val desc = root.contentDescription?.toString() ?: ""
-        if (root.isClickable && root.isEnabled && keywords.any { desc.contains(it, ignoreCase = true) }) {
-            return root
-        }
+        if (root.isClickable && root.isEnabled &&
+            keywords.any { desc.contains(it, ignoreCase = true) }
+        ) return root
+
         for (i in 0 until root.childCount) {
             val found = findByContentDescContains(root.getChild(i) ?: continue, keywords)
             if (found != null) return found
