@@ -222,8 +222,9 @@ class RcsSendAccessibilityService : AccessibilityService() {
 
     private fun findMessageInput(root: AccessibilityNodeInfo, pkg: String): AccessibilityNodeInfo? {
         val candidates = buildList {
-            // 삼성 메시지 (확인된 표준 ID 우선)
-            add("$PKG_SAMSUNG:id/message_edit_text")
+            // ★ UI dump(compose_ui2) 실측 확인 ID
+            add("$PKG_SAMSUNG:id/message_edit_text")         // EditText, bounds[445,1204][928,1296] ← 확정
+            // 기타 삼성 버전 후보
             add("$PKG_SAMSUNG:id/compose_message_text")
             add("$PKG_SAMSUNG:id/message_input")
             add("$PKG_SAMSUNG:id/input_message")
@@ -255,21 +256,27 @@ class RcsSendAccessibilityService : AccessibilityService() {
     // ────────────────────────────────────────────────────────────────
     // 전송 버튼 탐색
     //
-    // 삼성 메시지 표준 ID:
-    //   send_button_icon  — One UI 4~6 전 버전에서 확인된 ID (가장 범용)
-    //   send_button       — 일부 버전
+    // UI dump(compose_ui2) 실측 분석:
+    //   - 텍스트 미입력 시: record_button1 (음성 메시지, 마이크 아이콘)
+    //                        bounds=[945,1197][1052,1304]
+    //   - 텍스트 입력 후:  전송 버튼으로 교체됨 (Samsung Messages 표준 동작)
     //
-    // 특이사항: 텍스트 미입력 시 마이크 아이콘, 텍스트 입력 후 전송 아이콘으로 교체됨
-    //           → isEnabled 체크 필수
+    // 전송 버튼 ID 우선순위:
+    //   1. send_button_icon  — Samsung Messages 전송 버튼 표준 ID
+    //   2. record_button1    — 텍스트 입력 시 같은 뷰가 전송 버튼으로 전환될 수 있음
+    //   3. send_button / button_send — 버전별 대안
+    //   4. content-desc "전송" 포함 — 최종 폴백
     // ────────────────────────────────────────────────────────────────
 
     private fun findSendButton(root: AccessibilityNodeInfo, pkg: String): AccessibilityNodeInfo? {
         val candidates = buildList {
-            // 삼성 메시지 (확인된 표준 ID 우선)
-            add("$PKG_SAMSUNG:id/send_button_icon")
+            // ★ 삼성 메시지 전송 버튼 (텍스트 입력 시 나타남)
+            add("$PKG_SAMSUNG:id/send_button_icon")          // 표준 전송 버튼 ID
+            add("$PKG_SAMSUNG:id/record_button1")            // 음성→전송 전환 버튼 (dump 실측)
             add("$PKG_SAMSUNG:id/send_button")
             add("$PKG_SAMSUNG:id/button_send")
             add("$PKG_SAMSUNG:id/action_send")
+            add("$PKG_SAMSUNG:id/editor_send_button")
             // 구형 Chat+ 단독 앱
             add("$PKG_CHAT_PLUS:id/chatSendButton")
             add("$PKG_CHAT_PLUS:id/send_button")
@@ -283,33 +290,41 @@ class RcsSendAccessibilityService : AccessibilityService() {
 
         for (id in candidates) {
             root.findAccessibilityNodeInfosByViewId(id)
-                ?.firstOrNull { it.isEnabled }
+                ?.firstOrNull { node ->
+                    // record_button1 은 음성 메시지일 때 content-desc="음성 메시지" 이므로
+                    // 전송 버튼으로 전환된 경우만 선택
+                    val desc = node.contentDescription?.toString() ?: ""
+                    val isVoice = desc.contains("음성") || desc.contains("voice", ignoreCase = true)
+                    node.isEnabled && !isVoice
+                }
                 ?.let { return it }
         }
 
-        // content-desc 기반 (한/영)
-        for (desc in listOf("전송", "보내기", "Send", "Send message", "메시지 전송")) {
+        // content-desc 기반 (한/영) — "전송 안 됨" 뱃지는 제외
+        for (desc in listOf("전송", "보내기", "Send message", "메시지 전송")) {
             root.findAccessibilityNodeInfosByText(desc)
                 ?.firstOrNull { it.isEnabled && it.isClickable }
                 ?.let { return it }
         }
 
-        // content-desc 포함 검색 (부분 일치)
-        return findByContentDescContains(root, listOf("전송", "Send"))
+        // content-desc 포함 검색 (부분 일치, "안 됨" 제외)
+        return findByContentDescContains(root, listOf("전송", "Send"), exclude = listOf("안 됨", "failed"))
     }
 
     // ────────────────────────────────────────────────────────────────
     // RCS vs SMS 판별
     //
-    // 삼성 메시지에서 RCS 지원 확인:
-    //   - list_rcs_chat_badge / 채팅+  텍스트 존재 시 RCS
+    // UI dump(compose_ui2) 실측 확인:
+    //   - composer_toolbar_rcs_icon  ← RCS 전용 아이콘 (확정)
+    //   - content-desc "채팅 플러스 사용자..."  ← RCS 대화 상대 표시
     // ────────────────────────────────────────────────────────────────
 
     private fun detectSendType(root: AccessibilityNodeInfo, pkg: String): String {
         if (pkg == PKG_CHAT_PLUS) return "rcs"
 
-        // 삼성 메시지에서 RCS(채팅+) 판별
+        // ★ 실측 확인된 RCS 감지 ID
         val rcsIds = listOf(
+            "$PKG_SAMSUNG:id/composer_toolbar_rcs_icon",  // dump에서 확인된 RCS 아이콘
             "$PKG_SAMSUNG:id/list_rcs_chat_badge",
             "$PKG_SAMSUNG:id/rcs_chat_badge",
             "$PKG_SAMSUNG:id/chat_badge",
@@ -318,7 +333,8 @@ class RcsSendAccessibilityService : AccessibilityService() {
             if (!root.findAccessibilityNodeInfosByViewId(id).isNullOrEmpty()) return "rcs"
         }
 
-        val rcsTexts = listOf("채팅+", "채팅 플러스", "Chat+", "RCS")
+        // content-desc 기반 (dump에서 "채팅 플러스 사용자..." 확인)
+        val rcsTexts = listOf("채팅 플러스", "채팅+", "Chat+", "RCS")
         for (text in rcsTexts) {
             if (!root.findAccessibilityNodeInfosByText(text).isNullOrEmpty()) return "rcs"
         }
@@ -342,14 +358,16 @@ class RcsSendAccessibilityService : AccessibilityService() {
     private fun findByContentDescContains(
         root: AccessibilityNodeInfo,
         keywords: List<String>,
+        exclude: List<String> = emptyList(),
     ): AccessibilityNodeInfo? {
         val desc = root.contentDescription?.toString() ?: ""
         if (root.isClickable && root.isEnabled &&
-            keywords.any { desc.contains(it, ignoreCase = true) }
+            keywords.any { desc.contains(it, ignoreCase = true) } &&
+            exclude.none { desc.contains(it, ignoreCase = true) }
         ) return root
 
         for (i in 0 until root.childCount) {
-            val found = findByContentDescContains(root.getChild(i) ?: continue, keywords)
+            val found = findByContentDescContains(root.getChild(i) ?: continue, keywords, exclude)
             if (found != null) return found
         }
         return null
