@@ -291,14 +291,14 @@ class RcsSendAccessibilityService : AccessibilityService() {
         }
 
         if (btnReady && btnBounds != null) {
-            val clicked = gestureClick(btnBounds) || run {
+            val gestureOk = gestureClick(btnBounds)
+            if (!gestureOk) {
                 // GestureDescription 실패 시 ACTION_CLICK 폴백
                 btn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                true
             }
 
-            Log.i(TAG, "Send clicked (attempt=$attempt gesture=${gestureClick(btnBounds)}) job=${pending?.jobId}")
-            toast("🖱️ 5단계: 전송 버튼 클릭! (${attempt + 1}번째 시도)")
+            Log.i(TAG, "Send clicked (attempt=$attempt gestureOk=$gestureOk) job=${pending?.jobId}")
+            toast("🖱️ 5단계: 전송 버튼 클릭! (${attempt + 1}번째, gesture=$gestureOk)")
             state = State.SENT
             root.recycle()
 
