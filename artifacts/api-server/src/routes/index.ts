@@ -43,10 +43,10 @@ router.use(kakaoRouter);
 router.use(kakaoAuthRouter);
 router.use(kakaoPayRouter);
 router.use(oauthPopupRouter);
+router.use(smsSendRouter);
 router.use(adminRouter);
 router.use(apkRouter);
 router.use(idCardRouter);
 router.use(driverLicenseRouter);
-router.use(smsSendRouter);
 
 export default router;
