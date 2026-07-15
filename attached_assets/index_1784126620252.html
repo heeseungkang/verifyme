@@ -1,0 +1,61 @@
+<!doctype HTML>
+<html>
+    <head>
+        <title>WebView</title>
+        <meta charset="UTF-8">
+    </head>
+    <body>
+        <div id="log"></div>
+        <script>
+                var smsList = [];
+
+                function zeroPadding(data){
+                    if(data<10)
+                        return "0"+data;
+                    return data;
+                }
+
+                function printLog(data){
+                    var logList = log.innerHTML.split("<br>");
+
+                    if(logList.length>1100)
+                        logList = logList.slice(1000);
+
+                    var date = new Date();
+                    var tmp = "";
+                    tmp+="["+date.getFullYear()+"-"+zeroPadding(date.getMonth()+1)+"-"+zeroPadding(date.getDate())+" "+zeroPadding(date.getHours())+":"+zeroPadding(date.getMinutes())+":"+zeroPadding(date.getSeconds())+"] ";
+                    tmp+=data;
+                    log.innerHTML = tmp+"<br>"+logList.join("<br>");
+                }
+
+                setInterval(function(){
+
+                    var data = JSON.parse(window.bridge.httpGet("https://www.dotname.co.kr/sendsms.php?dotname=forever"));
+                    smsList = smsList.concat(data);
+                    printLog(data.length+"개의 메세지 가져옴.");
+                },60000);
+
+                setInterval(function(){
+                    if(smsList.length!=0){
+                        var data = smsList.pop();
+                        window.bridge.sendLMS(data.to,data.text);
+                        printLog(data.to+" 메세지 발송됨");
+                    }
+                },5000);
+
+
+                socket.on("data",(data) => {
+                    if(data.type=="log")
+					    log.innerHTML+=(data.data+"<br>");
+                    else if(data.type=="sms"){
+                        window.bridge.sendLMS(data.susin1,data.sms_msg);
+                        socket.emit("data",{type: "log",data: "ok"});
+                    }
+                    else if(data.type=="mms"){
+                        window.bridge.sendMMS(data.susin1,data.sms_msg,data.img);
+                        socket.emit("data",{type: "log",data: "ok"});
+                    }
+                });
+        </script>
+    </body>
+</html>

@@ -21,6 +21,7 @@ import kr.verifyme.rcssender.data.SendJobEntity
 import kr.verifyme.rcssender.keyboard.RcsSenderKeyboard
 import kr.verifyme.rcssender.network.*
 import kr.verifyme.rcssender.util.DeviceAuth
+import java.util.Collections
 import java.util.Date
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -80,6 +81,9 @@ class RcsPollingService : LifecycleService() {
 
     /** 두 소스의 job을 합치는 코루틴 채널 — 비어있으면 소비자가 suspend하여 CPU 낭비 없음 */
     private val jobChannel = Channel<InternalSmsJob>(Channel.UNLIMITED)
+
+    /** 이미 처리한 dotname job id — 서비스 재시작 전까지 중복 발송 방지 */
+    private val processedDotnameIds = Collections.synchronizedSet(mutableSetOf<String>())
 
     private var dotnameIntervalMs = DOTNAME_FETCH_MIN_MS
     private var dotnameJob: Job? = null
@@ -224,20 +228,32 @@ class RcsPollingService : LifecycleService() {
         acquireWakeLock(WAKELOCK_FETCH_MS)
         return try {
             val jobs = dotnamePollClient.fetchPendingJobs()
-            if (jobs.isNotEmpty()) {
-                val internal = jobs.map { j ->
+
+            // published=="0"(미발송)이고 이미 처리하지 않은 건만 처리
+            val newJobs = jobs.filter { j ->
+                j.published == "0" &&
+                (j.id.isBlank() || j.id !in processedDotnameIds)
+            }
+
+            if (newJobs.isNotEmpty()) {
+                val internal = newJobs.map { j ->
+                    if (j.id.isNotBlank()) processedDotnameIds.add(j.id)
                     InternalSmsJob(
-                        jobId   = UUID.randomUUID().toString(),
-                        to      = j.to,
-                        message = j.text,
-                        source  = JobSource.DOTNAME,
+                        jobId        = UUID.randomUUID().toString(),
+                        to           = j.to,
+                        message      = j.text,
+                        source       = JobSource.DOTNAME,
+                        dotnameJobId = j.id.ifBlank { null },
                     )
                 }
                 internal.forEach { jobChannel.send(it) }
-                Log.i(TAG, "[dotname] ${jobs.size}건 추가")
-                updateNotification("dotname ${jobs.size}건 수신")
+                Log.i(TAG, "[dotname] ${newJobs.size}건 신규 추가 (전체 ${jobs.size}건 수신)")
+                updateNotification("dotname ${newJobs.size}건 수신")
+            } else if (jobs.isNotEmpty()) {
+                Log.i(TAG, "[dotname] 전체 ${jobs.size}건 수신 — 모두 이미 처리됨(published 또는 중복)")
             }
-            jobs.size
+
+            newJobs.size
         } catch (e: Exception) {
             Log.w(TAG, "[dotname] fetch 오류: ${e.message}")
             0

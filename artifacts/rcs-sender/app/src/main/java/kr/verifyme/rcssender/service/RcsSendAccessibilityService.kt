@@ -143,8 +143,18 @@ class RcsSendAccessibilityService : AccessibilityService() {
     // Intent 실행
     // ─────────────────────────────────────────────────────────────────
 
+    /**
+     * +82로 시작하는 국제번호를 한국 국내번호(0으로 시작)로 변환.
+     * +821012345678 → 01012345678
+     */
+    private fun normalizePhone(phone: String): String {
+        val digits = phone.replace(Regex("[^0-9+]"), "")
+        return if (digits.startsWith("+82")) "0" + digits.removePrefix("+82")
+        else digits
+    }
+
     private fun openMessagingApp(phone: String, body: String) {
-        val cleanPhone = phone.replace(Regex("[^0-9+]"), "")
+        val cleanPhone = normalizePhone(phone)
         val uri = Uri.parse("smsto:$cleanPhone")
         for (pkg in listOf(PKG_SAMSUNG, PKG_CHAT_PLUS)) {
             try {

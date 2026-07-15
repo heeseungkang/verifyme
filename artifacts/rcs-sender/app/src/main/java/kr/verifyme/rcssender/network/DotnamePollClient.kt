@@ -9,8 +9,10 @@ import okhttp3.*
 import java.util.concurrent.TimeUnit
 
 data class DotnameSmsJob(
+    val id: String = "",
     val to: String,
     val text: String,
+    val published: String = "0",
 )
 
 class DotnamePollClient(private val ctx: Context) {

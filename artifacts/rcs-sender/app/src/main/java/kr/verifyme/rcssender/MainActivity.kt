@@ -240,7 +240,8 @@ class MainActivity : AppCompatActivity() {
 
         runOnUiThread {
             tvStatus.text         = if (isRunning) "🟢 실행 중" else "🔴 중지됨"
-            tvA11yStatus.text     = if (a11yEnabled) "✅ 접근성 서비스 활성" else "⚠️ 접근성 서비스 비활성"
+            tvA11yStatus.text = if (a11yEnabled) "✅ 접근성 서비스 활성" else "❌ 접근성 서비스 비활성 — 발송 불가"
+            tvA11yStatus.setTextColor(if (a11yEnabled) 0xFF2E7D32.toInt() else 0xFFC62828.toInt())
             tvKeyboardStatus.text = kbStatus
             tvSentCount.text      = "오늘 발송: ${sentToday}건"
             btnToggleService.text = if (isRunning) "서비스 중지" else "서비스 시작"
