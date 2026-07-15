@@ -18,6 +18,7 @@
         android:textSize="13sp"
         android:layout_marginBottom="12dp" />
 
+    <!-- Samsung Messages 에서만 표시 -->
     <Button
         android:id="@+id/btn_send"
         android:layout_width="match_parent"
@@ -26,6 +27,18 @@
         android:textSize="22sp"
         android:textStyle="bold"
         android:textColor="#FFFFFF"
-        android:backgroundTint="#0066FF" />
+        android:backgroundTint="#0066FF"
+        android:visibility="visible" />
+
+    <!-- 다른 앱에서만 표시 — 수동으로 삼성 키보드로 전환 -->
+    <Button
+        android:id="@+id/btn_switch_keyboard"
+        android:layout_width="match_parent"
+        android:layout_height="64dp"
+        android:text="⌨️ 다른 키보드로 전환"
+        android:textSize="18sp"
+        android:textColor="#FFFFFF"
+        android:backgroundTint="#444466"
+        android:visibility="gone" />
 
 </LinearLayout>

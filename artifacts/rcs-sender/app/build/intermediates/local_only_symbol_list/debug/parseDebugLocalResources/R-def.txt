@@ -11,6 +11,7 @@ id btnSaveSettings
 id btnSettings
 id btnToggleService
 id btn_send
+id btn_switch_keyboard
 id etDeviceId
 id etDotnameId
 id etSecret
