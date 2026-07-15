@@ -1,9 +1,9 @@
 -- Merging decision tree log ---
 manifest
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:2:1-96:12
-INJECTED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:2:1-96:12
-INJECTED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:2:1-96:12
-INJECTED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:2:1-96:12
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:2:1-98:12
+INJECTED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:2:1-98:12
+INJECTED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:2:1-98:12
+INJECTED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:2:1-98:12
 MERGED from [androidx.databinding:viewbinding:8.3.2] /home/runner/.gradle/caches/transforms-4/81a1a2871afe9287f6d928c6e4edc941/transformed/viewbinding-8.3.2/AndroidManifest.xml:2:1-7:12
 MERGED from [com.google.android.material:material:1.12.0] /home/runner/.gradle/caches/transforms-4/014f88b0ac1aa6a82347b8a45045c035/transformed/material-1.12.0/AndroidManifest.xml:17:1-24:12
 MERGED from [androidx.constraintlayout:constraintlayout:2.1.4] /home/runner/.gradle/caches/transforms-4/1baa52bceebce1c9343fbf0d66b587ff/transformed/constraintlayout-2.1.4/AndroidManifest.xml:2:1-11:12
@@ -71,47 +71,53 @@ uses-permission#android.permission.INTERNET
 ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:4:5-67
 	android:name
 		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:4:22-64
+uses-permission#android.permission.ACCESS_NETWORK_STATE
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:5:5-79
+MERGED from [androidx.work:work-runtime:2.9.0] /home/runner/.gradle/caches/transforms-4/477d4da973cf0cabfa86820f97a2890d/transformed/work-runtime-2.9.0/AndroidManifest.xml:24:5-79
+MERGED from [androidx.work:work-runtime:2.9.0] /home/runner/.gradle/caches/transforms-4/477d4da973cf0cabfa86820f97a2890d/transformed/work-runtime-2.9.0/AndroidManifest.xml:24:5-79
+	android:name
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:5:22-76
 uses-permission#android.permission.RECEIVE_BOOT_COMPLETED
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:5:5-81
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:6:5-81
 MERGED from [androidx.work:work-runtime:2.9.0] /home/runner/.gradle/caches/transforms-4/477d4da973cf0cabfa86820f97a2890d/transformed/work-runtime-2.9.0/AndroidManifest.xml:25:5-81
 MERGED from [androidx.work:work-runtime:2.9.0] /home/runner/.gradle/caches/transforms-4/477d4da973cf0cabfa86820f97a2890d/transformed/work-runtime-2.9.0/AndroidManifest.xml:25:5-81
 	android:name
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:5:22-78
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:6:22-78
 uses-permission#android.permission.FOREGROUND_SERVICE
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:6:5-77
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:7:5-77
 MERGED from [androidx.work:work-runtime:2.9.0] /home/runner/.gradle/caches/transforms-4/477d4da973cf0cabfa86820f97a2890d/transformed/work-runtime-2.9.0/AndroidManifest.xml:26:5-77
 MERGED from [androidx.work:work-runtime:2.9.0] /home/runner/.gradle/caches/transforms-4/477d4da973cf0cabfa86820f97a2890d/transformed/work-runtime-2.9.0/AndroidManifest.xml:26:5-77
 	android:name
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:6:22-74
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:7:22-74
 uses-permission#android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:7:5-94
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:8:5-94
 	android:name
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:7:22-91
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:8:22-91
 uses-permission#android.permission.POST_NOTIFICATIONS
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:8:5-77
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:9:5-77
 	android:name
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:8:22-74
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:9:22-74
 uses-permission#android.permission.WAKE_LOCK
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:9:5-68
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:10:5-68
 MERGED from [androidx.work:work-runtime:2.9.0] /home/runner/.gradle/caches/transforms-4/477d4da973cf0cabfa86820f97a2890d/transformed/work-runtime-2.9.0/AndroidManifest.xml:23:5-68
 MERGED from [androidx.work:work-runtime:2.9.0] /home/runner/.gradle/caches/transforms-4/477d4da973cf0cabfa86820f97a2890d/transformed/work-runtime-2.9.0/AndroidManifest.xml:23:5-68
 	android:name
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:9:22-65
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:10:22-65
 uses-permission#android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:10:5-95
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:11:5-95
 	android:name
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:10:22-92
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:11:22-92
 uses-permission#android.permission.SYSTEM_ALERT_WINDOW
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:11:5-78
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:12:5-78
 	android:name
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:11:22-75
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:12:22-75
 uses-permission#android.permission.BIND_ACCESSIBILITY_SERVICE
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:12:5-85
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:13:5-85
 	android:name
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:12:22-82
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:13:22-82
 application
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:14:5-94:19
-INJECTED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:14:5-94:19
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:15:5-96:19
+INJECTED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:15:5-96:19
 MERGED from [com.google.android.material:material:1.12.0] /home/runner/.gradle/caches/transforms-4/014f88b0ac1aa6a82347b8a45045c035/transformed/material-1.12.0/AndroidManifest.xml:22:5-20
 MERGED from [com.google.android.material:material:1.12.0] /home/runner/.gradle/caches/transforms-4/014f88b0ac1aa6a82347b8a45045c035/transformed/material-1.12.0/AndroidManifest.xml:22:5-20
 MERGED from [androidx.constraintlayout:constraintlayout:2.1.4] /home/runner/.gradle/caches/transforms-4/1baa52bceebce1c9343fbf0d66b587ff/transformed/constraintlayout-2.1.4/AndroidManifest.xml:9:5-20
@@ -137,133 +143,135 @@ MERGED from [androidx.startup:startup-runtime:1.1.1] /home/runner/.gradle/caches
 	android:appComponentFactory
 		ADDED from [androidx.core:core:1.13.1] /home/runner/.gradle/caches/transforms-4/87bb9fd64458e449048a2eb082de9a06/transformed/core-1.13.1/AndroidManifest.xml:28:18-86
 	android:supportsRtl
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:18:9-35
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:19:9-35
 	android:label
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:16:9-41
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:17:9-41
 	android:icon
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:17:9-43
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:18:9-43
 	android:allowBackup
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:15:9-35
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:16:9-35
 	android:theme
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:19:9-67
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:20:9-67
 activity#kr.verifyme.rcssender.MainActivity
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:22:9-30:20
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:23:9-31:20
 	android:launchMode
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:25:13-43
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:26:13-43
 	android:exported
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:24:13-36
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:25:13-36
 	android:name
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:23:13-41
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:24:13-41
 intent-filter#action:name:android.intent.action.MAIN+category:name:android.intent.category.LAUNCHER
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:26:13-29:29
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:27:13-30:29
 action#android.intent.action.MAIN
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:27:17-69
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:28:17-69
 	android:name
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:27:25-66
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:28:25-66
 category#android.intent.category.LAUNCHER
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:28:17-77
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:29:17-77
 	android:name
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:28:27-74
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:29:27-74
 activity#kr.verifyme.rcssender.SettingsActivity
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:33:9-79
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:34:9-79
 	android:exported
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:33:52-76
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:34:52-76
 	android:name
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:33:19-51
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:34:19-51
 activity#kr.verifyme.rcssender.HistoryActivity
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:36:9-78
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:37:9-78
 	android:exported
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:36:51-75
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:37:51-75
 	android:name
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:36:19-50
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:37:19-50
 activity#kr.verifyme.rcssender.WakeScreenActivity
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:39:9-46:51
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:40:9-47:51
 	android:turnScreenOn
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:43:13-40
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:44:13-40
 	android:excludeFromRecents
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:45:13-46
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:46:13-46
 	android:showWhenLocked
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:42:13-42
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:43:13-42
 	android:launchMode
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:46:13-48
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:47:13-48
 	android:exported
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:41:13-37
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:42:13-37
 	android:theme
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:44:13-53
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:45:13-53
 	android:name
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:40:13-47
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:41:13-47
 service#kr.verifyme.rcssender.service.RcsPollingService
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:49:9-53:63
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:50:9-55:44
 	android:enabled
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:51:13-35
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:52:13-35
 	android:exported
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:52:13-37
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:53:13-37
+	android:stopWithTask
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:55:13-41
 	android:foregroundServiceType
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:53:13-60
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:54:13-60
 	android:name
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:50:13-54
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:51:13-54
 service#kr.verifyme.rcssender.service.RcsSendAccessibilityService
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:56:9-68:19
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:58:9-70:19
 	android:enabled
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:58:13-35
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:60:13-35
 	android:label
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:60:13-56
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:62:13-56
 	android:exported
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:59:13-36
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:61:13-36
 	android:permission
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:61:13-79
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:63:13-79
 	android:name
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:57:13-64
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:59:13-64
 intent-filter#action:name:android.accessibilityservice.AccessibilityService
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:62:13-64:29
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:64:13-66:29
 action#android.accessibilityservice.AccessibilityService
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:63:17-92
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:65:17-92
 	android:name
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:63:25-89
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:65:25-89
 meta-data#android.accessibilityservice
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:65:13-67:72
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:67:13-69:72
 	android:resource
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:67:17-69
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:69:17-69
 	android:name
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:66:17-60
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:68:17-60
 service#kr.verifyme.rcssender.keyboard.RcsSenderKeyboard
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:71:9-82:19
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:73:9-84:19
 	android:label
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:73:13-51
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:75:13-51
 	android:exported
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:75:13-36
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:77:13-36
 	android:permission
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:74:13-70
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:76:13-70
 	android:name
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:72:13-55
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:74:13-55
 intent-filter#action:name:android.view.InputMethod
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:76:13-78:29
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:78:13-80:29
 action#android.view.InputMethod
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:77:17-67
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:79:17-67
 	android:name
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:77:25-64
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:79:25-64
 meta-data#android.view.im
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:79:13-81:50
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:81:13-83:50
 	android:resource
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:81:17-47
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:83:17-47
 	android:name
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:80:17-47
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:82:17-47
 receiver#kr.verifyme.rcssender.BootReceiver
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:85:9-92:20
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:87:9-94:20
 	android:enabled
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:87:13-35
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:89:13-35
 	android:exported
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:88:13-36
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:90:13-36
 	android:name
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:86:13-41
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:88:13-41
 intent-filter#action:name:android.intent.action.BOOT_COMPLETED
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:89:13-91:29
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:91:13-93:29
 	android:priority
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:89:28-50
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:91:28-50
 action#android.intent.action.BOOT_COMPLETED
-ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:90:17-79
+ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:92:17-79
 	android:name
-		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:90:25-76
+		ADDED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml:92:25-76
 uses-sdk
 INJECTED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml reason: use-sdk injection requested
 INJECTED from /home/runner/workspace/artifacts/rcs-sender/app/src/main/AndroidManifest.xml
@@ -406,10 +414,6 @@ ADDED from [androidx.emoji2:emoji2:1.3.0] /home/runner/.gradle/caches/transforms
 		ADDED from [androidx.emoji2:emoji2:1.3.0] /home/runner/.gradle/caches/transforms-4/4ab1adc3474cb99ef992b7478f5a73d1/transformed/emoji2-1.3.0/AndroidManifest.xml:31:17-49
 	android:name
 		ADDED from [androidx.emoji2:emoji2:1.3.0] /home/runner/.gradle/caches/transforms-4/4ab1adc3474cb99ef992b7478f5a73d1/transformed/emoji2-1.3.0/AndroidManifest.xml:30:17-75
-uses-permission#android.permission.ACCESS_NETWORK_STATE
-ADDED from [androidx.work:work-runtime:2.9.0] /home/runner/.gradle/caches/transforms-4/477d4da973cf0cabfa86820f97a2890d/transformed/work-runtime-2.9.0/AndroidManifest.xml:24:5-79
-	android:name
-		ADDED from [androidx.work:work-runtime:2.9.0] /home/runner/.gradle/caches/transforms-4/477d4da973cf0cabfa86820f97a2890d/transformed/work-runtime-2.9.0/AndroidManifest.xml:24:22-76
 meta-data#androidx.work.WorkManagerInitializer
 ADDED from [androidx.work:work-runtime:2.9.0] /home/runner/.gradle/caches/transforms-4/477d4da973cf0cabfa86820f97a2890d/transformed/work-runtime-2.9.0/AndroidManifest.xml:34:13-36:52
 	android:value

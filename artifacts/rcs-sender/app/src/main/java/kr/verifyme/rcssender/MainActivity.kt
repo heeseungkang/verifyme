@@ -26,7 +26,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvStatus: TextView
     private lateinit var tvA11yStatus: TextView
     private lateinit var tvKeyboardStatus: TextView
-    private lateinit var tvDotnameId: TextView
+    private lateinit var tvDeviceId: TextView
     private lateinit var tvSentCount: TextView
     private lateinit var btnToggleService: Button
     private lateinit var btnSettings: Button
@@ -43,7 +43,7 @@ class MainActivity : AppCompatActivity() {
         tvStatus         = findViewById(R.id.tvServiceStatus)
         tvA11yStatus     = findViewById(R.id.tvA11yStatus)
         tvKeyboardStatus = findViewById(R.id.tvKeyboardStatus)
-        tvDotnameId      = findViewById(R.id.tvDeviceId)
+        tvDeviceId       = findViewById(R.id.tvDeviceId)
         tvSentCount      = findViewById(R.id.tvSentCount)
         btnToggleService  = findViewById(R.id.btnToggleService)
         btnSettings       = findViewById(R.id.btnSettings)
@@ -87,7 +87,11 @@ class MainActivity : AppCompatActivity() {
                 stopService(Intent(this, RcsPollingService::class.java))
             } else {
                 if (!DeviceAuth.isConfigured(this)) {
-                    Toast.makeText(this, "먼저 [설정]에서 Dotname ID를 입력하세요", Toast.LENGTH_LONG).show()
+                    Toast.makeText(
+                        this,
+                        "먼저 [설정]에서 Dotname ID 또는 기기 ID+시크릿을 입력하세요",
+                        Toast.LENGTH_LONG
+                    ).show()
                     return@setOnClickListener
                 }
                 startForegroundService(Intent(this, RcsPollingService::class.java))
@@ -106,8 +110,18 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        val id = DeviceAuth.getDotnameId(this)
-        tvDotnameId.text = if (id.isNotBlank()) "dotname=$id" else "(미설정)"
+        updateSourceStatus()
+    }
+
+    private fun updateSourceStatus() {
+        val parts = mutableListOf<String>()
+        val dotnameId = DeviceAuth.getDotnameId(this)
+        val deviceId  = DeviceAuth.getDeviceId(this)
+
+        if (dotnameId.isNotBlank()) parts.add("dotname=$dotnameId")
+        if (deviceId.isNotBlank())  parts.add("webhook 기기=$deviceId")
+
+        tvDeviceId.text = if (parts.isEmpty()) "(미설정)" else parts.joinToString("\n")
     }
 
     private fun requestBatteryOptimizationExemption() {
@@ -128,7 +142,7 @@ class MainActivity : AppCompatActivity() {
         return try {
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
             val installed = imm.inputMethodList.any { it.packageName == packageName }
-            val enabled = imm.enabledInputMethodList.any { it.packageName == packageName }
+            val enabled   = imm.enabledInputMethodList.any { it.packageName == packageName }
             when {
                 enabled   -> "✅ 키보드 활성화됨"
                 installed -> "🟡 키보드 인식됨 — [키보드 활성화 설정]에서 토글 ON"
@@ -139,21 +153,22 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private suspend fun updateUi(db: AppDatabase, sdf: SimpleDateFormat) {
+    private suspend fun updateUi(db: AppDatabase, @Suppress("UNUSED_PARAMETER") sdf: SimpleDateFormat) {
         val isRunning   = RcsPollingService.isRunning()
         val a11yEnabled = RcsSendAccessibilityService.instance != null
         val since = Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0)
         }.time
         val sentToday = db.sendJobDao().countSentSince(since)
-        val kbStatus = keyboardStatusText()
+        val kbStatus  = keyboardStatusText()
 
         runOnUiThread {
-            tvStatus.text      = if (isRunning) "🟢 실행 중" else "🔴 중지됨"
-            tvA11yStatus.text  = if (a11yEnabled) "✅ 접근성 서비스 활성" else "⚠️ 접근성 서비스 비활성"
+            tvStatus.text         = if (isRunning) "🟢 실행 중" else "🔴 중지됨"
+            tvA11yStatus.text     = if (a11yEnabled) "✅ 접근성 서비스 활성" else "⚠️ 접근성 서비스 비활성"
             tvKeyboardStatus.text = kbStatus
-            tvSentCount.text   = "오늘 발송: ${sentToday}건"
+            tvSentCount.text      = "오늘 발송: ${sentToday}건"
             btnToggleService.text = if (isRunning) "서비스 중지" else "서비스 시작"
+            updateSourceStatus()
         }
     }
 }

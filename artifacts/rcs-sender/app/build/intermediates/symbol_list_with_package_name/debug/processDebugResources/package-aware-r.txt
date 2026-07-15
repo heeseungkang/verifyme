@@ -3288,7 +3288,10 @@ id endToStart
 id enterAlways
 id enterAlwaysCollapsed
 id escape
+id etDeviceId
 id etDotnameId
+id etSecret
+id etServerUrl
 id exitUntilCollapsed
 id expand_activities_button
 id expanded_menu

@@ -12,7 +12,10 @@ id btnSettings
 id btnToggleService
 id btn_send
 id btn_switch_keyboard
+id etDeviceId
 id etDotnameId
+id etSecret
+id etServerUrl
 id lvHistory
 id tvA11yStatus
 id tvDeviceId

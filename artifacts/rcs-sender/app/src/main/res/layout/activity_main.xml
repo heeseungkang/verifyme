@@ -24,7 +24,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="dotname → Samsung RCS 자동 발송"
+            android:text="dotname 폴링 + webhook push → Samsung RCS"
             android:textSize="13sp"
             android:textColor="#666666"
             android:gravity="center"
@@ -74,12 +74,14 @@
                 android:textColor="#1976D2"
                 android:layout_marginBottom="8dp" />
 
+            <!-- 소스 상태 -->
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Dotname ID:"
+                android:text="발송 소스:"
                 android:textSize="12sp"
-                android:textColor="#888888" />
+                android:textColor="#888888"
+                android:layout_marginBottom="2dp" />
 
             <TextView
                 android:id="@+id/tvDeviceId"
@@ -141,12 +143,12 @@
             android:textColor="#FFFFFF"
             android:layout_marginBottom="8dp" />
 
-        <!-- dotname ID 설정 -->
+        <!-- 설정 -->
         <Button
             android:id="@+id/btnSettings"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="설정 (Dotname ID 입력)"
+            android:text="설정 (dotname / webhook 입력)"
             android:backgroundTint="#424242"
             android:textColor="#FFFFFF"
             android:layout_marginBottom="8dp" />
@@ -181,7 +183,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="1. [설정] → Dotname ID 입력\n2. [접근성 서비스] → RCS 자동발송 활성화\n3. [키보드 활성화] → RCS 발송기 키보드 토글 ON\n4. [배터리 최적화 제외] 설정\n5. [서비스 시작]\n\n▶ 60초마다 dotname 서버에서 대기 메시지를 가져와 5초마다 1건씩 RCS 발송합니다."
+                android:text="1. [설정] → dotname ID 또는 기기 ID+시크릿 입력\n2. [접근성 서비스] → RCS 자동발송 활성화\n3. [키보드 활성화] → RCS 발송기 키보드 토글 ON\n4. [배터리 최적화 제외] 설정\n5. [서비스 시작]\n\n▶ dotname: 60초마다 폴링 → 5초마다 1건 발송\n▶ webhook: WebSocket 실시간 push + 30초 REST 폴백\n▶ 두 소스가 동시에 활성화되면 함께 작동합니다."
                 android:textSize="13sp"
                 android:textColor="#1565C0" />
         </LinearLayout>

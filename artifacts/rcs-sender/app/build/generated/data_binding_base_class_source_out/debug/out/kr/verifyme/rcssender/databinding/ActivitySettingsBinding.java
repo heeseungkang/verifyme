@@ -24,13 +24,26 @@ public final class ActivitySettingsBinding implements ViewBinding {
   public final Button btnSaveSettings;
 
   @NonNull
+  public final EditText etDeviceId;
+
+  @NonNull
   public final EditText etDotnameId;
 
+  @NonNull
+  public final EditText etSecret;
+
+  @NonNull
+  public final EditText etServerUrl;
+
   private ActivitySettingsBinding(@NonNull ScrollView rootView, @NonNull Button btnSaveSettings,
-      @NonNull EditText etDotnameId) {
+      @NonNull EditText etDeviceId, @NonNull EditText etDotnameId, @NonNull EditText etSecret,
+      @NonNull EditText etServerUrl) {
     this.rootView = rootView;
     this.btnSaveSettings = btnSaveSettings;
+    this.etDeviceId = etDeviceId;
     this.etDotnameId = etDotnameId;
+    this.etSecret = etSecret;
+    this.etServerUrl = etServerUrl;
   }
 
   @Override
@@ -66,13 +79,32 @@ public final class ActivitySettingsBinding implements ViewBinding {
         break missingId;
       }
 
+      id = R.id.etDeviceId;
+      EditText etDeviceId = ViewBindings.findChildViewById(rootView, id);
+      if (etDeviceId == null) {
+        break missingId;
+      }
+
       id = R.id.etDotnameId;
       EditText etDotnameId = ViewBindings.findChildViewById(rootView, id);
       if (etDotnameId == null) {
         break missingId;
       }
 
-      return new ActivitySettingsBinding((ScrollView) rootView, btnSaveSettings, etDotnameId);
+      id = R.id.etSecret;
+      EditText etSecret = ViewBindings.findChildViewById(rootView, id);
+      if (etSecret == null) {
+        break missingId;
+      }
+
+      id = R.id.etServerUrl;
+      EditText etServerUrl = ViewBindings.findChildViewById(rootView, id);
+      if (etServerUrl == null) {
+        break missingId;
+      }
+
+      return new ActivitySettingsBinding((ScrollView) rootView, btnSaveSettings, etDeviceId,
+          etDotnameId, etSecret, etServerUrl);
     }
     String missingId = rootView.getResources().getResourceName(id);
     throw new NullPointerException("Missing required view with ID: ".concat(missingId));

@@ -4,33 +4,40 @@ import android.app.*
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.*
 import android.util.Log
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
+import androidx.work.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kr.verifyme.rcssender.MainActivity
 import kr.verifyme.rcssender.R
 import kr.verifyme.rcssender.WakeScreenActivity
 import kr.verifyme.rcssender.data.AppDatabase
 import kr.verifyme.rcssender.data.SendJobEntity
-import kr.verifyme.rcssender.network.DotnamePollClient
-import kr.verifyme.rcssender.network.DotnameSmsJob
 import kr.verifyme.rcssender.keyboard.RcsSenderKeyboard
+import kr.verifyme.rcssender.network.*
 import kr.verifyme.rcssender.util.DeviceAuth
 import java.util.Date
-import java.util.LinkedList
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.TimeUnit
 
 /**
- * RCS 발송 포그라운드 서비스 — dotname 직접 연동 버전.
+ * RCS 발송 포그라운드 서비스 — 배터리 최적화 + 백그라운드 신뢰성 버전.
  *
- * smsnow 동작 방식을 RCS로 재구현:
- *   - 60초마다 dotname API에서 대기 메시지 일괄 수신
- *     GET https://www.dotname.co.kr/sendsms.php?dotname=<id>
- *   - 5초마다 큐에서 1건씩 꺼내 Samsung Messages(RCS)로 발송
- *   - 발송 결과는 로컬 DB에만 저장 (verify.me.kr 불필요)
+ * 두 소스 동시 운용:
+ *   ① dotname 직접 폴링 (60~120s 적응형)
+ *   ② verify.me.kr WebSocket push + REST 폴링 폴백 (30s)
+ *
+ * 최적화:
+ *   - Channel<InternalSmsJob> 사용 → 빈 큐일 때 CPU 소비 없음 (5s 폴링 제거)
+ *   - 폴링/발송 중 PARTIAL_WAKE_LOCK으로 Doze 방지
+ *   - 오프라인 시 네트워크 요청 스킵
+ *   - dotname 빈 응답 연속 시 60s→120s 백오프
+ *   - WorkManager 워치독 등록 (15분 주기 서비스 생존 확인)
  */
 class RcsPollingService : LifecycleService() {
 
@@ -39,66 +46,101 @@ class RcsPollingService : LifecycleService() {
         private const val NOTIF_CHANNEL = "rcs_sender_fg"
         private const val NOTIF_ID = 2001
 
-        /** dotname API 폴링 주기 (60초) */
-        private const val FETCH_INTERVAL_MS = 60_000L
-
-        /** 발송 간격 (5초) — smsnow 동일 */
-        private const val SEND_INTERVAL_MS = 5_000L
+        private const val DOTNAME_FETCH_MIN_MS =  60_000L   // 기본 폴링 주기
+        private const val DOTNAME_FETCH_MAX_MS = 120_000L   // 빈 응답 연속 시 최대 주기
+        private const val DOTNAME_BACKOFF_STEP =  30_000L   // 빈 응답 1회당 증가량
+        private const val WEBHOOK_POLL_MS      =  30_000L   // REST 폴백 주기
+        private const val WAKELOCK_FETCH_MS    =  30_000L   // 폴링용 웨이크락 최대 유지시간
+        private const val WAKELOCK_SEND_MS     = 120_000L   // 발송용 웨이크락 최대 유지시간
 
         const val ACTION_STOP = "kr.verifyme.rcssender.STOP"
 
         private var running = false
         fun isRunning() = running
+
+        /** WorkManager 워치독 등록 (BootReceiver / Service 시작 시 호출) */
+        fun scheduleWatchdog(ctx: Context) {
+            val req = PeriodicWorkRequestBuilder<ServiceWatchdogWorker>(15, TimeUnit.MINUTES)
+                .setInitialDelay(5, TimeUnit.MINUTES)
+                .setConstraints(Constraints.NONE)
+                .build()
+            WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(
+                "rcs_watchdog",
+                ExistingPeriodicWorkPolicy.UPDATE,
+                req,
+            )
+        }
     }
 
     private lateinit var dotnamePollClient: DotnamePollClient
+    private lateinit var apiClient: ApiClient
+    private var wsClient: SmsWebSocketClient? = null
     private lateinit var db: AppDatabase
+    private lateinit var wakeLock: PowerManager.WakeLock
 
-    /** 수신된 미발송 메시지 큐 (FIFO) */
-    private val pendingQueue: LinkedList<DotnameSmsJob> = LinkedList()
-    private val queueLock = Any()
+    /** 두 소스의 job을 합치는 코루틴 채널 — 비어있으면 소비자가 suspend하여 CPU 낭비 없음 */
+    private val jobChannel = Channel<InternalSmsJob>(Channel.UNLIMITED)
 
-    private val isSending = AtomicBoolean(false)
-
-    private var fetchJob: Job? = null
+    private var dotnameIntervalMs = DOTNAME_FETCH_MIN_MS
+    private var dotnameJob: Job? = null
+    private var webhookPollJob: Job? = null
     private var sendJob: Job? = null
 
-    // -----------------------------------------------------------------------
+    // -------------------------------------------------------------------------
     // 생명주기
-    // -----------------------------------------------------------------------
+    // -------------------------------------------------------------------------
 
     override fun onCreate() {
         super.onCreate()
         running = true
+
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "rcssender::Processing")
+            .also { it.setReferenceCounted(false) }
+
         dotnamePollClient = DotnamePollClient(this)
+        apiClient = ApiClient(this)
         db = AppDatabase.getInstance(this)
+
         createNotificationChannel()
         startFg()
-        startFetchLoop()
+
+        if (DeviceAuth.isDotnameConfigured(this)) {
+            startDotnameLoop()
+            Log.i(TAG, "dotname 폴링 활성화")
+        }
+        if (DeviceAuth.isWebhookConfigured(this)) {
+            startWebhookPollLoop()
+            startWebSocket()
+            Log.i(TAG, "webhook 클라이언트 활성화")
+        }
         startSendLoop()
-        Log.i(TAG, "RcsPollingService started (dotname direct mode)")
+        scheduleWatchdog(this)
+
+        Log.i(TAG, "RcsPollingService started")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        if (intent?.action == ACTION_STOP) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
+        if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
         return START_STICKY
     }
 
     override fun onDestroy() {
         running = false
-        fetchJob?.cancel()
+        dotnameJob?.cancel()
+        webhookPollJob?.cancel()
         sendJob?.cancel()
+        wsClient?.stop()
+        jobChannel.close()
+        if (wakeLock.isHeld) wakeLock.release()
         Log.i(TAG, "RcsPollingService stopped")
         super.onDestroy()
     }
 
-    // -----------------------------------------------------------------------
-    // 포그라운드 서비스 알림
-    // -----------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // 포그라운드 알림
+    // -------------------------------------------------------------------------
 
     private fun startFg() {
         val notif = buildNotification("발송 대기 중")
@@ -111,7 +153,7 @@ class RcsPollingService : LifecycleService() {
 
     private fun createNotificationChannel() {
         val ch = NotificationChannel(NOTIF_CHANNEL, "RCS 발송 서비스", NotificationManager.IMPORTANCE_LOW)
-        ch.description = "dotname 서버에서 발송 작업을 받아 삼성 채팅+로 전송합니다"
+        ch.description = "dotname / webhook 작업을 받아 삼성 채팅+로 발송합니다"
         ch.setShowBadge(false)
         getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
     }
@@ -135,77 +177,150 @@ class RcsPollingService : LifecycleService() {
         getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(text))
     }
 
-    // -----------------------------------------------------------------------
-    // dotname 폴링 루프 (60초마다)
-    // -----------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // 네트워크 확인
+    // -------------------------------------------------------------------------
 
-    private fun startFetchLoop() {
-        fetchJob = lifecycleScope.launch {
+    private fun isNetworkAvailable(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+               caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    // -------------------------------------------------------------------------
+    // ① dotname 폴링 루프 — 적응형 간격 (60~120s)
+    // -------------------------------------------------------------------------
+
+    private fun startDotnameLoop() {
+        dotnameJob = lifecycleScope.launch(Dispatchers.IO) {
             while (isActive) {
-                if (DeviceAuth.isConfigured(this@RcsPollingService)) {
-                    doFetch()
+                if (isNetworkAvailable()) {
+                    val found = doFetchDotname()
+                    // 빈 응답 연속 → 백오프; job 발견 → 즉시 리셋
+                    dotnameIntervalMs = if (found > 0) {
+                        DOTNAME_FETCH_MIN_MS
+                    } else {
+                        minOf(dotnameIntervalMs + DOTNAME_BACKOFF_STEP, DOTNAME_FETCH_MAX_MS)
+                    }
+                } else {
+                    Log.d(TAG, "[dotname] 오프라인 — 스킵")
                 }
-                delay(FETCH_INTERVAL_MS)
+                delay(dotnameIntervalMs)
             }
         }
     }
 
-    private suspend fun doFetch() {
-        try {
+    /** @return 새로 큐에 추가된 job 수 */
+    private suspend fun doFetchDotname(): Int {
+        acquireWakeLock(WAKELOCK_FETCH_MS)
+        return try {
             val jobs = dotnamePollClient.fetchPendingJobs()
-            if (jobs.isEmpty()) return
-
-            synchronized(queueLock) {
-                pendingQueue.addAll(jobs)
-                Log.i(TAG, "Fetched ${jobs.size} jobs → queue=${pendingQueue.size}")
+            if (jobs.isNotEmpty()) {
+                val internal = jobs.map { j ->
+                    InternalSmsJob(
+                        jobId   = UUID.randomUUID().toString(),
+                        to      = j.to,
+                        message = j.text,
+                        source  = JobSource.DOTNAME,
+                    )
+                }
+                internal.forEach { jobChannel.send(it) }
+                Log.i(TAG, "[dotname] ${jobs.size}건 추가")
+                updateNotification("dotname ${jobs.size}건 수신")
             }
-
-            val queueSize = synchronized(queueLock) { pendingQueue.size }
-            updateNotification("대기 ${queueSize}건")
+            jobs.size
         } catch (e: Exception) {
-            Log.w(TAG, "Fetch error: ${e.message}")
+            Log.w(TAG, "[dotname] fetch 오류: ${e.message}")
+            0
+        } finally {
+            releaseWakeLock()
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 발송 루프 (5초마다 1건)
-    // -----------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // ② webhook REST 폴링 루프 (30s 폴백)
+    // -------------------------------------------------------------------------
+
+    private fun startWebhookPollLoop() {
+        webhookPollJob = lifecycleScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                delay(WEBHOOK_POLL_MS)
+                if (isNetworkAvailable()) doFetchWebhook()
+                else Log.d(TAG, "[webhook] 오프라인 — 스킵")
+            }
+        }
+    }
+
+    private suspend fun doFetchWebhook() {
+        acquireWakeLock(WAKELOCK_FETCH_MS)
+        try {
+            val job = apiClient.pollJob() ?: return
+            enqueueWebhookJob(job)
+            Log.i(TAG, "[webhook] poll job: ${job.job_id}")
+        } catch (e: Exception) {
+            Log.w(TAG, "[webhook] poll 오류: ${e.message}")
+        } finally {
+            releaseWakeLock()
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // ③ WebSocket 실시간 push
+    // -------------------------------------------------------------------------
+
+    private fun startWebSocket() {
+        wsClient = SmsWebSocketClient(
+            ctx = this,
+            onJobReceived = { job ->
+                enqueueWebhookJob(job)
+                Log.i(TAG, "[ws] job 수신: ${job.job_id}")
+            },
+            onPollNow = {
+                lifecycleScope.launch(Dispatchers.IO) { doFetchWebhook() }
+            }
+        )
+        wsClient?.start()
+    }
+
+    private fun enqueueWebhookJob(job: SendJob) {
+        val internal = InternalSmsJob(
+            jobId    = job.job_id,
+            to       = job.recipient,
+            message  = job.message,
+            source   = JobSource.WEBHOOK,
+            apiJobId = job.job_id,
+            priority = job.priority,
+        )
+        lifecycleScope.launch { jobChannel.send(internal) }
+    }
+
+    // -------------------------------------------------------------------------
+    // 발송 루프 — Channel suspend 방식: 빈 큐에서는 CPU 소비 없음
+    // -------------------------------------------------------------------------
 
     private fun startSendLoop() {
         sendJob = lifecycleScope.launch {
-            while (isActive) {
-                delay(SEND_INTERVAL_MS)
-                if (!isSending.get() && DeviceAuth.isConfigured(this@RcsPollingService)) {
-                    val next = synchronized(queueLock) { pendingQueue.poll() }
-                    if (next != null) {
-                        dispatchJob(next)
-                    }
-                }
+            for (job in jobChannel) {
+                dispatchJobSuspend(job)
             }
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Job 발송 처리
-    // -----------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // Job 발송 처리 (suspending — 완료될 때까지 다음 job 처리 안 함)
+    // -------------------------------------------------------------------------
 
-    private fun dispatchJob(job: DotnameSmsJob) {
-        if (!isSending.compareAndSet(false, true)) {
-            // 발송 중이면 큐 앞에 되돌려 놓기
-            synchronized(queueLock) { pendingQueue.addFirst(job) }
-            return
-        }
-
-        val jobId = UUID.randomUUID().toString()
-
-        lifecycleScope.launch {
-            // 로컬 DB에 기록
+    private suspend fun dispatchJobSuspend(job: InternalSmsJob) {
+        acquireWakeLock(WAKELOCK_SEND_MS)
+        try {
             db.sendJobDao().insert(
                 SendJobEntity(
-                    jobId = jobId,
-                    recipient = job.to,
-                    message = job.text,
-                    priority = "normal",
+                    jobId       = job.jobId,
+                    recipient   = job.to,
+                    message     = job.message,
+                    priority    = job.priority,
                     localStatus = "sending",
                 )
             )
@@ -213,74 +328,91 @@ class RcsPollingService : LifecycleService() {
 
             val a11y = RcsSendAccessibilityService.instance
             if (a11y == null) {
-                Log.w(TAG, "AccessibilityService not available")
-                db.sendJobDao().updateStatus(
-                    jobId = jobId,
-                    status = "failed",
-                    sendType = null,
-                    errorMessage = "접근성 서비스 비활성",
-                    sentAt = null,
-                )
-                isSending.set(false)
-                return@launch
+                Log.w(TAG, "접근성 서비스 비활성")
+                finishJob(job, "failed", null, "접근성 서비스 비활성")
+                return
             }
 
-            // 커스텀 키보드를 위해 SharedPreferences에 pending job 저장
             getSharedPreferences(RcsSenderKeyboard.PREFS_NAME, MODE_PRIVATE).edit()
-                .putString(RcsSenderKeyboard.KEY_MESSAGE, job.text)
-                .putString(RcsSenderKeyboard.KEY_JOB_ID, jobId)
+                .putString(RcsSenderKeyboard.KEY_MESSAGE, job.message)
+                .putString(RcsSenderKeyboard.KEY_JOB_ID, job.jobId)
                 .putBoolean(RcsSenderKeyboard.KEY_READY, true)
                 .apply()
 
             val screenWasOff = wakeScreen()
             if (screenWasOff) delay(400L)
 
+            // 콜백을 suspend로 브릿지
+            val result = CompletableDeferred<Pair<String, String?>>()
+
             val sent = a11y.sendMessage(
                 RcsSendAccessibilityService.SendRequest(
-                    jobId = jobId,
-                    phone = job.to,
-                    message = job.text,
+                    jobId        = job.jobId,
+                    phone        = job.to,
+                    message      = job.message,
                     screenWasOff = screenWasOff,
                 ) { status, sendType ->
-                    lifecycleScope.launch {
-                        val isSuccess = status in listOf("sent", "submitted", "confirmed")
-                        db.sendJobDao().updateStatus(
-                            jobId = jobId,
-                            status = status,
-                            sendType = sendType,
-                            errorMessage = if (isSuccess) null else "발송 실패",
-                            sentAt = if (isSuccess) Date() else null,
-                        )
-                        isSending.set(false)
-                        val queueSize = synchronized(queueLock) { pendingQueue.size }
-                        updateNotification(if (queueSize > 0) "대기 ${queueSize}건" else "발송 완료 — 대기 중")
-                        Log.i(TAG, "Job $jobId → $status (queue=$queueSize)")
-                    }
+                    result.complete(Pair(status, sendType))
                 }
             )
 
             if (!sent) {
-                db.sendJobDao().updateStatus(
-                    jobId = jobId, status = "failed",
-                    sendType = null, errorMessage = "AccessibilityService 사용 불가", sentAt = null,
-                )
-                isSending.set(false)
+                finishJob(job, "failed", null, "AccessibilityService 사용 불가")
                 WakeScreenActivity.finishWake()
+                return
             }
+
+            val (status, sendType) = try {
+                withTimeout(65_000L) { result.await() }
+            } catch (e: TimeoutCancellationException) {
+                Log.w(TAG, "발송 타임아웃: ${job.jobId}")
+                Pair("failed", null)
+            }
+            finishJob(job, status, sendType, if (status in listOf("sent", "submitted", "confirmed")) null else "발송 실패")
+
+        } finally {
+            releaseWakeLock()
         }
     }
 
-    // -----------------------------------------------------------------------
+    private suspend fun finishJob(
+        job: InternalSmsJob,
+        status: String,
+        sendType: String?,
+        errorMessage: String?,
+    ) {
+        val isSuccess = status in listOf("sent", "submitted", "confirmed")
+        db.sendJobDao().updateStatus(
+            jobId        = job.jobId,
+            status       = status,
+            sendType     = sendType,
+            errorMessage = errorMessage,
+            sentAt       = if (isSuccess) Date() else null,
+        )
+
+        if (job.source == JobSource.WEBHOOK && job.apiJobId != null) {
+            try {
+                withContext(Dispatchers.IO) {
+                    apiClient.reportResult(job.apiJobId, status, sendType, errorMessage)
+                }
+                Log.d(TAG, "[webhook] 결과 보고: ${job.apiJobId} → $status")
+            } catch (e: Exception) {
+                Log.w(TAG, "[webhook] 결과 보고 실패: ${e.message}")
+            }
+        }
+
+        val label = if (isSuccess) "발송 완료 — 대기 중" else "발송 실패: ${maskPhone(job.to)}"
+        updateNotification(label)
+        Log.i(TAG, "Job ${job.jobId} [${job.source}] → $status")
+    }
+
+    // -------------------------------------------------------------------------
     // 화면 켜기
-    // -----------------------------------------------------------------------
+    // -------------------------------------------------------------------------
 
     private fun wakeScreen(): Boolean {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         if (pm.isInteractive) return false
-
-        val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "rcssender::CpuWakeLock")
-        wl.acquire(30_000L)
-
         try {
             startActivity(
                 Intent(this, WakeScreenActivity::class.java).apply {
@@ -288,9 +420,23 @@ class RcsPollingService : LifecycleService() {
                 }
             )
         } catch (e: Exception) {
-            Log.w(TAG, "WakeScreen launch failed: ${e.message}")
+            Log.w(TAG, "WakeScreen 실패: ${e.message}")
         }
         return true
+    }
+
+    // -------------------------------------------------------------------------
+    // 웨이크락 헬퍼
+    // -------------------------------------------------------------------------
+
+    @Synchronized
+    private fun acquireWakeLock(timeoutMs: Long) {
+        if (!wakeLock.isHeld) wakeLock.acquire(timeoutMs)
+    }
+
+    @Synchronized
+    private fun releaseWakeLock() {
+        if (wakeLock.isHeld) wakeLock.release()
     }
 
     private fun maskPhone(phone: String) =
