@@ -37,10 +37,17 @@ class RcsSenderKeyboard : InputMethodService() {
         const val KEY_JOB_ID       = "pending_job_id"
         const val KEY_READY        = "pending_ready"
 
+        /** 자동발송 로직을 적용할 삼성 메시지 계열 패키지 */
         private val SAMSUNG_PKGS = setOf(
             "com.samsung.android.messaging",
             "com.samsung.android.chat",
+            "com.samsung.android.mms",
+            "com.samsung.android.chatplus",
+            "com.sec.android.app.messages",
         )
+
+        /** 자체 앱 — 설정 화면 등에서 일반 키보드로 즉시 전환 */
+        private const val OWN_PKG = "kr.verifyme.rcssender"
 
         @Volatile var instance: RcsSenderKeyboard? = null
             private set
@@ -95,11 +102,14 @@ class RcsSenderKeyboard : InputMethodService() {
         currentPkg = editorInfo?.packageName
         updateStatusText()
 
-        // Samsung Messages가 아닌 앱(설정 화면 등)에서 포커스 → 일반 키보드로 즉시 전환
-        if (currentPkg !in SAMSUNG_PKGS) {
+        // 자체 앱(설정 화면 등) → 일반 키보드로 즉시 전환하여 정상 타이핑 가능
+        if (currentPkg == OWN_PKG) {
             switchToPreviousInputMethod()
             return
         }
+
+        // 삼성 메시지 계열이 아닌 앱 → 키보드만 표시하고 자동발송 로직은 실행하지 않음
+        if (currentPkg !in SAMSUNG_PKGS) return
 
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         val ready   = prefs.getBoolean(KEY_READY, false)
