@@ -95,7 +95,11 @@ class RcsSenderKeyboard : InputMethodService() {
         currentPkg = editorInfo?.packageName
         updateStatusText()
 
-        if (currentPkg !in SAMSUNG_PKGS) return
+        // Samsung Messages가 아닌 앱(설정 화면 등)에서 포커스 → 일반 키보드로 즉시 전환
+        if (currentPkg !in SAMSUNG_PKGS) {
+            switchToPreviousInputMethod()
+            return
+        }
 
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         val ready   = prefs.getBoolean(KEY_READY, false)
