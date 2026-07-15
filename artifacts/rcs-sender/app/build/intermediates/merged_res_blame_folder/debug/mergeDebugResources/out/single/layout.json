@@ -1,14 +1,18 @@
 [
     {
-        "merged": "kr.verifyme.rcssender.app-mergeDebugResources-42:/layout/activity_settings.xml",
-        "source": "kr.verifyme.rcssender.app-main-45:/layout/activity_settings.xml"
+        "merged": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-mergeDebugResources-42:/layout/activity_history.xml",
+        "source": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-main-45:/layout/activity_history.xml"
     },
     {
-        "merged": "kr.verifyme.rcssender.app-mergeDebugResources-42:/layout/activity_main.xml",
-        "source": "kr.verifyme.rcssender.app-main-45:/layout/activity_main.xml"
+        "merged": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-mergeDebugResources-42:/layout/activity_main.xml",
+        "source": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-main-45:/layout/activity_main.xml"
     },
     {
-        "merged": "kr.verifyme.rcssender.app-mergeDebugResources-42:/layout/activity_history.xml",
-        "source": "kr.verifyme.rcssender.app-main-45:/layout/activity_history.xml"
+        "merged": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-mergeDebugResources-42:/layout/activity_settings.xml",
+        "source": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-main-45:/layout/activity_settings.xml"
+    },
+    {
+        "merged": "kr.verifyme.rcssender.app-mergeDebugResources-42:/layout/keyboard_view.xml",
+        "source": "kr.verifyme.rcssender.app-main-45:/layout/keyboard_view.xml"
     }
 ]

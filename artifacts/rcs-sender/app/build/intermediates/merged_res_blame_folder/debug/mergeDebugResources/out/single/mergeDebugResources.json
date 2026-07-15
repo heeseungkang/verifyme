@@ -1,26 +1,38 @@
 [
     {
-        "merged": "kr.verifyme.rcssender.app-debug-43:/layout_activity_settings.xml.flat",
-        "source": "kr.verifyme.rcssender.app-main-45:/layout/activity_settings.xml"
+        "merged": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-debug-43:/drawable_ic_launcher_foreground.xml.flat",
+        "source": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-main-45:/drawable/ic_launcher_foreground.xml"
     },
     {
-        "merged": "kr.verifyme.rcssender.app-debug-43:/drawable_ic_launcher_foreground.xml.flat",
-        "source": "kr.verifyme.rcssender.app-main-45:/drawable/ic_launcher_foreground.xml"
+        "merged": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-debug-43:/layout_activity_history.xml.flat",
+        "source": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-main-45:/layout/activity_history.xml"
     },
     {
-        "merged": "kr.verifyme.rcssender.app-debug-43:/layout_activity_history.xml.flat",
-        "source": "kr.verifyme.rcssender.app-main-45:/layout/activity_history.xml"
+        "merged": "kr.verifyme.rcssender.app-debug-43:/layout_keyboard_view.xml.flat",
+        "source": "kr.verifyme.rcssender.app-main-45:/layout/keyboard_view.xml"
     },
     {
-        "merged": "kr.verifyme.rcssender.app-debug-43:/layout_activity_main.xml.flat",
-        "source": "kr.verifyme.rcssender.app-main-45:/layout/activity_main.xml"
+        "merged": "kr.verifyme.rcssender.app-debug-43:/xml_method.xml.flat",
+        "source": "kr.verifyme.rcssender.app-main-45:/xml/method.xml"
+    },
+    {
+        "merged": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-debug-43:/mipmap-hdpi_ic_launcher.xml.flat",
+        "source": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-main-45:/mipmap-hdpi/ic_launcher.xml"
     },
     {
         "merged": "kr.verifyme.rcssender.app-debug-43:/xml_accessibility_service_config.xml.flat",
         "source": "kr.verifyme.rcssender.app-main-45:/xml/accessibility_service_config.xml"
     },
     {
-        "merged": "kr.verifyme.rcssender.app-debug-43:/mipmap-hdpi_ic_launcher.xml.flat",
-        "source": "kr.verifyme.rcssender.app-main-45:/mipmap-hdpi/ic_launcher.xml"
+        "merged": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-debug-43:/layout_activity_settings.xml.flat",
+        "source": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-main-45:/layout/activity_settings.xml"
+    },
+    {
+        "merged": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-debug-43:/xml_accessibility_service_config.xml.flat",
+        "source": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-main-45:/xml/accessibility_service_config.xml"
+    },
+    {
+        "merged": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-debug-43:/layout_activity_main.xml.flat",
+        "source": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-main-45:/layout/activity_main.xml"
     }
 ]

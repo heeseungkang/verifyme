@@ -3202,6 +3202,8 @@ id btnIgnoreBattery
 id btnSaveSettings
 id btnSettings
 id btnToggleService
+id btn_send
+id btn_switch_keyboard
 id buttonPanel
 id cache_measures
 id callMeasure
@@ -3589,6 +3591,7 @@ id tvA11yStatus
 id tvDeviceId
 id tvSentCount
 id tvServiceStatus
+id tv_status
 id unchecked
 id uniform
 id unlabeled
@@ -3747,6 +3750,7 @@ layout design_text_input_end_icon
 layout design_text_input_start_icon
 layout ime_base_split_test_activity
 layout ime_secondary_split_test_activity
+layout keyboard_view
 layout m3_alert_dialog
 layout m3_alert_dialog_actions
 layout m3_alert_dialog_title
@@ -3870,6 +3874,8 @@ string hide_bottom_view_on_scroll_behavior
 string history_title
 string icon_content_description
 string item_view_role_description
+string keyboard_description
+string keyboard_label
 string m3_exceed_max_badge_text_suffix
 string m3_ref_typeface_brand_medium
 string m3_ref_typeface_brand_regular
@@ -4622,6 +4628,7 @@ style Theme_MaterialComponents_Light_NoActionBar_Bridge
 style Theme_MaterialComponents_NoActionBar
 style Theme_MaterialComponents_NoActionBar_Bridge
 style Theme_RcsSender
+style Theme_Transparent
 style ThemeOverlay_AppCompat
 style ThemeOverlay_AppCompat_ActionBar
 style ThemeOverlay_AppCompat_Dark
@@ -5274,3 +5281,4 @@ styleable ViewStubCompat android_id android_layout android_inflatedId
 styleable ViewTransition android_id SharedValue SharedValueId clearsTag duration ifTagNotSet ifTagSet motionInterpolator motionTarget onStateTransition pathMotionArc setsTag transitionDisable upDuration viewTransitionMode
 styleable include constraintSet
 xml accessibility_service_config
+xml method

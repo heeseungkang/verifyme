@@ -8,6 +8,8 @@ id btnIgnoreBattery
 id btnSaveSettings
 id btnSettings
 id btnToggleService
+id btn_send
+id btn_switch_keyboard
 id etDeviceId
 id etDeviceSecret
 id etServerUrl
@@ -16,9 +18,11 @@ id tvA11yStatus
 id tvDeviceId
 id tvSentCount
 id tvServiceStatus
+id tv_status
 layout activity_history
 layout activity_main
 layout activity_settings
+layout keyboard_view
 mipmap ic_launcher
 string accessibility_description
 string accessibility_label
@@ -26,6 +30,8 @@ string app_name
 string device_id_hint
 string device_secret_hint
 string history_title
+string keyboard_description
+string keyboard_label
 string notification_channel_desc
 string notification_channel_name
 string notification_text
@@ -38,4 +44,6 @@ string status_idle
 string status_running
 string stop_service
 style Theme.RcsSender
+style Theme.Transparent
 xml accessibility_service_config
+xml method

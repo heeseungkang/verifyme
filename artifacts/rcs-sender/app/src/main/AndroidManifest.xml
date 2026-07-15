@@ -35,7 +35,7 @@
         <!-- 발송 이력 화면 -->
         <activity android:name=".HistoryActivity" android:exported="false" />
 
-        <!-- 화면 꺼짐 시 화면 켜기용 투명 액티비티 (FULL_WAKE_LOCK 대체, Android 8.1+) -->
+        <!-- 화면 켜기용 투명 액티비티 -->
         <activity
             android:name=".WakeScreenActivity"
             android:exported="false"
@@ -45,7 +45,7 @@
             android:excludeFromRecents="true"
             android:launchMode="singleInstance" />
 
-        <!-- 발송 포그라운드 서비스 (poll + WebSocket) -->
+        <!-- 발송 포그라운드 서비스 -->
         <service
             android:name=".service.RcsPollingService"
             android:enabled="true"
@@ -65,6 +65,20 @@
             <meta-data
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- RCS 자동발송 전용 키보드 (IME) -->
+        <service
+            android:name=".keyboard.RcsSenderKeyboard"
+            android:label="@string/keyboard_label"
+            android:permission="android.permission.BIND_INPUT_METHOD"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/method" />
         </service>
 
         <!-- 부팅 시 서비스 재시작 -->

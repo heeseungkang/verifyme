@@ -17,6 +17,7 @@ import kr.verifyme.rcssender.data.SendJobEntity
 import kr.verifyme.rcssender.network.ApiClient
 import kr.verifyme.rcssender.network.SendJob
 import kr.verifyme.rcssender.network.SmsWebSocketClient
+import kr.verifyme.rcssender.keyboard.RcsSenderKeyboard
 import kr.verifyme.rcssender.util.DeviceAuth
 import java.util.Date
 import java.util.concurrent.atomic.AtomicBoolean
@@ -189,6 +190,16 @@ class RcsPollingService : LifecycleService() {
             isSending.set(false)
             return
         }
+
+        // 커스텀 키보드를 위해 SharedPreferences 에 pending job 저장
+        // RcsSenderKeyboard.onStartInputView() 가 Samsung Messages 화면 진입 시 이 값을 읽어
+        // InputConnection.commitText() + performEditorAction(IME_ACTION_SEND) 를 실행한다.
+        getSharedPreferences(RcsSenderKeyboard.PREFS_NAME, MODE_PRIVATE).edit()
+            .putString(RcsSenderKeyboard.KEY_MESSAGE, job.message)
+            .putString(RcsSenderKeyboard.KEY_JOB_ID, job.job_id)
+            .putBoolean(RcsSenderKeyboard.KEY_READY, true)
+            .apply()
+        Log.i(TAG, "Keyboard prefs written for job=${job.job_id}")
 
         // 화면 켜기 — Android 16 대응 (FULL_WAKE_LOCK 제거)
         val screenWasOff = wakeScreen()

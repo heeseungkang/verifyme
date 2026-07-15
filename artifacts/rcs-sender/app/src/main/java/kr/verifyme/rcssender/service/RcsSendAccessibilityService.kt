@@ -1,9 +1,9 @@
 package kr.verifyme.rcssender.service
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.AccessibilityWindowInfo
 import android.accessibilityservice.GestureDescription
 import android.content.ClipData
+import android.view.accessibility.AccessibilityWindowInfo
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -101,6 +101,19 @@ class RcsSendAccessibilityService : AccessibilityService() {
         instance = null
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
+    }
+
+    /**
+     * 커스텀 키보드(RcsSenderKeyboard)가 텍스트를 이미 InputConnection으로 주입한 뒤
+     * 호출하는 폴백 — 접근성 서비스가 Samsung Messages 전송 버튼을 직접 클릭한다.
+     */
+    fun triggerSendButtonClick() {
+        if (state != State.COMPOSING) {
+            Log.w(TAG, "triggerSendButtonClick ignored — state=$state")
+            return
+        }
+        toast("🖱️ 키보드 요청: 전송 버튼 클릭")
+        scheduleClickSend(0)
     }
 
     fun sendMessage(req: SendRequest): Boolean {
