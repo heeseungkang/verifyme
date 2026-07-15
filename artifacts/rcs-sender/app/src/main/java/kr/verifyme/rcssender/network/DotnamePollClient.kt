@@ -5,6 +5,7 @@ import android.util.Log
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kr.verifyme.rcssender.util.DeviceAuth
+import kr.verifyme.rcssender.util.PollLogger
 import okhttp3.*
 import java.util.concurrent.TimeUnit
 
@@ -43,16 +44,19 @@ class DotnamePollClient(private val ctx: Context) {
 
             val url = "$BASE_URL?dotname=${id}"
             Log.d(TAG, "Polling: $url")
+            PollLogger.log("📡 폴링: $url")
 
             val resp = try {
                 http.newCall(Request.Builder().url(url).get().build()).execute()
             } catch (e: Exception) {
                 Log.w(TAG, "Network error: ${e.message}")
+                PollLogger.log("❌ 네트워크 오류: ${e.message}")
                 return@withContext emptyList<DotnameSmsJob>()
             }
 
             if (!resp.isSuccessful) {
                 Log.w(TAG, "HTTP ${resp.code}")
+                PollLogger.log("❌ HTTP ${resp.code} 응답 오류")
                 resp.close()
                 return@withContext emptyList<DotnameSmsJob>()
             }
@@ -65,9 +69,11 @@ class DotnamePollClient(private val ctx: Context) {
                 val list: List<DotnameSmsJob>? = gson.fromJson(body, type)
                 val result = list ?: emptyList()
                 Log.i(TAG, "Fetched ${result.size} pending jobs")
+                PollLogger.log("📥 수신: ${result.size}건")
                 result
             } catch (e: Exception) {
                 Log.w(TAG, "Parse error: ${e.message} | body=$body")
+                PollLogger.log("❌ 파싱 오류: ${e.message}")
                 emptyList()
             }
         }

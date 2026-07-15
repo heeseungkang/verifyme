@@ -2,6 +2,7 @@ R_DEF: Internal format may change without notice
 local
 color ic_launcher_background
 drawable ic_launcher_foreground
+id btnClearLog
 id btnEnableA11y
 id btnHistory
 id btnIgnoreBattery
@@ -17,10 +18,12 @@ id etDotnameId
 id etSecret
 id etServerUrl
 id lvHistory
+id scrollLog
 id tvA11yStatus
 id tvDeviceId
 id tvKeyboardStatus
 id tvNotifStatus
+id tvPollLog
 id tvSentCount
 id tvServiceStatus
 id tv_status

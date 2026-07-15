@@ -21,6 +21,7 @@ import kr.verifyme.rcssender.data.SendJobEntity
 import kr.verifyme.rcssender.keyboard.RcsSenderKeyboard
 import kr.verifyme.rcssender.network.*
 import kr.verifyme.rcssender.util.DeviceAuth
+import kr.verifyme.rcssender.util.PollLogger
 import java.util.Collections
 import java.util.Date
 import java.util.UUID
@@ -116,14 +117,20 @@ class RcsPollingService : LifecycleService() {
             return
         }
 
+        PollLogger.clear()
         if (DeviceAuth.isDotnameConfigured(this)) {
             startDotnameLoop()
             Log.i(TAG, "dotname 폴링 활성화")
+            PollLogger.log("🚀 서비스 시작 — dotname 폴링 활성화 (60s 주기)")
         }
         if (DeviceAuth.isWebhookConfigured(this)) {
             startWebhookPollLoop()
             startWebSocket()
             Log.i(TAG, "webhook 클라이언트 활성화")
+            PollLogger.log("🚀 webhook 클라이언트 활성화")
+        }
+        if (!DeviceAuth.isDotnameConfigured(this) && !DeviceAuth.isWebhookConfigured(this)) {
+            PollLogger.log("⚠️ dotname ID 미설정 — [설정]에서 입력 필요")
         }
         startSendLoop()
         scheduleWatchdog(this)
@@ -248,9 +255,13 @@ class RcsPollingService : LifecycleService() {
                 }
                 internal.forEach { jobChannel.send(it) }
                 Log.i(TAG, "[dotname] ${newJobs.size}건 신규 추가 (전체 ${jobs.size}건 수신)")
+                PollLogger.log("✅ 신규 ${newJobs.size}건 발송 대기열 추가 (전체 ${jobs.size}건 중)")
                 updateNotification("dotname ${newJobs.size}건 수신")
             } else if (jobs.isNotEmpty()) {
                 Log.i(TAG, "[dotname] 전체 ${jobs.size}건 수신 — 모두 이미 처리됨(published 또는 중복)")
+                PollLogger.log("ℹ️ ${jobs.size}건 수신 — 모두 이미 처리된 항목")
+            } else {
+                PollLogger.log("— 대기 중인 발송 없음")
             }
 
             newJobs.size
@@ -348,10 +359,12 @@ class RcsPollingService : LifecycleService() {
                 )
             )
             updateNotification("발송 중: ${maskPhone(job.to)}")
+            PollLogger.log("📤 발송 시작: ${maskPhone(job.to)} [${job.source}]")
 
             val a11y = RcsSendAccessibilityService.instance
             if (a11y == null) {
                 Log.w(TAG, "접근성 서비스 비활성")
+                PollLogger.log("❌ 접근성 서비스 비활성 — 발송 불가")
                 finishJob(job, "failed", null, "접근성 서비스 비활성")
                 return
             }
@@ -427,6 +440,11 @@ class RcsPollingService : LifecycleService() {
         val label = if (isSuccess) "발송 완료 — 대기 중" else "발송 실패: ${maskPhone(job.to)}"
         updateNotification(label)
         Log.i(TAG, "Job ${job.jobId} [${job.source}] → $status")
+        if (isSuccess) {
+            PollLogger.log("✅ 발송 완료: ${maskPhone(job.to)} → $status" + (if (sendType != null) " ($sendType)" else ""))
+        } else {
+            PollLogger.log("❌ 발송 실패: ${maskPhone(job.to)} — ${errorMessage ?: status}")
+        }
     }
 
     // -------------------------------------------------------------------------

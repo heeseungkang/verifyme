@@ -23,6 +23,7 @@ import kr.verifyme.rcssender.data.AppDatabase
 import kr.verifyme.rcssender.service.RcsSendAccessibilityService
 import kr.verifyme.rcssender.service.RcsPollingService
 import kr.verifyme.rcssender.util.DeviceAuth
+import kr.verifyme.rcssender.util.PollLogger
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -34,6 +35,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvDeviceId: TextView
     private lateinit var tvSentCount: TextView
     private lateinit var tvNotifStatus: TextView
+    private lateinit var tvPollLog: TextView
+    private lateinit var scrollLog: android.widget.ScrollView
     private lateinit var btnToggleService: Button
     private lateinit var btnSettings: Button
     private lateinit var btnA11y: Button
@@ -41,6 +44,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnHistory: Button
     private lateinit var btnIgnoreBattery: Button
     private lateinit var btnNotifSettings: Button
+    private lateinit var btnClearLog: Button
 
     private val requestNotifPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -67,6 +71,8 @@ class MainActivity : AppCompatActivity() {
         tvDeviceId       = findViewById(R.id.tvDeviceId)
         tvSentCount      = findViewById(R.id.tvSentCount)
         tvNotifStatus    = findViewById(R.id.tvNotifStatus)
+        tvPollLog        = findViewById(R.id.tvPollLog)
+        scrollLog        = findViewById(R.id.scrollLog)
         btnToggleService  = findViewById(R.id.btnToggleService)
         btnSettings       = findViewById(R.id.btnSettings)
         btnA11y           = findViewById(R.id.btnEnableA11y)
@@ -74,6 +80,12 @@ class MainActivity : AppCompatActivity() {
         btnHistory        = findViewById(R.id.btnHistory)
         btnIgnoreBattery  = findViewById(R.id.btnIgnoreBattery)
         btnNotifSettings  = findViewById(R.id.btnNotifSettings)
+        btnClearLog       = findViewById(R.id.btnClearLog)
+
+        btnClearLog.setOnClickListener {
+            PollLogger.clear()
+            tvPollLog.text = "(로그 지움)"
+        }
 
         requestBatteryOptimizationExemption()
         requestNotificationPermissionIfNeeded()
@@ -237,6 +249,7 @@ class MainActivity : AppCompatActivity() {
         }.time
         val sentToday = db.sendJobDao().countSentSince(since)
         val kbStatus  = keyboardStatusText()
+        val logText   = PollLogger.getLog()
 
         runOnUiThread {
             tvStatus.text         = if (isRunning) "🟢 실행 중" else "🔴 중지됨"
@@ -247,6 +260,13 @@ class MainActivity : AppCompatActivity() {
             btnToggleService.text = if (isRunning) "서비스 중지" else "서비스 시작"
             updateSourceStatus()
             updateNotifStatus()
+
+            // 로그 텍스트 갱신 — 내용이 바뀐 경우에만 업데이트하여 스크롤 유지
+            if (tvPollLog.text.toString() != logText) {
+                tvPollLog.text = logText
+                // 최신(맨 위) 항목이 보이도록 스크롤 최상단 유지
+                scrollLog.scrollTo(0, 0)
+            }
         }
     }
 }

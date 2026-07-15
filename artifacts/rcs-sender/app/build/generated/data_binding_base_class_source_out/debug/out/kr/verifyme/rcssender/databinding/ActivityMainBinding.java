@@ -21,6 +21,9 @@ public final class ActivityMainBinding implements ViewBinding {
   private final ScrollView rootView;
 
   @NonNull
+  public final Button btnClearLog;
+
+  @NonNull
   public final Button btnEnableA11y;
 
   @NonNull
@@ -42,6 +45,9 @@ public final class ActivityMainBinding implements ViewBinding {
   public final Button btnToggleService;
 
   @NonNull
+  public final ScrollView scrollLog;
+
+  @NonNull
   public final TextView tvA11yStatus;
 
   @NonNull
@@ -54,19 +60,24 @@ public final class ActivityMainBinding implements ViewBinding {
   public final TextView tvNotifStatus;
 
   @NonNull
+  public final TextView tvPollLog;
+
+  @NonNull
   public final TextView tvSentCount;
 
   @NonNull
   public final TextView tvServiceStatus;
 
-  private ActivityMainBinding(@NonNull ScrollView rootView, @NonNull Button btnEnableA11y,
-      @NonNull Button btnHistory, @NonNull Button btnIgnoreBattery,
+  private ActivityMainBinding(@NonNull ScrollView rootView, @NonNull Button btnClearLog,
+      @NonNull Button btnEnableA11y, @NonNull Button btnHistory, @NonNull Button btnIgnoreBattery,
       @NonNull Button btnKeyboardSettings, @NonNull Button btnNotifSettings,
-      @NonNull Button btnSettings, @NonNull Button btnToggleService, @NonNull TextView tvA11yStatus,
-      @NonNull TextView tvDeviceId, @NonNull TextView tvKeyboardStatus,
-      @NonNull TextView tvNotifStatus, @NonNull TextView tvSentCount,
+      @NonNull Button btnSettings, @NonNull Button btnToggleService, @NonNull ScrollView scrollLog,
+      @NonNull TextView tvA11yStatus, @NonNull TextView tvDeviceId,
+      @NonNull TextView tvKeyboardStatus, @NonNull TextView tvNotifStatus,
+      @NonNull TextView tvPollLog, @NonNull TextView tvSentCount,
       @NonNull TextView tvServiceStatus) {
     this.rootView = rootView;
+    this.btnClearLog = btnClearLog;
     this.btnEnableA11y = btnEnableA11y;
     this.btnHistory = btnHistory;
     this.btnIgnoreBattery = btnIgnoreBattery;
@@ -74,10 +85,12 @@ public final class ActivityMainBinding implements ViewBinding {
     this.btnNotifSettings = btnNotifSettings;
     this.btnSettings = btnSettings;
     this.btnToggleService = btnToggleService;
+    this.scrollLog = scrollLog;
     this.tvA11yStatus = tvA11yStatus;
     this.tvDeviceId = tvDeviceId;
     this.tvKeyboardStatus = tvKeyboardStatus;
     this.tvNotifStatus = tvNotifStatus;
+    this.tvPollLog = tvPollLog;
     this.tvSentCount = tvSentCount;
     this.tvServiceStatus = tvServiceStatus;
   }
@@ -109,6 +122,12 @@ public final class ActivityMainBinding implements ViewBinding {
     // This is done to optimize the compiled bytecode for size and performance.
     int id;
     missingId: {
+      id = R.id.btnClearLog;
+      Button btnClearLog = ViewBindings.findChildViewById(rootView, id);
+      if (btnClearLog == null) {
+        break missingId;
+      }
+
       id = R.id.btnEnableA11y;
       Button btnEnableA11y = ViewBindings.findChildViewById(rootView, id);
       if (btnEnableA11y == null) {
@@ -151,6 +170,12 @@ public final class ActivityMainBinding implements ViewBinding {
         break missingId;
       }
 
+      id = R.id.scrollLog;
+      ScrollView scrollLog = ViewBindings.findChildViewById(rootView, id);
+      if (scrollLog == null) {
+        break missingId;
+      }
+
       id = R.id.tvA11yStatus;
       TextView tvA11yStatus = ViewBindings.findChildViewById(rootView, id);
       if (tvA11yStatus == null) {
@@ -175,6 +200,12 @@ public final class ActivityMainBinding implements ViewBinding {
         break missingId;
       }
 
+      id = R.id.tvPollLog;
+      TextView tvPollLog = ViewBindings.findChildViewById(rootView, id);
+      if (tvPollLog == null) {
+        break missingId;
+      }
+
       id = R.id.tvSentCount;
       TextView tvSentCount = ViewBindings.findChildViewById(rootView, id);
       if (tvSentCount == null) {
@@ -187,9 +218,10 @@ public final class ActivityMainBinding implements ViewBinding {
         break missingId;
       }
 
-      return new ActivityMainBinding((ScrollView) rootView, btnEnableA11y, btnHistory,
+      return new ActivityMainBinding((ScrollView) rootView, btnClearLog, btnEnableA11y, btnHistory,
           btnIgnoreBattery, btnKeyboardSettings, btnNotifSettings, btnSettings, btnToggleService,
-          tvA11yStatus, tvDeviceId, tvKeyboardStatus, tvNotifStatus, tvSentCount, tvServiceStatus);
+          scrollLog, tvA11yStatus, tvDeviceId, tvKeyboardStatus, tvNotifStatus, tvPollLog,
+          tvSentCount, tvServiceStatus);
     }
     String missingId = rootView.getResources().getResourceName(id);
     throw new NullPointerException("Missing required view with ID: ".concat(missingId));

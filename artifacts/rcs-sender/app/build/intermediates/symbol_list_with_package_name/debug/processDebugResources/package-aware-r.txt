@@ -3196,6 +3196,7 @@ id bounce
 id bounceBoth
 id bounceEnd
 id bounceStart
+id btnClearLog
 id btnEnableA11y
 id btnHistory
 id btnIgnoreBattery
@@ -3488,6 +3489,7 @@ id screen
 id scroll
 id scrollIndicatorDown
 id scrollIndicatorUp
+id scrollLog
 id scrollView
 id scrollable
 id search_badge
@@ -3594,6 +3596,7 @@ id tvA11yStatus
 id tvDeviceId
 id tvKeyboardStatus
 id tvNotifStatus
+id tvPollLog
 id tvSentCount
 id tvServiceStatus
 id tv_status
