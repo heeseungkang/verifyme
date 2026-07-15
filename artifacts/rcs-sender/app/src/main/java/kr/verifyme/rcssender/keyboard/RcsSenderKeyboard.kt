@@ -104,8 +104,11 @@ class RcsSenderKeyboard : InputMethodService() {
             return
         }
 
-        // 삼성 메시지 계열이 아닌 앱 → 키보드만 표시하고 자동발송 로직은 실행하지 않음
-        if (currentPkg !in SAMSUNG_PKGS) return
+        // 삼성 메시지 계열이 아닌 앱 → 이전 키보드로 즉시 복귀
+        if (currentPkg !in SAMSUNG_PKGS) {
+            switchToPreviousInputMethod()
+            return
+        }
 
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         val ready   = prefs.getBoolean(KEY_READY, false)
