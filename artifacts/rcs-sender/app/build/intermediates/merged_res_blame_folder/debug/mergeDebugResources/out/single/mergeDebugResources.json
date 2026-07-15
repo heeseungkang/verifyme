@@ -8,8 +8,8 @@
         "source": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-main-45:/layout/activity_history.xml"
     },
     {
-        "merged": "kr.verifyme.rcssender.app-debug-43:/xml_method.xml.flat",
-        "source": "kr.verifyme.rcssender.app-main-45:/xml/method.xml"
+        "merged": "kr.verifyme.rcssender.app-debug-43:/layout_activity_main.xml.flat",
+        "source": "kr.verifyme.rcssender.app-main-45:/layout/activity_main.xml"
     },
     {
         "merged": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-debug-43:/layout_keyboard_view.xml.flat",

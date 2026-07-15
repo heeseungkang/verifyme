@@ -4,6 +4,10 @@
         "source": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-main-45:/layout/activity_history.xml"
     },
     {
+        "merged": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-mergeDebugResources-42:/layout/keyboard_view.xml",
+        "source": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-main-45:/layout/keyboard_view.xml"
+    },
+    {
         "merged": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-mergeDebugResources-42:/layout/activity_main.xml",
         "source": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-main-45:/layout/activity_main.xml"
     },
@@ -12,7 +16,7 @@
         "source": "/home/runner/.gradle/daemon/8.6/kr.verifyme.rcssender.app-main-45:/layout/activity_settings.xml"
     },
     {
-        "merged": "kr.verifyme.rcssender.app-mergeDebugResources-42:/layout/keyboard_view.xml",
-        "source": "kr.verifyme.rcssender.app-main-45:/layout/keyboard_view.xml"
+        "merged": "kr.verifyme.rcssender.app-mergeDebugResources-42:/layout/activity_main.xml",
+        "source": "kr.verifyme.rcssender.app-main-45:/layout/activity_main.xml"
     }
 ]

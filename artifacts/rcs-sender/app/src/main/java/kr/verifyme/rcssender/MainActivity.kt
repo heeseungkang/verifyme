@@ -1,11 +1,13 @@
 package kr.verifyme.rcssender
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
+import android.view.inputmethod.InputMethodManager
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
@@ -23,11 +25,14 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var tvStatus: TextView
     private lateinit var tvA11yStatus: TextView
+    private lateinit var tvKeyboardStatus: TextView
     private lateinit var tvDeviceId: TextView
     private lateinit var tvSentCount: TextView
     private lateinit var btnToggleService: Button
     private lateinit var btnSettings: Button
     private lateinit var btnA11y: Button
+    private lateinit var btnKeyboardSettings: Button
+    private lateinit var btnKeyboardPicker: Button
     private lateinit var btnHistory: Button
     private lateinit var btnIgnoreBattery: Button
 
@@ -37,11 +42,14 @@ class MainActivity : AppCompatActivity() {
 
         tvStatus        = findViewById(R.id.tvServiceStatus)
         tvA11yStatus    = findViewById(R.id.tvA11yStatus)
+        tvKeyboardStatus = findViewById(R.id.tvKeyboardStatus)
         tvDeviceId      = findViewById(R.id.tvDeviceId)
         tvSentCount     = findViewById(R.id.tvSentCount)
         btnToggleService = findViewById(R.id.btnToggleService)
         btnSettings     = findViewById(R.id.btnSettings)
         btnA11y         = findViewById(R.id.btnEnableA11y)
+        btnKeyboardSettings = findViewById(R.id.btnKeyboardSettings)
+        btnKeyboardPicker = findViewById(R.id.btnKeyboardPicker)
         btnHistory      = findViewById(R.id.btnHistory)
         btnIgnoreBattery = findViewById(R.id.btnIgnoreBattery)
 
@@ -56,6 +64,19 @@ class MainActivity : AppCompatActivity() {
         }
         btnA11y.setOnClickListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+        btnKeyboardSettings.setOnClickListener {
+            // 키보드 활성화 표준 설정 화면 (모든 설치된 IME가 토글로 표시됨)
+            try {
+                startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+            } catch (e: Exception) {
+                Toast.makeText(this, "키보드 설정 화면을 열 수 없습니다: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+        btnKeyboardPicker.setOnClickListener {
+            // 현재 키보드 선택 다이얼로그 (활성화된 IME 중 선택)
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showInputMethodPicker()
         }
         btnIgnoreBattery.setOnClickListener {
             val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
@@ -115,15 +136,37 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * 시스템 IME 등록 상태 진단.
+     * - inputMethodList: 시스템이 인식한 모든 설치된 키보드
+     * - enabledInputMethodList: 사용자가 활성화(토글 ON)한 키보드
+     */
+    private fun keyboardStatusText(): String {
+        return try {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            val installed = imm.inputMethodList.any { it.packageName == packageName }
+            val enabled = imm.enabledInputMethodList.any { it.packageName == packageName }
+            when {
+                enabled   -> "✅ 키보드 활성화됨 (전환 가능)"
+                installed -> "🟡 키보드 인식됨 — 아래 [키보드 활성화 설정]에서 토글 ON 필요"
+                else      -> "❌ 키보드 미등록 — 앱 삭제 후 재설치 + 재부팅 필요"
+            }
+        } catch (e: Exception) {
+            "⚠️ 키보드 상태 확인 실패: ${e.message}"
+        }
+    }
+
     private suspend fun updateUi(db: AppDatabase, sdf: SimpleDateFormat) {
         val isRunning  = RcsPollingService.isRunning()
         val a11yEnabled = RcsSendAccessibilityService.instance != null
         val since = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0) }.time
         val sentToday = db.sendJobDao().countSentSince(since)
+        val kbStatus = keyboardStatusText()
 
         runOnUiThread {
             tvStatus.text      = if (isRunning) "🟢 실행 중" else "🔴 중지됨"
             tvA11yStatus.text  = if (a11yEnabled) "✅ 접근성 서비스 활성" else "⚠️ 접근성 서비스 비활성"
+            tvKeyboardStatus.text = kbStatus
             tvSentCount.text   = "오늘 발송: ${sentToday}건"
             btnToggleService.text = if (isRunning) "서비스 중지" else "서비스 시작"
         }
