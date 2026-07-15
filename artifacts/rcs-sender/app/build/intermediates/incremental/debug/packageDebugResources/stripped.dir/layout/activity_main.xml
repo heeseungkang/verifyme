@@ -19,12 +19,12 @@
             android:textStyle="bold"
             android:textColor="#1976D2"
             android:gravity="center"
-            android:layout_marginBottom="8dp" />
+            android:layout_marginBottom="4dp" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="삼성 채팅+(RCS) 자동 발송 서비스"
+            android:text="dotname → Samsung RCS 자동 발송"
             android:textSize="13sp"
             android:textColor="#666666"
             android:gravity="center"
@@ -77,7 +77,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Device ID:"
+                android:text="Dotname ID:"
                 android:textSize="12sp"
                 android:textColor="#888888" />
 
@@ -91,7 +91,7 @@
                 android:textColor="#333333" />
         </LinearLayout>
 
-        <!-- 버튼들 -->
+        <!-- 서비스 제어 -->
         <Button
             android:id="@+id/btnToggleService"
             android:layout_width="match_parent"
@@ -101,6 +101,7 @@
             android:textColor="#FFFFFF"
             android:layout_marginBottom="8dp" />
 
+        <!-- 접근성 설정 -->
         <Button
             android:id="@+id/btnEnableA11y"
             android:layout_width="match_parent"
@@ -110,6 +111,7 @@
             android:textColor="#FFFFFF"
             android:layout_marginBottom="8dp" />
 
+        <!-- 키보드 활성화 -->
         <Button
             android:id="@+id/btnKeyboardSettings"
             android:layout_width="match_parent"
@@ -119,6 +121,7 @@
             android:textColor="#FFFFFF"
             android:layout_marginBottom="8dp" />
 
+        <!-- 키보드 전환 -->
         <Button
             android:id="@+id/btnKeyboardPicker"
             android:layout_width="match_parent"
@@ -128,6 +131,7 @@
             android:textColor="#FFFFFF"
             android:layout_marginBottom="8dp" />
 
+        <!-- 배터리 최적화 -->
         <Button
             android:id="@+id/btnIgnoreBattery"
             android:layout_width="match_parent"
@@ -137,15 +141,17 @@
             android:textColor="#FFFFFF"
             android:layout_marginBottom="8dp" />
 
+        <!-- dotname ID 설정 -->
         <Button
             android:id="@+id/btnSettings"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="설정 (서버 URL / Device ID / Secret)"
+            android:text="설정 (Dotname ID 입력)"
             android:backgroundTint="#424242"
             android:textColor="#FFFFFF"
             android:layout_marginBottom="8dp" />
 
+        <!-- 발송 이력 -->
         <Button
             android:id="@+id/btnHistory"
             android:layout_width="match_parent"
@@ -175,7 +181,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="1. [설정] → Device ID와 Secret 입력\n2. [접근성 서비스] → RCS 자동발송 활성화\n3. [배터리 최적화 제외] 설정\n4. [서비스 시작] 누르기\n5. 삼성 메시지가 기본 메시지 앱으로 설정되어야 합니다"
+                android:text="1. [설정] → Dotname ID 입력\n2. [접근성 서비스] → RCS 자동발송 활성화\n3. [키보드 활성화] → RCS 발송기 키보드 토글 ON\n4. [배터리 최적화 제외] 설정\n5. [서비스 시작]\n\n▶ 60초마다 dotname 서버에서 대기 메시지를 가져와 5초마다 1건씩 RCS 발송합니다."
                 android:textSize="13sp"
                 android:textColor="#1565C0" />
         </LinearLayout>

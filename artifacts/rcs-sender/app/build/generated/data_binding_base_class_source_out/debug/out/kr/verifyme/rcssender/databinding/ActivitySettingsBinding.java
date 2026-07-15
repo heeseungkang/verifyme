@@ -24,22 +24,13 @@ public final class ActivitySettingsBinding implements ViewBinding {
   public final Button btnSaveSettings;
 
   @NonNull
-  public final EditText etDeviceId;
-
-  @NonNull
-  public final EditText etDeviceSecret;
-
-  @NonNull
-  public final EditText etServerUrl;
+  public final EditText etDotnameId;
 
   private ActivitySettingsBinding(@NonNull ScrollView rootView, @NonNull Button btnSaveSettings,
-      @NonNull EditText etDeviceId, @NonNull EditText etDeviceSecret,
-      @NonNull EditText etServerUrl) {
+      @NonNull EditText etDotnameId) {
     this.rootView = rootView;
     this.btnSaveSettings = btnSaveSettings;
-    this.etDeviceId = etDeviceId;
-    this.etDeviceSecret = etDeviceSecret;
-    this.etServerUrl = etServerUrl;
+    this.etDotnameId = etDotnameId;
   }
 
   @Override
@@ -75,26 +66,13 @@ public final class ActivitySettingsBinding implements ViewBinding {
         break missingId;
       }
 
-      id = R.id.etDeviceId;
-      EditText etDeviceId = ViewBindings.findChildViewById(rootView, id);
-      if (etDeviceId == null) {
+      id = R.id.etDotnameId;
+      EditText etDotnameId = ViewBindings.findChildViewById(rootView, id);
+      if (etDotnameId == null) {
         break missingId;
       }
 
-      id = R.id.etDeviceSecret;
-      EditText etDeviceSecret = ViewBindings.findChildViewById(rootView, id);
-      if (etDeviceSecret == null) {
-        break missingId;
-      }
-
-      id = R.id.etServerUrl;
-      EditText etServerUrl = ViewBindings.findChildViewById(rootView, id);
-      if (etServerUrl == null) {
-        break missingId;
-      }
-
-      return new ActivitySettingsBinding((ScrollView) rootView, btnSaveSettings, etDeviceId,
-          etDeviceSecret, etServerUrl);
+      return new ActivitySettingsBinding((ScrollView) rootView, btnSaveSettings, etDotnameId);
     }
     String missingId = rootView.getResources().getResourceName(id);
     throw new NullPointerException("Missing required view with ID: ".concat(missingId));

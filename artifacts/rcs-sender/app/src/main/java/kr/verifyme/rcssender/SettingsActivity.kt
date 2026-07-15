@@ -8,9 +8,8 @@ import androidx.appcompat.app.AppCompatActivity
 import kr.verifyme.rcssender.util.DeviceAuth
 
 class SettingsActivity : AppCompatActivity() {
-    private lateinit var etUrl: EditText
-    private lateinit var etDeviceId: EditText
-    private lateinit var etSecret: EditText
+
+    private lateinit var etDotnameId: EditText
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -18,29 +17,17 @@ class SettingsActivity : AppCompatActivity() {
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         title = getString(R.string.settings_title)
 
-        etUrl      = findViewById(R.id.etServerUrl)
-        etDeviceId = findViewById(R.id.etDeviceId)
-        etSecret   = findViewById(R.id.etDeviceSecret)
-
-        val prefs = DeviceAuth.getPrefs(this)
-        etUrl.setText(prefs.getString("server_url", "https://api.verify.me.kr"))
-        etDeviceId.setText(prefs.getString("device_id", ""))
-        etSecret.setText(prefs.getString("device_secret", ""))
+        etDotnameId = findViewById(R.id.etDotnameId)
+        etDotnameId.setText(DeviceAuth.getDotnameId(this))
 
         findViewById<Button>(R.id.btnSaveSettings).setOnClickListener {
-            val url    = etUrl.text.toString().trimEnd('/')
-            val id     = etDeviceId.text.toString().trim()
-            val secret = etSecret.text.toString().trim()
-            if (url.isEmpty() || id.isEmpty() || secret.isEmpty()) {
-                Toast.makeText(this, "서버 URL, Device ID, Secret을 모두 입력하세요", Toast.LENGTH_SHORT).show()
+            val id = etDotnameId.text.toString().trim()
+            if (id.isEmpty()) {
+                Toast.makeText(this, "Dotname ID를 입력하세요", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            prefs.edit()
-                .putString("server_url", url)
-                .putString("device_id", id)
-                .putString("device_secret", secret)
-                .apply()
-            Toast.makeText(this, "설정 저장 완료", Toast.LENGTH_SHORT).show()
+            DeviceAuth.setDotnameId(this, id)
+            Toast.makeText(this, "저장 완료: dotname=$id", Toast.LENGTH_SHORT).show()
             finish()
         }
     }

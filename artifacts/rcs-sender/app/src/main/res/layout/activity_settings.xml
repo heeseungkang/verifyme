@@ -9,53 +9,55 @@
         android:layout_height="wrap_content"
         android:orientation="vertical">
 
+        <!-- 설명 카드 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="#E3F2FD"
+            android:padding="16dp"
+            android:layout_marginBottom="24dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="dotname 발송기 설정"
+                android:textStyle="bold"
+                android:textSize="15sp"
+                android:textColor="#1565C0"
+                android:layout_marginBottom="8dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="dotname 계정 ID를 입력하면 dotname 서버에서 발송 대기 메시지를 자동으로 가져와 RCS로 발송합니다.\n\n예시 URL:\nhttps://www.dotname.co.kr/sendsms.php?dotname=&#60;ID&#62;"
+                android:textSize="13sp"
+                android:textColor="#1565C0" />
+        </LinearLayout>
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="서버 URL"
+            android:text="Dotname 계정 ID"
             android:textStyle="bold"
             android:textSize="14sp"
             android:layout_marginBottom="4dp" />
 
         <EditText
-            android:id="@+id/etServerUrl"
+            android:id="@+id/etDotnameId"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="https://api.verify.me.kr"
-            android:inputType="textUri"
-            android:layout_marginBottom="16dp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Device ID (UUID)"
-            android:textStyle="bold"
-            android:textSize="14sp"
-            android:layout_marginBottom="4dp" />
-
-        <EditText
-            android:id="@+id/etDeviceId"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+            android:hint="예: forever"
             android:fontFamily="monospace"
             android:inputType="textNoSuggestions"
-            android:layout_marginBottom="16dp" />
+            android:layout_marginBottom="8dp" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Device Secret"
-            android:textStyle="bold"
-            android:textSize="14sp"
-            android:layout_marginBottom="4dp" />
-
-        <EditText
-            android:id="@+id/etDeviceSecret"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="Secret (관리자 콘솔에서 확인)"
-            android:inputType="textPassword"
+            android:text="↑ dotname.co.kr에서 발급받은 계정 식별자"
+            android:textSize="12sp"
+            android:textColor="#888888"
             android:layout_marginBottom="24dp" />
 
         <Button

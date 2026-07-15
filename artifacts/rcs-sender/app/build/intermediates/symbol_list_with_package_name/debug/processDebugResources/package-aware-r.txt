@@ -3288,9 +3288,7 @@ id endToStart
 id enterAlways
 id enterAlwaysCollapsed
 id escape
-id etDeviceId
-id etDeviceSecret
-id etServerUrl
+id etDotnameId
 id exitUntilCollapsed
 id expand_activities_button
 id expanded_menu
@@ -3866,8 +3864,6 @@ string character_counter_content_description
 string character_counter_overflowed_content_description
 string character_counter_pattern
 string clear_text_end_icon_content_description
-string device_id_hint
-string device_secret_hint
 string error_a11y_label
 string error_icon_content_description
 string exposed_dropdown_menu_content_description
@@ -3993,7 +3989,6 @@ string search_menu_title
 string searchbar_scrolling_view_behavior
 string searchview_clear_text_content_description
 string searchview_navigation_content_description
-string server_url_hint
 string settings_title
 string side_sheet_accessibility_pane_title
 string side_sheet_behavior
