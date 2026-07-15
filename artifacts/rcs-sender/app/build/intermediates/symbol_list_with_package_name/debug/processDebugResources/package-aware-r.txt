@@ -3199,13 +3199,12 @@ id bounceStart
 id btnEnableA11y
 id btnHistory
 id btnIgnoreBattery
-id btnKeyboardPicker
 id btnKeyboardSettings
+id btnNotifSettings
 id btnSaveSettings
 id btnSettings
 id btnToggleService
 id btn_send
-id btn_switch_keyboard
 id buttonPanel
 id cache_measures
 id callMeasure
@@ -3593,6 +3592,7 @@ id triangle
 id tvA11yStatus
 id tvDeviceId
 id tvKeyboardStatus
+id tvNotifStatus
 id tvSentCount
 id tvServiceStatus
 id tv_status

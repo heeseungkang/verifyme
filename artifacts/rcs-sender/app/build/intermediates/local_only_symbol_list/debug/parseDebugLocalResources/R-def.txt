@@ -5,13 +5,12 @@ drawable ic_launcher_foreground
 id btnEnableA11y
 id btnHistory
 id btnIgnoreBattery
-id btnKeyboardPicker
 id btnKeyboardSettings
+id btnNotifSettings
 id btnSaveSettings
 id btnSettings
 id btnToggleService
 id btn_send
-id btn_switch_keyboard
 id etDeviceId
 id etDotnameId
 id etSecret
@@ -20,6 +19,7 @@ id lvHistory
 id tvA11yStatus
 id tvDeviceId
 id tvKeyboardStatus
+id tvNotifStatus
 id tvSentCount
 id tvServiceStatus
 id tv_status

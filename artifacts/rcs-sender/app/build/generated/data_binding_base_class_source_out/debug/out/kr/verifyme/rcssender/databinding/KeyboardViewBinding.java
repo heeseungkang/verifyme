@@ -24,16 +24,12 @@ public final class KeyboardViewBinding implements ViewBinding {
   public final Button btnSend;
 
   @NonNull
-  public final Button btnSwitchKeyboard;
-
-  @NonNull
   public final TextView tvStatus;
 
   private KeyboardViewBinding(@NonNull LinearLayout rootView, @NonNull Button btnSend,
-      @NonNull Button btnSwitchKeyboard, @NonNull TextView tvStatus) {
+      @NonNull TextView tvStatus) {
     this.rootView = rootView;
     this.btnSend = btnSend;
-    this.btnSwitchKeyboard = btnSwitchKeyboard;
     this.tvStatus = tvStatus;
   }
 
@@ -70,19 +66,13 @@ public final class KeyboardViewBinding implements ViewBinding {
         break missingId;
       }
 
-      id = R.id.btn_switch_keyboard;
-      Button btnSwitchKeyboard = ViewBindings.findChildViewById(rootView, id);
-      if (btnSwitchKeyboard == null) {
-        break missingId;
-      }
-
       id = R.id.tv_status;
       TextView tvStatus = ViewBindings.findChildViewById(rootView, id);
       if (tvStatus == null) {
         break missingId;
       }
 
-      return new KeyboardViewBinding((LinearLayout) rootView, btnSend, btnSwitchKeyboard, tvStatus);
+      return new KeyboardViewBinding((LinearLayout) rootView, btnSend, tvStatus);
     }
     String missingId = rootView.getResources().getResourceName(id);
     throw new NullPointerException("Missing required view with ID: ".concat(missingId));

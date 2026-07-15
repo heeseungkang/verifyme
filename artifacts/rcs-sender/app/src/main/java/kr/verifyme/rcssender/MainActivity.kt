@@ -1,15 +1,20 @@
 package kr.verifyme.rcssender
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -28,13 +33,29 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvKeyboardStatus: TextView
     private lateinit var tvDeviceId: TextView
     private lateinit var tvSentCount: TextView
+    private lateinit var tvNotifStatus: TextView
     private lateinit var btnToggleService: Button
     private lateinit var btnSettings: Button
     private lateinit var btnA11y: Button
     private lateinit var btnKeyboardSettings: Button
-    private lateinit var btnKeyboardPicker: Button
     private lateinit var btnHistory: Button
     private lateinit var btnIgnoreBattery: Button
+    private lateinit var btnNotifSettings: Button
+
+    private val requestNotifPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            Toast.makeText(this, "알림 권한 허용됨 — 이제 서비스를 시작할 수 있습니다", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(
+                this,
+                "알림 권한이 필요합니다. 아래 [알림 설정] 버튼으로 직접 활성화해주세요",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+        updateNotifStatus()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -45,15 +66,17 @@ class MainActivity : AppCompatActivity() {
         tvKeyboardStatus = findViewById(R.id.tvKeyboardStatus)
         tvDeviceId       = findViewById(R.id.tvDeviceId)
         tvSentCount      = findViewById(R.id.tvSentCount)
+        tvNotifStatus    = findViewById(R.id.tvNotifStatus)
         btnToggleService  = findViewById(R.id.btnToggleService)
         btnSettings       = findViewById(R.id.btnSettings)
         btnA11y           = findViewById(R.id.btnEnableA11y)
         btnKeyboardSettings = findViewById(R.id.btnKeyboardSettings)
-        btnKeyboardPicker   = findViewById(R.id.btnKeyboardPicker)
         btnHistory        = findViewById(R.id.btnHistory)
         btnIgnoreBattery  = findViewById(R.id.btnIgnoreBattery)
+        btnNotifSettings  = findViewById(R.id.btnNotifSettings)
 
         requestBatteryOptimizationExemption()
+        requestNotificationPermissionIfNeeded()
 
         btnSettings.setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
@@ -71,10 +94,6 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "키보드 설정을 열 수 없습니다: ${e.message}", Toast.LENGTH_LONG).show()
             }
         }
-        btnKeyboardPicker.setOnClickListener {
-            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-            imm.showInputMethodPicker()
-        }
         btnIgnoreBattery.setOnClickListener {
             startActivity(
                 Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
@@ -82,6 +101,10 @@ class MainActivity : AppCompatActivity() {
                 }
             )
         }
+        btnNotifSettings.setOnClickListener {
+            openNotificationSettings()
+        }
+
         btnToggleService.setOnClickListener {
             if (RcsPollingService.isRunning()) {
                 stopService(Intent(this, RcsPollingService::class.java))
@@ -94,6 +117,16 @@ class MainActivity : AppCompatActivity() {
                     ).show()
                     return@setOnClickListener
                 }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED
+                ) {
+                    Toast.makeText(this, "알림 권한이 없어 서비스를 시작할 수 없습니다. 알림 권한을 먼저 허용해주세요", Toast.LENGTH_LONG).show()
+                    requestNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    return@setOnClickListener
+                }
+
                 startForegroundService(Intent(this, RcsPollingService::class.java))
             }
         }
@@ -111,6 +144,49 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         updateSourceStatus()
+        updateNotifStatus()
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                requestNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    private fun openNotificationSettings() {
+        try {
+            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            }
+            startActivity(intent)
+        } catch (e: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.parse("package:$packageName")
+                })
+            } catch (e2: Exception) {
+                Log.w("MainActivity", "알림 설정 화면 열기 실패: ${e2.message}")
+            }
+        }
+    }
+
+    private fun isNotificationGranted(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        } else true
+    }
+
+    private fun updateNotifStatus() {
+        val granted = isNotificationGranted()
+        tvNotifStatus.text = if (granted) "✅ 알림 권한 허용됨" else "❌ 알림 권한 없음 — [알림 설정] 버튼 클릭"
+        tvNotifStatus.setTextColor(
+            if (granted) 0xFF2E7D32.toInt() else 0xFFC62828.toInt()
+        )
     }
 
     private fun updateSourceStatus() {
@@ -169,6 +245,7 @@ class MainActivity : AppCompatActivity() {
             tvSentCount.text      = "오늘 발송: ${sentToday}건"
             btnToggleService.text = if (isRunning) "서비스 중지" else "서비스 시작"
             updateSourceStatus()
+            updateNotifStatus()
         }
     }
 }

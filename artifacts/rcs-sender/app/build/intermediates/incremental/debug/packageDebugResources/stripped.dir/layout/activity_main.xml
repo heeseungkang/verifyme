@@ -10,7 +10,6 @@
         android:orientation="vertical"
         android:padding="20dp">
 
-        <!-- 앱 타이틀 -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -50,6 +49,14 @@
                 android:layout_marginBottom="8dp" />
 
             <TextView
+                android:id="@+id/tvNotifStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="⏳ 알림 권한 확인 중..."
+                android:textSize="14sp"
+                android:layout_marginBottom="8dp" />
+
+            <TextView
                 android:id="@+id/tvA11yStatus"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -74,7 +81,6 @@
                 android:textColor="#1976D2"
                 android:layout_marginBottom="8dp" />
 
-            <!-- 소스 상태 -->
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -103,6 +109,16 @@
             android:textColor="#FFFFFF"
             android:layout_marginBottom="8dp" />
 
+        <!-- 알림 설정 -->
+        <Button
+            android:id="@+id/btnNotifSettings"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="알림 설정 열기 (차단 시 여기서 활성화)"
+            android:backgroundTint="#E53935"
+            android:textColor="#FFFFFF"
+            android:layout_marginBottom="8dp" />
+
         <!-- 접근성 설정 -->
         <Button
             android:id="@+id/btnEnableA11y"
@@ -120,16 +136,6 @@
             android:layout_height="wrap_content"
             android:text="키보드 활성화 설정 열기"
             android:backgroundTint="#00838F"
-            android:textColor="#FFFFFF"
-            android:layout_marginBottom="8dp" />
-
-        <!-- 키보드 전환 -->
-        <Button
-            android:id="@+id/btnKeyboardPicker"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="키보드 전환 (현재 키보드 선택)"
-            android:backgroundTint="#00695C"
             android:textColor="#FFFFFF"
             android:layout_marginBottom="8dp" />
 
@@ -183,7 +189,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="1. [설정] → dotname ID 또는 기기 ID+시크릿 입력\n2. [접근성 서비스] → RCS 자동발송 활성화\n3. [키보드 활성화] → RCS 발송기 키보드 토글 ON\n4. [배터리 최적화 제외] 설정\n5. [서비스 시작]\n\n▶ dotname: 60초마다 폴링 → 5초마다 1건 발송\n▶ webhook: WebSocket 실시간 push + 30초 REST 폴백\n▶ 두 소스가 동시에 활성화되면 함께 작동합니다."
+                android:text="1. [알림 설정] → 알림 허용 (서비스 시작 필수)\n2. [설정] → dotname ID 또는 기기 ID+시크릿 입력\n3. [접근성 서비스] → RCS 자동발송 활성화\n4. [키보드 활성화] → RCS 발송기 키보드 토글 ON\n5. [배터리 최적화 제외] 설정\n6. [서비스 시작]\n\n▶ dotname: 60초마다 폴링 → 발송\n▶ webhook: WebSocket 실시간 push + 30초 REST 폴백\n▶ 두 소스가 동시에 활성화되면 함께 작동합니다."
                 android:textSize="13sp"
                 android:textColor="#1565C0" />
         </LinearLayout>

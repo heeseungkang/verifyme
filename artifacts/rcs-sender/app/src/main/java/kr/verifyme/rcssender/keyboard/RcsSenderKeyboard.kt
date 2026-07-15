@@ -85,10 +85,6 @@ class RcsSenderKeyboard : InputMethodService() {
             triggerSend()
         }
 
-        view.findViewById<Button>(R.id.btn_switch_keyboard).setOnClickListener {
-            switchToPreviousInputMethod()
-        }
-
         return view
     }
 
@@ -182,8 +178,7 @@ class RcsSenderKeyboard : InputMethodService() {
             if (actionSent) {
                 toast("✅ 키보드: IME_ACTION_SEND 전송!")
                 clearPending()
-                // 이전 키보드로 복귀 (400ms 후)
-                handler.postDelayed({ switchToPreviousInputMethod() }, 400L)
+                // 키보드 유지 — 사용자가 직접 선택한 기본 키보드이므로 전환하지 않음
             } else {
                 // 폴백: AccessibilityService 가 Samsung 전송 버튼 클릭
                 Log.i(TAG, "IME_ACTION_SEND failed → Accessibility fallback")

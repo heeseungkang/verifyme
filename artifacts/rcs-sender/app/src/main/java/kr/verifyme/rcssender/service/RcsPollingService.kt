@@ -103,7 +103,14 @@ class RcsPollingService : LifecycleService() {
         db = AppDatabase.getInstance(this)
 
         createNotificationChannel()
-        startFg()
+        try {
+            startFg()
+        } catch (e: Exception) {
+            Log.e(TAG, "startForeground 실패 — 알림 권한을 확인하세요: ${e.message}")
+            running = false
+            stopSelf()
+            return
+        }
 
         if (DeviceAuth.isDotnameConfigured(this)) {
             startDotnameLoop()

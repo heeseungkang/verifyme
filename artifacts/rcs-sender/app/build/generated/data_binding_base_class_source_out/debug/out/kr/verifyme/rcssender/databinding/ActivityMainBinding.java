@@ -30,10 +30,10 @@ public final class ActivityMainBinding implements ViewBinding {
   public final Button btnIgnoreBattery;
 
   @NonNull
-  public final Button btnKeyboardPicker;
+  public final Button btnKeyboardSettings;
 
   @NonNull
-  public final Button btnKeyboardSettings;
+  public final Button btnNotifSettings;
 
   @NonNull
   public final Button btnSettings;
@@ -51,6 +51,9 @@ public final class ActivityMainBinding implements ViewBinding {
   public final TextView tvKeyboardStatus;
 
   @NonNull
+  public final TextView tvNotifStatus;
+
+  @NonNull
   public final TextView tvSentCount;
 
   @NonNull
@@ -58,21 +61,23 @@ public final class ActivityMainBinding implements ViewBinding {
 
   private ActivityMainBinding(@NonNull ScrollView rootView, @NonNull Button btnEnableA11y,
       @NonNull Button btnHistory, @NonNull Button btnIgnoreBattery,
-      @NonNull Button btnKeyboardPicker, @NonNull Button btnKeyboardSettings,
+      @NonNull Button btnKeyboardSettings, @NonNull Button btnNotifSettings,
       @NonNull Button btnSettings, @NonNull Button btnToggleService, @NonNull TextView tvA11yStatus,
       @NonNull TextView tvDeviceId, @NonNull TextView tvKeyboardStatus,
-      @NonNull TextView tvSentCount, @NonNull TextView tvServiceStatus) {
+      @NonNull TextView tvNotifStatus, @NonNull TextView tvSentCount,
+      @NonNull TextView tvServiceStatus) {
     this.rootView = rootView;
     this.btnEnableA11y = btnEnableA11y;
     this.btnHistory = btnHistory;
     this.btnIgnoreBattery = btnIgnoreBattery;
-    this.btnKeyboardPicker = btnKeyboardPicker;
     this.btnKeyboardSettings = btnKeyboardSettings;
+    this.btnNotifSettings = btnNotifSettings;
     this.btnSettings = btnSettings;
     this.btnToggleService = btnToggleService;
     this.tvA11yStatus = tvA11yStatus;
     this.tvDeviceId = tvDeviceId;
     this.tvKeyboardStatus = tvKeyboardStatus;
+    this.tvNotifStatus = tvNotifStatus;
     this.tvSentCount = tvSentCount;
     this.tvServiceStatus = tvServiceStatus;
   }
@@ -122,15 +127,15 @@ public final class ActivityMainBinding implements ViewBinding {
         break missingId;
       }
 
-      id = R.id.btnKeyboardPicker;
-      Button btnKeyboardPicker = ViewBindings.findChildViewById(rootView, id);
-      if (btnKeyboardPicker == null) {
-        break missingId;
-      }
-
       id = R.id.btnKeyboardSettings;
       Button btnKeyboardSettings = ViewBindings.findChildViewById(rootView, id);
       if (btnKeyboardSettings == null) {
+        break missingId;
+      }
+
+      id = R.id.btnNotifSettings;
+      Button btnNotifSettings = ViewBindings.findChildViewById(rootView, id);
+      if (btnNotifSettings == null) {
         break missingId;
       }
 
@@ -164,6 +169,12 @@ public final class ActivityMainBinding implements ViewBinding {
         break missingId;
       }
 
+      id = R.id.tvNotifStatus;
+      TextView tvNotifStatus = ViewBindings.findChildViewById(rootView, id);
+      if (tvNotifStatus == null) {
+        break missingId;
+      }
+
       id = R.id.tvSentCount;
       TextView tvSentCount = ViewBindings.findChildViewById(rootView, id);
       if (tvSentCount == null) {
@@ -177,8 +188,8 @@ public final class ActivityMainBinding implements ViewBinding {
       }
 
       return new ActivityMainBinding((ScrollView) rootView, btnEnableA11y, btnHistory,
-          btnIgnoreBattery, btnKeyboardPicker, btnKeyboardSettings, btnSettings, btnToggleService,
-          tvA11yStatus, tvDeviceId, tvKeyboardStatus, tvSentCount, tvServiceStatus);
+          btnIgnoreBattery, btnKeyboardSettings, btnNotifSettings, btnSettings, btnToggleService,
+          tvA11yStatus, tvDeviceId, tvKeyboardStatus, tvNotifStatus, tvSentCount, tvServiceStatus);
     }
     String missingId = rootView.getResources().getResourceName(id);
     throw new NullPointerException("Missing required view with ID: ".concat(missingId));
