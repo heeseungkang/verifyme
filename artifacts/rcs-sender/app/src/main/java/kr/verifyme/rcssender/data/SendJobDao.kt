@@ -39,8 +39,8 @@ interface SendJobDao {
         SELECT COUNT(*) FROM send_jobs
         WHERE recipient = :recipient
           AND message   = :message
-          AND localStatus IN ('submitted', 'confirmed', 'sent')
-          AND sentAt >= :since
+          AND localStatus IN ('sending', 'submitted', 'confirmed', 'sent')
+          AND createdAt >= :since
     """)
     suspend fun countRecentSent(recipient: String, message: String, since: java.util.Date): Int
 }

@@ -644,8 +644,8 @@ public final class SendJobDao_Impl implements SendJobDao {
             + "        SELECT COUNT(*) FROM send_jobs\n"
             + "        WHERE recipient = ?\n"
             + "          AND message   = ?\n"
-            + "          AND localStatus IN ('submitted', 'confirmed', 'sent')\n"
-            + "          AND sentAt >= ?\n"
+            + "          AND localStatus IN ('sending', 'submitted', 'confirmed', 'sent')\n"
+            + "          AND createdAt >= ?\n"
             + "    ";
     final RoomSQLiteQuery _statement = RoomSQLiteQuery.acquire(_sql, 3);
     int _argIndex = 1;

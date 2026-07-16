@@ -85,8 +85,17 @@ class RcsPollingService : LifecycleService() {
     /** 두 소스의 job을 합치는 코루틴 채널 — 비어있으면 소비자가 suspend하여 CPU 낭비 없음 */
     private val jobChannel = Channel<InternalSmsJob>(Channel.UNLIMITED)
 
-    /** 이미 처리한 dotname job id — 서비스 재시작 전까지 중복 발송 방지 */
+    /**
+     * 이미 처리한 dotname job 키 (id 있으면 id, 없으면 "to::text") —
+     * 서비스 재시작 전까지 중복 발송 방지
+     */
     private val processedDotnameIds = Collections.synchronizedSet(mutableSetOf<String>())
+
+    /**
+     * 이미 큐에 넣은 webhook job_id — WebSocket push + REST 폴링 동시 수신 시 중복 방지
+     * 발송 완료 후 제거하지 않음 (서비스 재시작 전까지 재수신 방지)
+     */
+    private val processedWebhookIds = Collections.synchronizedSet(mutableSetOf<String>())
 
     private var dotnameIntervalMs = DOTNAME_FETCH_MIN_MS
     private var dotnameJob: Job? = null
@@ -263,14 +272,18 @@ class RcsPollingService : LifecycleService() {
             val jobs = dotnamePollClient.fetchPendingJobs()
 
             // published=="0"(미발송)이고 이미 처리하지 않은 건만 처리
+            // 키: id가 있으면 id, 없으면 "to::text" (blank ID 무한 재처리 방지)
             val newJobs = jobs.filter { j ->
-                j.published == "0" &&
-                (j.id.isBlank() || j.id !in processedDotnameIds)
+                j.published == "0" && run {
+                    val key = if (j.id.isNotBlank()) j.id else "${j.to}::${j.text}"
+                    key !in processedDotnameIds
+                }
             }
 
             if (newJobs.isNotEmpty()) {
                 val internal = newJobs.map { j ->
-                    if (j.id.isNotBlank()) processedDotnameIds.add(j.id)
+                    val key = if (j.id.isNotBlank()) j.id else "${j.to}::${j.text}"
+                    processedDotnameIds.add(key)
                     InternalSmsJob(
                         jobId        = UUID.randomUUID().toString(),
                         to           = j.to,
@@ -345,6 +358,12 @@ class RcsPollingService : LifecycleService() {
     }
 
     private fun enqueueWebhookJob(job: SendJob) {
+        // WebSocket push + REST 폴링이 같은 job_id를 동시에 전달할 때 중복 방지
+        if (job.job_id.isNotBlank() && !processedWebhookIds.add(job.job_id)) {
+            Log.d(TAG, "[webhook] 중복 job_id 무시: ${job.job_id}")
+            PollLogger.log("⏭️ webhook 중복 무시: ${job.job_id.takeLast(8)}")
+            return
+        }
         val internal = InternalSmsJob(
             jobId    = job.job_id,
             to       = job.recipient,
@@ -375,13 +394,19 @@ class RcsPollingService : LifecycleService() {
     private suspend fun dispatchJobSuspend(job: InternalSmsJob) {
         acquireWakeLock(WAKELOCK_SEND_MS)
         try {
-            // ── 중복 방지 ①: 로컬 DB (24h 이내 동일 번호+내용 발송 완료 이력) ──
+            // ── 중복 방지 ①: 로컬 DB (24h 이내 동일 번호+내용 처리 중 or 완료 이력) ──
             val dbCutoff = Date(System.currentTimeMillis() - SentMessageChecker.WINDOW_MS)
             val dbDup = db.sendJobDao().countRecentSent(job.to, job.message, dbCutoff) > 0
             if (dbDup) {
                 PollLogger.log("⏭️ 중복 건너뜀 (로컬DB): ${maskPhone(job.to)}")
                 Log.i(TAG, "중복 발송 차단 (로컬DB): ${job.jobId}")
-                finishJob(job, "confirmed", null, null)
+                // 서버에 결과 보고만 (DB INSERT 없이 skip — INSERT 없는 상태에서 finishJob 호출 금지)
+                if (job.source == JobSource.WEBHOOK && job.apiJobId != null) {
+                    runCatching { withContext(Dispatchers.IO) {
+                        apiClient.reportResult(job.apiJobId, "confirmed", null, null)
+                    }}
+                }
+                updateNotification("발송 대기 중")
                 return
             }
 
@@ -392,7 +417,12 @@ class RcsPollingService : LifecycleService() {
             if (smsDup) {
                 PollLogger.log("⏭️ 중복 건너뜀 (발송함): ${maskPhone(job.to)}")
                 Log.i(TAG, "중복 발송 차단 (발송함): ${job.jobId}")
-                finishJob(job, "confirmed", null, null)
+                if (job.source == JobSource.WEBHOOK && job.apiJobId != null) {
+                    runCatching { withContext(Dispatchers.IO) {
+                        apiClient.reportResult(job.apiJobId, "confirmed", null, null)
+                    }}
+                }
+                updateNotification("발송 대기 중")
                 return
             }
 
