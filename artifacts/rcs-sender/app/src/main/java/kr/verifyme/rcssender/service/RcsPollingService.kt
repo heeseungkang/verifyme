@@ -118,6 +118,13 @@ class RcsPollingService : LifecycleService() {
             return
         }
 
+        // 하루가 지난 이력 자동 삭제 (서비스 기동 시 1회)
+        lifecycleScope.launch(Dispatchers.IO) {
+            val cutoff = Date(System.currentTimeMillis() - 24 * 60 * 60 * 1000L)
+            val deleted = db.sendJobDao().deleteOlderThan(cutoff)
+            if (deleted > 0) Log.i(TAG, "오래된 이력 $deleted 건 삭제 (24h 초과)")
+        }
+
         PollLogger.clear()
         if (DeviceAuth.isDotnameConfigured(this)) {
             startDotnameLoop()

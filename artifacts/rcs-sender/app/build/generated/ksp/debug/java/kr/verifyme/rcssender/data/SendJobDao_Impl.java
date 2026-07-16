@@ -45,6 +45,8 @@ public final class SendJobDao_Impl implements SendJobDao {
 
   private final SharedSQLiteStatement __preparedStmtOfUpdateStatus;
 
+  private final SharedSQLiteStatement __preparedStmtOfDeleteOlderThan;
+
   public SendJobDao_Impl(@NonNull final RoomDatabase __db) {
     this.__db = __db;
     this.__insertionAdapterOfSendJobEntity = new EntityInsertionAdapter<SendJobEntity>(__db) {
@@ -144,6 +146,14 @@ public final class SendJobDao_Impl implements SendJobDao {
         return _query;
       }
     };
+    this.__preparedStmtOfDeleteOlderThan = new SharedSQLiteStatement(__db) {
+      @Override
+      @NonNull
+      public String createQuery() {
+        final String _query = "DELETE FROM send_jobs WHERE createdAt < ?";
+        return _query;
+      }
+    };
   }
 
   @Override
@@ -224,6 +234,37 @@ public final class SendJobDao_Impl implements SendJobDao {
           }
         } finally {
           __preparedStmtOfUpdateStatus.release(_stmt);
+        }
+      }
+    }, $completion);
+  }
+
+  @Override
+  public Object deleteOlderThan(final Date cutoff,
+      final Continuation<? super Integer> $completion) {
+    return CoroutinesRoom.execute(__db, true, new Callable<Integer>() {
+      @Override
+      @NonNull
+      public Integer call() throws Exception {
+        final SupportSQLiteStatement _stmt = __preparedStmtOfDeleteOlderThan.acquire();
+        int _argIndex = 1;
+        final Long _tmp = __dateConverters.toLong(cutoff);
+        if (_tmp == null) {
+          _stmt.bindNull(_argIndex);
+        } else {
+          _stmt.bindLong(_argIndex, _tmp);
+        }
+        try {
+          __db.beginTransaction();
+          try {
+            final Integer _result = _stmt.executeUpdateDelete();
+            __db.setTransactionSuccessful();
+            return _result;
+          } finally {
+            __db.endTransaction();
+          }
+        } finally {
+          __preparedStmtOfDeleteOlderThan.release(_stmt);
         }
       }
     }, $completion);
