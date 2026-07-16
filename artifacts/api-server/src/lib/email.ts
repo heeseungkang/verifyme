@@ -1,7 +1,8 @@
 import { Resend } from "resend";
 import { logger } from "./logger";
 
-const FROM_ADDRESS = "verify@mail.verify.me.kr";
+const FROM_ADDRESS =
+  process.env.EMAIL_FROM_ADDRESS ?? "verify@mail.verify.me.kr";
 const APP_DOMAIN = process.env.APP_DOMAIN ?? process.env.REPLIT_DEV_DOMAIN ?? "verifyme.kr";
 
 function getResendClient(): Resend | null {

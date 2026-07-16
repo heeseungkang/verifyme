@@ -29,3 +29,9 @@ id = "P7Ksv9MU01le00BKWr3_H"
 uri = "file://rcs-sender-apk.zip"
 type = "unspecified"
 title = "rcs-sender-debug.apk (AndroidManifest STORED 수정)"
+
+[[outputs]]
+id = "vaJxf7v9IC5QMueMqp04v"
+uri = "file://rcs-sender-gradle.zip"
+type = "unspecified"
+title = "rcs-sender Gradle APK (AndroidManifest STORED 으로 Gradle 빌드 성공)"
