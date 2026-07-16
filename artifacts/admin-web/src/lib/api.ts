@@ -244,6 +244,18 @@ export const api = {
 
   serverInfo: () => apiFetch<ServerInfo>("/api/admin/server-info"),
 
+  secretsExport: (password: string) =>
+    apiFetch<{ ok: boolean; count: number; keys: string[]; payload: string }>(
+      "/api/admin/secrets/export",
+      { method: "POST", body: JSON.stringify({ password }) },
+    ),
+
+  secretsImportPreview: (payload: string, password: string) =>
+    apiFetch<{ ok: boolean; count: number; secrets: Record<string, string> }>(
+      "/api/admin/secrets/import-preview",
+      { method: "POST", body: JSON.stringify({ payload, password }) },
+    ),
+
   finauth: {
     status: () => apiFetch<FinauthStatus>("/api/v1/verify/id-card/setup/status"),
     request: (opts?: { force?: boolean }) => apiFetch<FinauthRequestResponse>("/api/v1/verify/id-card/setup/request", { method: "POST", body: JSON.stringify(opts ?? {}) }),
