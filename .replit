@@ -32,6 +32,10 @@ args = "pre-commit-hook"
 task = "workflow.run"
 args = "hook-install"
 
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "rcs-build"
+
 [[workflows.workflow]]
 name = "Browser VNC (port 5900)"
 author = "agent"
@@ -75,6 +79,54 @@ args = "bash scripts/check-hook-install.sh"
 
 [workflows.workflow.metadata]
 isValidation = true
+
+[[workflows.workflow]]
+name = "rcs-build"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = """
+set -e
+  echo \"=== 1. Gradle setup ===\"
+  if [ ! -f /tmp/gd/gradle-8.6/bin/gradle ]; then
+    mkdir -p /tmp/gd
+    wget -q -O /tmp/gd/gradle.zip https://services.gradle.org/distributions/gradle-8.6-bin.zip
+    unzip -q -d /tmp/gd /tmp/gd/gradle.zip
+    echo \"Gradle installed\"
+  else
+    echo \"Gradle already present\"
+  fi
+
+  echo \"=== 2. Android SDK cmdline-tools ===\"
+  if [ ! -d /tmp/android-sdk/cmdline-tools/latest ]; then
+    mkdir -p /tmp/android-sdk
+    wget -q -O /tmp/cmdtools.zip \"https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip\"
+    mkdir -p /tmp/android-sdk/cmdline-tools
+    unzip -q -d /tmp/android-sdk/cmdline-tools /tmp/cmdtools.zip
+    mv /tmp/android-sdk/cmdline-tools/cmdline-tools /tmp/android-sdk/cmdline-tools/latest 2>/dev/null || true
+    echo \"cmdline-tools installed\"
+  else
+    echo \"cmdline-tools already present\"
+  fi
+
+  echo \"=== 3. SDK packages ===\"
+  export ANDROID_HOME=/tmp/android-sdk
+  if [ ! -d /tmp/android-sdk/build-tools/34.0.0 ]; then
+    yes | /tmp/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/tmp/android-sdk \"build-tools;34.0.0\" \"platforms;android-34\"
+    echo \"SDK packages installed\"
+  else
+    echo \"SDK packages already present\"
+  fi
+
+  echo \"=== 4. Gradle assembleDebug ===\"
+  export JAVA_OPTS=\"-Xmx2g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8\"
+  cd artifacts/rcs-sender && /tmp/gd/gradle-8.6/bin/gradle assembleDebug --no-daemon --no-parallel --console=plain
+
+  echo \"=== BUILD_DONE ===\""""
+
+[workflows.workflow.metadata]
+outputType = "console"
 
 [agent]
 stack = "PNPM_WORKSPACE"
