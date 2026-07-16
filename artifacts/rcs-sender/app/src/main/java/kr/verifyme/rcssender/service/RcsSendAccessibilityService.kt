@@ -589,23 +589,32 @@ class RcsSendAccessibilityService : AccessibilityService() {
         return false
     }
 
-    /** IME 피커(목록)에서 우리 앱 키보드를 찾아 클릭한다 */
+    /**
+     * IME 피커(시스템 다이얼로그)에서 우리 앱 키보드를 찾아 클릭한다.
+     * rootInActiveWindow 대신 모든 windows를 검색 — 시스템 다이얼로그는
+     * activeWindow에 포함되지 않음.
+     */
     private fun clickOurKeyboardInPicker() {
-        val root = rootInActiveWindow ?: return
+        val allWins = windows ?: return
         val labels = listOf("RCS 발송기", "RCS 키보드", "rcssender", packageName)
-        for (label in labels) {
-            val nodes = root.findAccessibilityNodeInfosByText(label)
-            val node  = nodes?.firstOrNull { it.isEnabled }
-            if (node != null) {
-                node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                root.recycle()
-                Log.i(TAG, "Clicked our keyboard in IME picker: $label")
-                toast("✅ RCS 키보드로 전환됨")
-                return
+        for (win in allWins) {
+            val root = win.root ?: continue
+            for (label in labels) {
+                val nodes = root.findAccessibilityNodeInfosByText(label)
+                val node  = nodes?.firstOrNull { it.isEnabled }
+                if (node != null) {
+                    node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    root.recycle()
+                    Log.i(TAG, "Clicked our keyboard in IME picker: $label (winType=${win.type})")
+                    toast("✅ RCS 키보드로 전환됨")
+                    return
+                }
             }
+            root.recycle()
         }
-        root.recycle()
-        Log.w(TAG, "clickOurKeyboardInPicker: our keyboard not found in picker")
+        Log.w(TAG, "clickOurKeyboardInPicker: our keyboard not found in any window")
+        // 피커가 이미 닫혔거나 선택 완료 상태 — BACK으로 닫기 시도
+        performGlobalAction(GLOBAL_ACTION_BACK)
     }
 
     // ─────────────────────────────────────────────────────────────────
