@@ -1,6 +1,7 @@
 - [Orval codegen duplicate export fix](orval-codegen-fix.md) — codegen script must patch api-zod/src/index.ts after orval runs to avoid TS2308 ambiguity.
 - [API router admin shadowing](api-router-admin-shadowing.md) — routes after adminRouter inherit its global admin+IP guards; requireApiKey alone doesn't make a route API-key reachable.
 - [SMS Receiver APK build](sms-receiver-apk-build.md) — pure-Java apk-src build (not Expo); keep manifest minimal: API-34 FGS specialUse/`<property>` breaks sideload install on Android <12; forwarding needs no foreground service.
+- [rcs-sender APK build](rcs-sender-apk-build.md) — real Gradle build (not apktool) via a Replit workflow (detached builds get killed); Kotlin `$var한글` eats Hangul into the identifier — use `${var}한글`.
 - [Prod routing misses api-server](prod-routing-api-server.md) — only the dev URL reaches the SMS webhook; verifyme-kr.replit.app 404s and api.verify.me.kr serves the web SPA.
 - [LGU+ reCAPTCHA wall](lgu-recaptcha-wall.md) — LGU+ SMS step blocked by reCAPTCHA v3 (401); KR-IP/proxy ruled out (score is behavioral); only official-API/captcha-service remain.
 - [KT/carrier reCAPTCHA proxy bypass](kt-recaptcha-proxy-bypass.md) — SOCKS5 proxy can't tunnel Google reCAPTCHA; must bypass google/gstatic/recaptcha.net or carrier OTP send fails.

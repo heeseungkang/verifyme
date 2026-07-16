@@ -859,7 +859,7 @@ class RcsSendAccessibilityService : AccessibilityService() {
                 } else {
                     sendVerifyAttempt++
                     if (sendVerifyAttempt >= 3) {
-                        Log.w(TAG, "⚠️ content://sms 미확인 ($sendVerifyAttempt회) — 발송 완료로 처리")
+                        Log.w(TAG, "⚠️ content://sms 미확인 (${sendVerifyAttempt}회) — 발송 완료로 처리")
                         finalize("submitted", sendType, null)
                     } else {
                         Log.w(TAG, "⚠️ 발송 미확인 — 전송 버튼 재시도 ($sendVerifyAttempt/3)")
