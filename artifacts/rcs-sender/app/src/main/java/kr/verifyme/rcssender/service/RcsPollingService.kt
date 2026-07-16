@@ -22,6 +22,7 @@ import kr.verifyme.rcssender.keyboard.RcsSenderKeyboard
 import kr.verifyme.rcssender.network.*
 import kr.verifyme.rcssender.util.DeviceAuth
 import kr.verifyme.rcssender.util.PollLogger
+import kr.verifyme.rcssender.util.SentBoxReader
 import java.util.Calendar
 import java.util.Collections
 import java.util.Date
@@ -58,6 +59,9 @@ class RcsPollingService : LifecycleService() {
 
         const val ACTION_STOP  = "kr.verifyme.rcssender.STOP"
         const val ACTION_RETRY = "kr.verifyme.rcssender.RETRY"
+
+        /** 성공으로 간주하는 발송 상태 */
+        private val SUCCESS_STATUSES = listOf("sent", "submitted", "confirmed")
 
         private var running = false
         fun isRunning() = running
@@ -383,13 +387,23 @@ class RcsPollingService : LifecycleService() {
     private suspend fun dispatchJobSuspend(job: InternalSmsJob) {
         acquireWakeLock(WAKELOCK_SEND_MS)
         try {
-            // ── 중복 발송 방지: 오늘 동일 수신자+동일 내용 성공 이력 체크 ──
-            val alreadySent = withContext(Dispatchers.IO) {
+            // ── 중복 발송 방지 ①: 앱 이력 DB — 오늘 동일 수신자+동일 내용 성공 건 ──
+            var alreadySent = withContext(Dispatchers.IO) {
                 db.sendJobDao().countSentSameTodayTo(
                     recipient = job.to,
                     message   = job.message,
                     since     = todayMidnight(),
                 ) > 0
+            }
+            var dupSource = "앱 이력"
+            // ── 중복 발송 방지 ②: 기기 발송함(오늘 실제 발송된 문자/RCS 기록) ──
+            if (!alreadySent) {
+                val inBox = withContext(Dispatchers.IO) {
+                    SentBoxReader.wasSentSince(
+                        this@RcsPollingService, job.to, job.message, todayMidnight().time,
+                    )
+                }
+                if (inBox == true) { alreadySent = true; dupSource = "기기 발송함" }
             }
             if (alreadySent) {
                 db.sendJobDao().insert(
@@ -399,10 +413,10 @@ class RcsPollingService : LifecycleService() {
                         message      = job.message,
                         priority     = job.priority,
                         localStatus  = "skipped",
-                        errorMessage = "오늘 이미 발송 완료된 내역",
+                        errorMessage = "오늘 이미 발송 완료된 내역 ($dupSource)",
                     )
                 )
-                PollLogger.log("⏭ 중복 스킵: ${maskPhone(job.to)} — 오늘 이미 발송됨")
+                PollLogger.log("⏭ 중복 스킵: ${maskPhone(job.to)} — 오늘 이미 발송됨 ($dupSource)")
                 Log.i(TAG, "중복 발송 스킵: ${job.jobId} → ${maskPhone(job.to)}")
                 // webhook job이면 서버에도 skipped 보고
                 if (job.source == JobSource.WEBHOOK && job.apiJobId != null) {
@@ -427,54 +441,120 @@ class RcsPollingService : LifecycleService() {
             updateNotification("발송 중: ${maskPhone(job.to)}")
             PollLogger.log("📤 발송 시작: ${maskPhone(job.to)} [${job.source}]")
 
-            val a11y = RcsSendAccessibilityService.instance
-            if (a11y == null) {
-                Log.w(TAG, "접근성 서비스 비활성")
-                PollLogger.log("❌ 접근성 서비스 비활성 — 발송 불가")
-                finishJob(job, "failed", null, "접근성 서비스 비활성")
-                return
-            }
+            val sendStartMs = System.currentTimeMillis() - 5_000L
+            var (status, sendType, error) = performSendAttempt(job)
 
-            getSharedPreferences(RcsSenderKeyboard.PREFS_NAME, MODE_PRIVATE).edit()
-                .putString(RcsSenderKeyboard.KEY_MESSAGE, job.message)
-                .putString(RcsSenderKeyboard.KEY_JOB_ID, job.jobId)
-                .putBoolean(RcsSenderKeyboard.KEY_READY, true)
-                .apply()
-
-            val screenWasOff = wakeScreen()
-            if (screenWasOff) delay(400L)
-
-            // 콜백을 suspend로 브릿지
-            val result = CompletableDeferred<Pair<String, String?>>()
-
-            val sent = a11y.sendMessage(
-                RcsSendAccessibilityService.SendRequest(
-                    jobId        = job.jobId,
-                    phone        = job.to,
-                    message      = job.message,
-                    screenWasOff = screenWasOff,
-                ) { status, sendType ->
-                    result.complete(Pair(status, sendType))
+            // ── 발송 검증: 기기 발송함에 실제 기록됐는지 확인 ──
+            if (status in SUCCESS_STATUSES) {
+                when (verifySentInBox(job.to, job.message, sendStartMs)) {
+                    true -> {
+                        status = "confirmed"
+                        PollLogger.log("🔎 발송함 기록 확인: ${maskPhone(job.to)} — 실제 발송 완료")
+                    }
+                    null -> PollLogger.log("ℹ️ 문자 읽기 권한 없음 — 발송함 검증 생략")
+                    false -> {
+                        // ⚠️ RCS(채팅+)는 content://sms에 기록되지 않을 수 있음.
+                        // 미기록만으로 재발송하면 정상 발송 건까지 중복 전송될 위험이 있어
+                        // 발송 타입이 SMS로 확인된 경우에만 재발송한다.
+                        if (sendType != "sms") {
+                            PollLogger.log("ℹ️ RCS 발송 — 발송함 미기록은 정상일 수 있어 재발송 생략")
+                        } else {
+                            PollLogger.log("⚠️ SMS 발송함에 기록 없음 (미발송 추정) — 자동 재발송 1회")
+                            Log.w(TAG, "발송함 미확인 → 재시도: ${job.jobId}")
+                            acquireWakeLock(WAKELOCK_SEND_MS)
+                            val retry = performSendAttempt(job)
+                            status = retry.first
+                            sendType = retry.second
+                            error = retry.third
+                            if (status in SUCCESS_STATUSES) {
+                                when (verifySentInBox(job.to, job.message, sendStartMs)) {
+                                    true -> {
+                                        status = "confirmed"
+                                        PollLogger.log("🔎 재발송 후 발송함 확인됨: ${maskPhone(job.to)}")
+                                    }
+                                    null -> {}
+                                    false -> {
+                                        if (retry.second != "sms") {
+                                            PollLogger.log("ℹ️ 재발송이 RCS로 전환됨 — 발송함 미기록 허용")
+                                        } else {
+                                            status = "failed"
+                                            error = "재시도 후에도 발송함에서 확인 안 됨"
+                                            PollLogger.log("❌ 재시도 후에도 발송함 미확인 — 실패 처리")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-            )
-
-            if (!sent) {
-                finishJob(job, "failed", null, "AccessibilityService 사용 불가")
-                WakeScreenActivity.finishWake()
-                return
             }
 
-            val (status, sendType) = try {
-                withTimeout(65_000L) { result.await() }
-            } catch (e: TimeoutCancellationException) {
-                Log.w(TAG, "발송 타임아웃: ${job.jobId}")
-                Pair("failed", null)
-            }
-            finishJob(job, status, sendType, if (status in listOf("sent", "submitted", "confirmed")) null else "발송 실패")
+            finishJob(job, status, sendType, if (status in SUCCESS_STATUSES) null else (error ?: "발송 실패"))
 
         } finally {
             releaseWakeLock()
         }
+    }
+
+    /** 한 번의 발송 시도 — (status, sendType, error) 반환 */
+    private suspend fun performSendAttempt(job: InternalSmsJob): Triple<String, String?, String?> {
+        val a11y = RcsSendAccessibilityService.instance
+        if (a11y == null) {
+            Log.w(TAG, "접근성 서비스 비활성")
+            PollLogger.log("❌ 접근성 서비스 비활성 — 발송 불가")
+            return Triple("failed", null, "접근성 서비스 비활성")
+        }
+
+        getSharedPreferences(RcsSenderKeyboard.PREFS_NAME, MODE_PRIVATE).edit()
+            .putString(RcsSenderKeyboard.KEY_MESSAGE, job.message)
+            .putString(RcsSenderKeyboard.KEY_JOB_ID, job.jobId)
+            .putBoolean(RcsSenderKeyboard.KEY_READY, true)
+            .apply()
+
+        val screenWasOff = wakeScreen()
+        if (screenWasOff) delay(400L)
+
+        // 콜백을 suspend로 브릿지
+        val result = CompletableDeferred<Pair<String, String?>>()
+
+        val sent = a11y.sendMessage(
+            RcsSendAccessibilityService.SendRequest(
+                jobId        = job.jobId,
+                phone        = job.to,
+                message      = job.message,
+                screenWasOff = screenWasOff,
+            ) { status, sendType ->
+                result.complete(Pair(status, sendType))
+            }
+        )
+
+        if (!sent) {
+            WakeScreenActivity.finishWake()
+            return Triple("failed", null, "AccessibilityService 사용 불가")
+        }
+
+        val (status, sendType) = try {
+            withTimeout(65_000L) { result.await() }
+        } catch (e: TimeoutCancellationException) {
+            Log.w(TAG, "발송 타임아웃: ${job.jobId}")
+            Pair("failed", null)
+        }
+        return Triple(status, sendType, if (status in SUCCESS_STATUSES) null else "발송 실패")
+    }
+
+    /**
+     * 기기 발송함에서 실제 발송 기록을 확인 — 최대 12초 동안 2초 간격 폴링.
+     * @return true=확인됨, false=기록 없음, null=READ_SMS 권한 없음(검증 불가)
+     */
+    private suspend fun verifySentInBox(to: String, message: String, sinceMs: Long): Boolean? {
+        repeat(6) {
+            val r = withContext(Dispatchers.IO) {
+                SentBoxReader.wasSentSince(this@RcsPollingService, to, message, sinceMs)
+            }
+            if (r != false) return r
+            delay(2_000L)
+        }
+        return false
     }
 
     private suspend fun finishJob(

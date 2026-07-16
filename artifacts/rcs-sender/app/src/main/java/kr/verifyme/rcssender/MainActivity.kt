@@ -61,6 +61,20 @@ class MainActivity : AppCompatActivity() {
         updateNotifStatus()
     }
 
+    private val requestReadSmsPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            Toast.makeText(this, "문자 읽기 권한 허용됨 — 중복 발송 방지·발송 확인이 활성화됩니다", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(
+                this,
+                "문자 읽기 권한이 없으면 중복 발송 방지와 발송 확인이 제한됩니다",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -89,6 +103,7 @@ class MainActivity : AppCompatActivity() {
 
         requestBatteryOptimizationExemption()
         requestNotificationPermissionIfNeeded()
+        requestReadSmsPermissionIfNeeded()
 
         btnSettings.setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
@@ -167,6 +182,17 @@ class MainActivity : AppCompatActivity() {
                 requestNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
+    }
+
+    /** READ_SMS 권한 요청 — 1회만 (거부 시 재요청 루프 방지) */
+    private fun requestReadSmsPermissionIfNeeded() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_SMS)
+            == PackageManager.PERMISSION_GRANTED
+        ) return
+        val prefs = getSharedPreferences("perm_prefs", MODE_PRIVATE)
+        if (prefs.getBoolean("asked_read_sms", false)) return
+        prefs.edit().putBoolean("asked_read_sms", true).apply()
+        requestReadSmsPermission.launch(Manifest.permission.READ_SMS)
     }
 
     private fun openNotificationSettings() {
