@@ -1,10 +1,10 @@
 {
     "logs": [
         {
-            "outputFile": "kr.verifyme.rcssender.app-mergeDebugResources-41:/values-v23/values-v23.xml",
+            "outputFile": "kr.verifyme.rcssender.app-mergeDebugResources-42:/values-v23/values-v23.xml",
             "map": [
                 {
-                    "source": "/home/runner/.gradle/caches/transforms-4/477d4da973cf0cabfa86820f97a2890d/transformed/work-runtime-2.9.0/res/values-v23/values-v23.xml",
+                    "source": "/home/runner/.gradle/caches/transforms-4/f943edc5654ba753e9a186f9a09e2768/transformed/work-runtime-2.9.0/res/values-v23/values-v23.xml",
                     "from": {
                         "startLines": "2,3",
                         "startColumns": "4,4",
@@ -14,26 +14,7 @@
                     }
                 },
                 {
-                    "source": "/home/runner/.gradle/caches/transforms-4/f513ef2a9f9765c52255180fe913dba7/transformed/cardview-1.0.0/res/values-v23/values-v23.xml",
-                    "from": {
-                        "startLines": "2",
-                        "startColumns": "4",
-                        "startOffsets": "55",
-                        "endLines": "4",
-                        "endColumns": "12",
-                        "endOffsets": "200"
-                    },
-                    "to": {
-                        "startLines": "52",
-                        "startColumns": "4",
-                        "startOffsets": "3361",
-                        "endLines": "54",
-                        "endColumns": "12",
-                        "endOffsets": "3506"
-                    }
-                },
-                {
-                    "source": "/home/runner/.gradle/caches/transforms-4/014f88b0ac1aa6a82347b8a45045c035/transformed/material-1.12.0/res/values-v23/values-v23.xml",
+                    "source": "/home/runner/.gradle/caches/transforms-4/6dbc56b3a3ca2fc941ef1ae5153f59c4/transformed/material-1.12.0/res/values-v23/values-v23.xml",
                     "from": {
                         "startLines": "2,5,9,13,16,19,22,25,28,32",
                         "startColumns": "4,4,4,4,4,4,4,4,4,4",
@@ -52,7 +33,26 @@
                     }
                 },
                 {
-                    "source": "/home/runner/.gradle/caches/transforms-4/01c49d3e70c5fb25360563687fbf857b/transformed/appcompat-1.7.0/res/values-v23/values-v23.xml",
+                    "source": "/home/runner/.gradle/caches/transforms-4/a141cfe98af54aae2c3141d4b7daee47/transformed/cardview-1.0.0/res/values-v23/values-v23.xml",
+                    "from": {
+                        "startLines": "2",
+                        "startColumns": "4",
+                        "startOffsets": "55",
+                        "endLines": "4",
+                        "endColumns": "12",
+                        "endOffsets": "200"
+                    },
+                    "to": {
+                        "startLines": "52",
+                        "startColumns": "4",
+                        "startOffsets": "3361",
+                        "endLines": "54",
+                        "endColumns": "12",
+                        "endOffsets": "3506"
+                    }
+                },
+                {
+                    "source": "/home/runner/.gradle/caches/transforms-4/016414e667a0d8177a6a2e74015357cf/transformed/appcompat-1.7.0/res/values-v23/values-v23.xml",
                     "from": {
                         "startLines": "2,3,4,5,6,20,34,35,36,39,43,44,45,46",
                         "startColumns": "4,4,4,4,4,4,4,4,4,4,4,4,4,4",

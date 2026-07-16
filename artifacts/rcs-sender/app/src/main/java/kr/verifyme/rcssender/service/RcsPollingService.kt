@@ -55,7 +55,8 @@ class RcsPollingService : LifecycleService() {
         private const val WAKELOCK_FETCH_MS    =  30_000L   // 폴링용 웨이크락 최대 유지시간
         private const val WAKELOCK_SEND_MS     = 120_000L   // 발송용 웨이크락 최대 유지시간
 
-        const val ACTION_STOP = "kr.verifyme.rcssender.STOP"
+        const val ACTION_STOP  = "kr.verifyme.rcssender.STOP"
+        const val ACTION_RETRY = "kr.verifyme.rcssender.RETRY"
 
         private var running = false
         fun isRunning() = running
@@ -140,7 +141,24 @@ class RcsPollingService : LifecycleService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
+        when (intent?.action) {
+            ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
+            ACTION_RETRY -> {
+                val jobId = intent.getStringExtra("job_id") ?: return START_STICKY
+                lifecycleScope.launch(Dispatchers.IO) {
+                    val entity = db.sendJobDao().getByJobId(jobId) ?: return@launch
+                    db.sendJobDao().updateStatus(jobId, "queued", null, null, null)
+                    val retryJob = InternalSmsJob(
+                        jobId        = UUID.randomUUID().toString(),
+                        to           = entity.recipient,
+                        message      = entity.message,
+                        source       = JobSource.DOTNAME,
+                    )
+                    jobChannel.send(retryJob)
+                    PollLogger.log("🔄 재발송 대기열 추가: ...${entity.recipient.takeLast(4)}")
+                }
+            }
+        }
         return START_STICKY
     }
 

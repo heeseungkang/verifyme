@@ -51,4 +51,5 @@ dependencies {
     implementation(libs.gson)
     implementation(libs.coroutines.android)
     implementation(libs.workmanager)
+    implementation(libs.androidx.recyclerview)
 }

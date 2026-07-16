@@ -247,7 +247,8 @@ class MainActivity : AppCompatActivity() {
         val since = Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0)
         }.time
-        val sentToday = db.sendJobDao().countSentSince(since)
+        val sentToday   = db.sendJobDao().countSentSince(since)
+        val failedToday = db.sendJobDao().countFailedSince(since)
         val kbStatus  = keyboardStatusText()
         val logText   = PollLogger.getLog()
 
@@ -256,7 +257,7 @@ class MainActivity : AppCompatActivity() {
             tvA11yStatus.text = if (a11yEnabled) "✅ 접근성 서비스 활성" else "❌ 접근성 서비스 비활성 — 발송 불가"
             tvA11yStatus.setTextColor(if (a11yEnabled) 0xFF2E7D32.toInt() else 0xFFC62828.toInt())
             tvKeyboardStatus.text = kbStatus
-            tvSentCount.text      = "오늘 발송: ${sentToday}건"
+            tvSentCount.text      = "오늘 성공: ${sentToday}건 / 실패: ${failedToday}건"
             btnToggleService.text = if (isRunning) "서비스 중지" else "서비스 시작"
             updateSourceStatus()
             updateNotifStatus()

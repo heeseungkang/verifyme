@@ -18,26 +18,25 @@ import kr.verifyme.rcssender.service.RcsSendAccessibilityService
  * 역할:
  *   1. Samsung Messages 작성 화면이 열리면 onStartInputView 에서 감지
  *   2. SharedPreferences 에 저장된 pending 메시지를 InputConnection.commitText() 로 주입
- *      (클립보드 불필요 — 실제 키입력과 동일하게 TextWatcher 가 발동 → 전송 버튼 활성화)
- *   3. performEditorAction(IME_ACTION_SEND) 로 전송 시도
- *   4. 실패 시 RcsSendAccessibilityService.triggerSendButtonClick() 폴백
+ *   3. AccessibilityService.forceClickSendButton() 으로 전송 버튼 직접 클릭
+ *      (performEditorAction(SEND)는 Samsung Messages에서 실제 전송이 안 되는 버그 있음)
+ *   4. 전송 완료 확인: 300ms 후 텍스트 필드가 비워졌으면 성공, 아니면 재시도
  *
- * ★ 키보드 자동 전환 금지 정책 ★
- *   switchToPreviousInputMethod() 를 자동으로 호출하면 삼성 키보드가 활성 IME 로 바뀌고,
- *   그 이후 Samsung Messages 를 열 때도 삼성 키보드가 표시된다.
- *   따라서 어떤 앱에서든 자동 전환하지 않고, 필요 시 사용자가 버튼으로 수동 전환한다.
+ * ★ 키보드 자동 전환 금지 ★
+ *   switchToPreviousInputMethod() 자동 호출 시 삼성 키보드가 활성 IME가 되어
+ *   이후 Samsung Messages 열 때도 삼성 키보드가 표시됨.
+ *   다른 앱에서는 "다른 키보드" 버튼으로 수동 전환만 허용.
  */
 class RcsSenderKeyboard : InputMethodService() {
 
     companion object {
         private const val TAG = "RcsKeyboard"
 
-        const val PREFS_NAME       = "rcs_keyboard_prefs"
-        const val KEY_MESSAGE      = "pending_message"
-        const val KEY_JOB_ID       = "pending_job_id"
-        const val KEY_READY        = "pending_ready"
+        const val PREFS_NAME  = "rcs_keyboard_prefs"
+        const val KEY_MESSAGE = "pending_message"
+        const val KEY_JOB_ID  = "pending_job_id"
+        const val KEY_READY   = "pending_ready"
 
-        /** 자동발송 로직을 적용할 삼성 메시지 계열 패키지 */
         private val SAMSUNG_PKGS = setOf(
             "com.samsung.android.messaging",
             "com.samsung.android.chat",
@@ -53,10 +52,6 @@ class RcsSenderKeyboard : InputMethodService() {
     private val handler = Handler(Looper.getMainLooper())
     private var currentPkg: String? = null
     private var autoSendScheduled = false
-
-    // ────────────────────────────────────────────────────────────────
-    // 생명주기
-    // ────────────────────────────────────────────────────────────────
 
     override fun onCreate() {
         super.onCreate()
@@ -82,7 +77,6 @@ class RcsSenderKeyboard : InputMethodService() {
             triggerSend()
         }
 
-        // 다른 앱에서 사용자가 삼성 키보드로 수동 전환할 수 있는 버튼
         view.findViewById<Button>(R.id.btn_switch_keyboard).setOnClickListener {
             Log.i(TAG, "User requested keyboard switch")
             switchToPreviousInputMethod()
@@ -103,15 +97,9 @@ class RcsSenderKeyboard : InputMethodService() {
 
         updateKeyboardUI()
 
-        // ★ 자동 switchToPreviousInputMethod() 호출 없음 ★
-        // 어떤 앱이든 우리 키보드를 그대로 유지한다.
-        // 삼성 키보드가 필요한 경우 사용자가 "다른 키보드" 버튼을 눌러 수동 전환.
-
-        // Samsung Messages 가 아닌 앱 → pending 검사 없이 종료
         if (currentPkg !in SAMSUNG_PKGS) return
 
-        // Samsung Messages 계열 → pending 메시지 확인
-        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val prefs   = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         val ready   = prefs.getBoolean(KEY_READY, false)
         val message = prefs.getString(KEY_MESSAGE, null)
         val jobId   = prefs.getString(KEY_JOB_ID, null)
@@ -137,63 +125,88 @@ class RcsSenderKeyboard : InputMethodService() {
     }
 
     // ────────────────────────────────────────────────────────────────
-    // 전송 실행 — 공개 API (AccessibilityService 또는 자동에서 호출 가능)
+    // 전송 실행 (공개 API)
+    //
+    // 수정: performEditorAction(IME_ACTION_SEND)는 Samsung Messages에서
+    //      true를 반환해도 실제 전송이 안 되는 버그가 있음.
+    //      → AccessibilityService.forceClickSendButton()으로 대체.
+    //      → 300ms 후 텍스트 필드가 비워졌으면 성공, 아니면 재시도(1회).
     // ────────────────────────────────────────────────────────────────
 
     fun triggerSend() {
         val ic = currentInputConnection
         if (ic == null) {
-            Log.w(TAG, "No InputConnection — cannot send")
-            toast("❌ 키보드: InputConnection 없음")
-            RcsSendAccessibilityService.instance?.triggerSendButtonClick()
+            Log.w(TAG, "No InputConnection → AccessibilityService 직접 클릭")
+            toast("⌨️ 키보드: 접근성 서비스로 전송 시도")
+            RcsSendAccessibilityService.instance?.forceClickSendButton()
             return
         }
 
-        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val prefs   = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         val message = prefs.getString(KEY_MESSAGE, null)
 
-        // ── Step 1: 텍스트 주입 (아직 비어 있으면) ──────────────────
+        // Step 1: 텍스트 주입 (필드가 비어 있고 pending 메시지가 있는 경우)
         if (!message.isNullOrBlank()) {
             val existing = ic.getTextBeforeCursor(5000, 0)?.toString() ?: ""
             if (existing.isBlank()) {
                 ic.commitText(message, 1)
-                Log.i(TAG, "commitText: injected ${message.length} chars")
+                Log.i(TAG, "commitText: ${message.length}자 주입")
                 toast("⌨️ 키보드: 텍스트 주입 완료")
             } else {
-                Log.i(TAG, "Field already has text (len=${existing.length}), skipping inject")
+                Log.i(TAG, "필드에 텍스트 있음 (len=${existing.length}) — 주입 생략")
                 toast("⌨️ 키보드: 기존 텍스트 유지")
             }
         }
 
-        // ── Step 2: 전송 ────────────────────────────────────────────
+        // Step 2: 400ms 후 AccessibilityService로 전송 버튼 클릭
+        //         (IME_ACTION_SEND는 Samsung Messages에서 신뢰할 수 없음)
         handler.postDelayed({
-            val ic2 = currentInputConnection
-            if (ic2 == null) {
-                Log.w(TAG, "InputConnection lost before send")
-                RcsSendAccessibilityService.instance?.triggerSendButtonClick()
-                return@postDelayed
-            }
-
-            val actionSent = ic2.performEditorAction(EditorInfo.IME_ACTION_SEND)
-            Log.i(TAG, "performEditorAction(IME_ACTION_SEND) = $actionSent")
-
-            if (actionSent) {
-                toast("✅ 키보드: IME_ACTION_SEND 전송!")
-                clearPending()
-            } else {
-                Log.i(TAG, "IME_ACTION_SEND failed → Accessibility fallback")
-                toast("⌨️ 키보드: 접근성 서비스 폴백")
-                clearPending()
-                RcsSendAccessibilityService.instance?.triggerSendButtonClick()
-            }
+            attemptSendClick(isRetry = false)
         }, 400L)
+    }
+
+    private fun attemptSendClick(isRetry: Boolean) {
+        val ic = currentInputConnection
+
+        // 접근성 서비스로 버튼 클릭
+        val a11y = RcsSendAccessibilityService.instance
+        if (a11y == null) {
+            // 접근성 서비스 없음 → IME_ACTION_SEND 폴백 (마지막 수단)
+            val sent = ic?.performEditorAction(EditorInfo.IME_ACTION_SEND) ?: false
+            Log.w(TAG, "접근성 없음 → performEditorAction=$sent")
+            toast(if (sent) "✅ IME_ACTION_SEND 전송" else "❌ 접근성 서비스 비활성 — 발송 불가")
+            if (sent) clearPending()
+            return
+        }
+
+        a11y.forceClickSendButton()
+
+        // Step 3: 600ms 후 텍스트 필드가 비워졌는지 확인
+        handler.postDelayed({
+            val fieldText = ic?.getTextBeforeCursor(5000, 0)?.toString() ?: ""
+            if (fieldText.isBlank()) {
+                // 필드가 비워짐 → 전송 성공
+                Log.i(TAG, "필드 비워짐 → 전송 성공 확인")
+                toast("✅ 키보드: 전송 완료")
+                clearPending()
+            } else if (!isRetry) {
+                // 아직 텍스트 남아있음 → 1회 재시도
+                Log.w(TAG, "필드에 텍스트 남아있음 → 1회 재시도")
+                toast("⌨️ 키보드: 재시도 중...")
+                handler.postDelayed({ attemptSendClick(isRetry = true) }, 500L)
+            } else {
+                // 재시도 후에도 실패
+                Log.e(TAG, "재시도 후에도 전송 실패 — 전송 버튼 비활성 상태일 수 있음")
+                toast("⚠️ 전송 실패 — 내용 확인 후 다시 누르세요")
+            }
+        }, 600L)
     }
 
     // ────────────────────────────────────────────────────────────────
     // 내부 유틸
     // ────────────────────────────────────────────────────────────────
 
-    private fun clearPending() {
+    fun clearPending() {
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
             .remove(KEY_MESSAGE)
             .remove(KEY_JOB_ID)
@@ -201,24 +214,19 @@ class RcsSenderKeyboard : InputMethodService() {
             .apply()
     }
 
-    /**
-     * 현재 패키지에 따라 키보드 UI 갱신.
-     * - Samsung Messages: "✈️ RCS 자동발송 대기 중..." + 전송 버튼 표시
-     * - 그 외 앱: "⌨️ 다른 키보드가 필요하면 아래 버튼" + 전환 버튼 표시
-     */
     private fun updateKeyboardUI() {
-        val root = window?.window?.decorView ?: return
-        val tvStatus   = root.findViewById<TextView>(R.id.tv_status) ?: return
-        val btnSend    = root.findViewById<Button>(R.id.btn_send) ?: return
-        val btnSwitch  = root.findViewById<Button>(R.id.btn_switch_keyboard) ?: return
+        val root      = window?.window?.decorView ?: return
+        val tvStatus  = root.findViewById<TextView>(R.id.tv_status)   ?: return
+        val btnSend   = root.findViewById<Button>(R.id.btn_send)       ?: return
+        val btnSwitch = root.findViewById<Button>(R.id.btn_switch_keyboard) ?: return
 
         val inSamsung = currentPkg in SAMSUNG_PKGS
         if (inSamsung) {
-            tvStatus.text = "✈️ RCS 자동발송 대기 중..."
+            tvStatus.text        = "✈️ RCS 자동발송 대기 중..."
             btnSend.visibility   = View.VISIBLE
             btnSwitch.visibility = View.GONE
         } else {
-            tvStatus.text = "⌨️ RCS 발송기 키보드 (자동발송 전용)\n다른 앱에서 타이핑이 필요하면 아래 버튼으로 전환하세요"
+            tvStatus.text        = "⌨️ RCS 발송기 키보드 (자동발송 전용)\n다른 앱에서 타이핑이 필요하면 아래 버튼으로 전환하세요"
             btnSend.visibility   = View.GONE
             btnSwitch.visibility = View.VISIBLE
         }

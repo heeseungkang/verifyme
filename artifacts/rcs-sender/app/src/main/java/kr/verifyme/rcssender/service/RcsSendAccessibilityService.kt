@@ -104,6 +104,54 @@ class RcsSendAccessibilityService : AccessibilityService() {
     }
 
     /**
+     * 자동화 상태와 무관하게 현재 화면의 전송 버튼을 즉시 클릭.
+     * 키보드의 수동/재시도 발송에서 호출.
+     * COMPOSING 상태이면 기존 자동화 흐름도 이어서 처리.
+     */
+    fun forceClickSendButton() {
+        val root = rootInActiveWindow ?: run {
+            Log.w(TAG, "forceClickSendButton: 활성 창 없음")
+            toast("❌ 활성 창 없음 — Samsung Messages가 열려 있어야 합니다")
+            return
+        }
+        val pkg = root.packageName?.toString() ?: "unknown"
+
+        if (pkg !in ALL_PKGS) {
+            root.recycle()
+            Log.w(TAG, "forceClickSendButton: 현재 앱($pkg)은 메시지 앱이 아님")
+            toast("⚠️ Samsung Messages로 전환 후 다시 시도")
+            return
+        }
+
+        val btn = findSendButton(root, pkg)
+        if (btn == null) {
+            root.recycle()
+            Log.w(TAG, "forceClickSendButton: 전송 버튼 없음 (pkg=$pkg)")
+            toast("❌ 전송 버튼 없음 — 내용 입력 후 다시 시도")
+            return
+        }
+        if (!isButtonReady(btn)) {
+            root.recycle()
+            Log.w(TAG, "forceClickSendButton: 버튼 비활성 상태")
+            toast("⚠️ 전송 버튼 비활성 — 내용 입력 확인")
+            return
+        }
+
+        val ok = performClick(btn, root)
+        Log.i(TAG, "forceClickSendButton: click=$ok pkg=$pkg")
+        toast(if (ok) "🖱️ 전송 버튼 클릭!" else "⚠️ 클릭 실패 — 접근성 권한 확인")
+
+        if (state == State.COMPOSING && pending != null) {
+            state = State.SENT
+            val fr = rootInActiveWindow
+            val st = if (fr != null) detectSendType(fr, pkg).also { fr.recycle() } else "sms"
+            handler.postDelayed({ finalize("submitted", st, null) }, 1_500L)
+        }
+
+        root.recycle()
+    }
+
+    /**
      * 커스텀 키보드(RcsSenderKeyboard)가 텍스트를 이미 InputConnection으로 주입한 뒤
      * 호출하는 폴백 — 접근성 서비스가 Samsung Messages 전송 버튼을 직접 클릭한다.
      */
@@ -197,12 +245,21 @@ class RcsSendAccessibilityService : AccessibilityService() {
                 if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                     state = State.COMPOSING
                     toast("🪟 2단계: 작성 화면 감지")
+                    // 우리 키보드가 아니면 자동 전환 시도 (비동기, 흐름 차단 안 함)
+                    handler.postDelayed({ tryAutoSwitchKeyboard() }, 400L)
                     // Phase-1: sms_body로 이미 채워진 경우 바로 클릭 시도
                     handler.postDelayed({
                         if (!phase1Tried) {
                             phase1Tried = true
                             val root = rootInActiveWindow
                             if (root != null) {
+                                // 수신번호 검증 — 불일치 시 발송 취소
+                                val expectedPhone = pending?.phone
+                                if (expectedPhone != null && !verifyRecipient(root, expectedPhone)) {
+                                    root.recycle()
+                                    finalize("failed", null, "수신번호 불일치")
+                                    return@postDelayed
+                                }
                                 val btn = findSendButton(root, pkg)
                                 val ready = isButtonReady(btn)
                                 root.recycle()
@@ -305,8 +362,16 @@ class RcsSendAccessibilityService : AccessibilityService() {
         }
 
         // Phase-3: 소프트 키보드 "보내기" 키 시도
+        // ★ RCS 키보드가 활성일 때만 실행
+        //   Samsung 키보드 Enter 클릭 → RCS 모드에서 줄바꿈(임시저장) 버그 방지
         if (attempt == ATTEMPT_KEYBOARD_SEND) {
-            toast("⌨️ Phase-3: 소프트 키보드 '보내기' 키 시도")
+            if (!isOurKeyboardActive()) {
+                Log.d(TAG, "Phase-3 skip: Samsung keyboard active → preventing newline-as-draft")
+                toast("⌨️ Phase-3 생략: 삼성 키보드 감지 (임시저장 방지)")
+                handler.postDelayed({ scheduleClickSend(attempt + 1) }, 200L)
+                return
+            }
+            toast("⌨️ Phase-3: RCS 키보드 '보내기' 키 시도")
             if (trySendViaKeyboard()) {
                 state = State.SENT
                 val fr = rootInActiveWindow
@@ -377,6 +442,85 @@ class RcsSendAccessibilityService : AccessibilityService() {
                 handler.postDelayed({ scheduleClickSend(attempt + 1) }, SEND_RETRY_INTERVAL)
             }
         }
+    }
+
+    // ─────────────────────────────────────────────────────────────────
+    // IME 확인 / 자동 전환
+    // ─────────────────────────────────────────────────────────────────
+
+    /** true = 현재 활성 소프트 키보드가 우리 앱 패키지 */
+    private fun isOurKeyboardActive(): Boolean {
+        val wins = windows ?: return false
+        val kbWin = wins.find { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } ?: return false
+        val kbRoot = kbWin.root ?: return false
+        val kbPkg  = kbRoot.packageName?.toString() ?: ""
+        kbRoot.recycle()
+        return kbPkg == packageName
+    }
+
+    /**
+     * 현재 활성 IME가 우리 키보드가 아니면 IME 전환 버튼을 찾아 클릭 후
+     * IME 피커에서 우리 키보드를 선택한다.
+     * 성공 여부와 무관하게 호출 직후 반환(비동기). 자동화 흐름은 계속 진행된다.
+     */
+    private fun tryAutoSwitchKeyboard() {
+        if (isOurKeyboardActive()) {
+            Log.d(TAG, "tryAutoSwitchKeyboard: already active")
+            return
+        }
+
+        Log.i(TAG, "tryAutoSwitchKeyboard: looking for IME switcher button")
+        toast("⌨️ RCS 키보드로 자동 전환 시도 중...")
+
+        val allWins = windows ?: run {
+            toast("⚠️ 키보드 자동 전환 실패 — 창 접근 불가")
+            return
+        }
+
+        // IME 전환 버튼 탐색 — 네비바, 키보드 창 등 모든 창 대상
+        val switcherKeywords = listOf(
+            "키보드 전환", "입력 방법 변경", "입력 방법 전환",
+            "Change keyboard", "Switch input", "Switch keyboard",
+            "Change input", "change input method",
+        )
+        for (win in allWins) {
+            val root = win.root ?: continue
+            val btn = findByContentDescContains(root, switcherKeywords)
+            if (btn != null) {
+                val ok = btn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                root.recycle()
+                Log.i(TAG, "IME switcher clicked (win type=${win.type}) ok=$ok")
+                if (ok) {
+                    // 피커 등장 대기 후 우리 키보드 선택
+                    handler.postDelayed({ clickOurKeyboardInPicker() }, 900L)
+                    return
+                }
+            } else {
+                root.recycle()
+            }
+        }
+
+        Log.w(TAG, "tryAutoSwitchKeyboard: IME switcher button not found")
+        toast("⚠️ 자동 전환 실패 — RCS 키보드를 직접 선택하거나 기본 키보드로 설정하세요")
+    }
+
+    /** IME 피커(목록)에서 우리 앱 키보드를 찾아 클릭한다 */
+    private fun clickOurKeyboardInPicker() {
+        val root = rootInActiveWindow ?: return
+        val labels = listOf("RCS 발송기", "RCS 키보드", "rcssender", packageName)
+        for (label in labels) {
+            val nodes = root.findAccessibilityNodeInfosByText(label)
+            val node  = nodes?.firstOrNull { it.isEnabled }
+            if (node != null) {
+                node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                root.recycle()
+                Log.i(TAG, "Clicked our keyboard in IME picker: $label")
+                toast("✅ RCS 키보드로 전환됨")
+                return
+            }
+        }
+        root.recycle()
+        Log.w(TAG, "clickOurKeyboardInPicker: our keyboard not found in picker")
     }
 
     // ─────────────────────────────────────────────────────────────────
@@ -476,6 +620,45 @@ class RcsSendAccessibilityService : AccessibilityService() {
         if (btn == null) return false
         val hasAction = btn.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }
         return btn.isEnabled && (btn.isClickable || hasAction)
+    }
+
+    // ─────────────────────────────────────────────────────────────────
+    // 수신번호 검증
+    // compose 창이 열린 직후 수신자 필드를 읽어 예상 번호와 비교한다.
+    // 숫자 끝 9자리가 일치하지 않으면 false 반환 → 발송 중단.
+    // ─────────────────────────────────────────────────────────────────
+
+    private fun verifyRecipient(root: AccessibilityNodeInfo, expectedPhone: String): Boolean {
+        val recipientIds = listOf(
+            "$PKG_SAMSUNG:id/recipient_edit",
+            "$PKG_SAMSUNG:id/recipients_editor",
+            "$PKG_SAMSUNG:id/recipient_phone_num",
+            "$PKG_SAMSUNG:id/compose_recipients_text",
+        )
+        var detected: String? = null
+        for (id in recipientIds) {
+            val text = root.findAccessibilityNodeInfosByViewId(id)
+                ?.firstOrNull()?.text?.toString()
+            if (!text.isNullOrBlank()) { detected = text; break }
+        }
+
+        if (detected == null) {
+            Log.w(TAG, "verifyRecipient: 수신자 필드 감지 안됨 — 검증 생략")
+            return true  // 감지 불가 시 허용 (false-positive 방지)
+        }
+
+        val expectedDigits = expectedPhone.replace(Regex("[^0-9]"), "")
+        val detectedDigits = detected.replace(Regex("[^0-9]"), "")
+
+        // 끝 9자리 비교 (한국 번호: 010-XXXX-XXXX → 마지막 9자리)
+        val match = expectedDigits.takeLast(9) == detectedDigits.takeLast(9)
+        if (!match) {
+            Log.e(TAG, "수신번호 불일치! 예상=$expectedDigits 감지=$detectedDigits")
+            toast("❌ 수신번호 불일치!\n예상: $expectedPhone\n감지: $detected\n→ 발송 취소")
+        } else {
+            Log.d(TAG, "수신번호 검증 통과: $detected")
+        }
+        return match
     }
 
     // ─────────────────────────────────────────────────────────────────

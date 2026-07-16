@@ -1,10 +1,10 @@
 {
     "logs": [
         {
-            "outputFile": "kr.verifyme.rcssender.app-mergeDebugResources-41:/values-zh-rHK/values-zh-rHK.xml",
+            "outputFile": "kr.verifyme.rcssender.app-mergeDebugResources-42:/values-zh-rHK/values-zh-rHK.xml",
             "map": [
                 {
-                    "source": "/home/runner/.gradle/caches/transforms-4/01c49d3e70c5fb25360563687fbf857b/transformed/appcompat-1.7.0/res/values-zh-rHK/values-zh-rHK.xml",
+                    "source": "/home/runner/.gradle/caches/transforms-4/016414e667a0d8177a6a2e74015357cf/transformed/appcompat-1.7.0/res/values-zh-rHK/values-zh-rHK.xml",
                     "from": {
                         "startLines": "2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29",
                         "startColumns": "4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4",
@@ -21,7 +21,7 @@
                     }
                 },
                 {
-                    "source": "/home/runner/.gradle/caches/transforms-4/87bb9fd64458e449048a2eb082de9a06/transformed/core-1.13.1/res/values-zh-rHK/values-zh-rHK.xml",
+                    "source": "/home/runner/.gradle/caches/transforms-4/b79ad80c3dfcc5237ddafe1be2f33756/transformed/core-1.13.1/res/values-zh-rHK/values-zh-rHK.xml",
                     "from": {
                         "startLines": "2,3,4,5,6,7,8,9",
                         "startColumns": "4,4,4,4,4,4,4,4",
@@ -38,7 +38,7 @@
                     }
                 },
                 {
-                    "source": "/home/runner/.gradle/caches/transforms-4/014f88b0ac1aa6a82347b8a45045c035/transformed/material-1.12.0/res/values-zh-rHK/values-zh-rHK.xml",
+                    "source": "/home/runner/.gradle/caches/transforms-4/6dbc56b3a3ca2fc941ef1ae5153f59c4/transformed/material-1.12.0/res/values-zh-rHK/values-zh-rHK.xml",
                     "from": {
                         "startLines": "2,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80",
                         "startColumns": "4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4",

@@ -3,6 +3,7 @@ package kr.verifyme.rcssender.data;
 import android.database.Cursor;
 import android.os.CancellationSignal;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.room.CoroutinesRoom;
 import androidx.room.EntityDeletionOrUpdateAdapter;
 import androidx.room.EntityInsertionAdapter;
@@ -230,7 +231,7 @@ public final class SendJobDao_Impl implements SendJobDao {
 
   @Override
   public Flow<List<SendJobEntity>> observeAll() {
-    final String _sql = "SELECT * FROM send_jobs ORDER BY createdAt DESC LIMIT 200";
+    final String _sql = "SELECT * FROM send_jobs ORDER BY createdAt DESC LIMIT 300";
     final RoomSQLiteQuery _statement = RoomSQLiteQuery.acquire(_sql, 0);
     return CoroutinesRoom.createFlow(__db, false, new String[] {"send_jobs"}, new Callable<List<SendJobEntity>>() {
       @Override
@@ -318,7 +319,7 @@ public final class SendJobDao_Impl implements SendJobDao {
 
   @Override
   public Object getAll(final Continuation<? super List<SendJobEntity>> $completion) {
-    final String _sql = "SELECT * FROM send_jobs ORDER BY createdAt DESC LIMIT 200";
+    final String _sql = "SELECT * FROM send_jobs ORDER BY createdAt DESC LIMIT 300";
     final RoomSQLiteQuery _statement = RoomSQLiteQuery.acquire(_sql, 0);
     final CancellationSignal _cancellationSignal = DBUtil.createCancellationSignal();
     return CoroutinesRoom.execute(__db, false, _cancellationSignal, new Callable<List<SendJobEntity>>() {
@@ -402,8 +403,167 @@ public final class SendJobDao_Impl implements SendJobDao {
   }
 
   @Override
+  public Object getByJobId(final String jobId,
+      final Continuation<? super SendJobEntity> $completion) {
+    final String _sql = "SELECT * FROM send_jobs WHERE jobId = ? LIMIT 1";
+    final RoomSQLiteQuery _statement = RoomSQLiteQuery.acquire(_sql, 1);
+    int _argIndex = 1;
+    _statement.bindString(_argIndex, jobId);
+    final CancellationSignal _cancellationSignal = DBUtil.createCancellationSignal();
+    return CoroutinesRoom.execute(__db, false, _cancellationSignal, new Callable<SendJobEntity>() {
+      @Override
+      @Nullable
+      public SendJobEntity call() throws Exception {
+        final Cursor _cursor = DBUtil.query(__db, _statement, false, null);
+        try {
+          final int _cursorIndexOfJobId = CursorUtil.getColumnIndexOrThrow(_cursor, "jobId");
+          final int _cursorIndexOfRecipient = CursorUtil.getColumnIndexOrThrow(_cursor, "recipient");
+          final int _cursorIndexOfMessage = CursorUtil.getColumnIndexOrThrow(_cursor, "message");
+          final int _cursorIndexOfPriority = CursorUtil.getColumnIndexOrThrow(_cursor, "priority");
+          final int _cursorIndexOfSource = CursorUtil.getColumnIndexOrThrow(_cursor, "source");
+          final int _cursorIndexOfLocalStatus = CursorUtil.getColumnIndexOrThrow(_cursor, "localStatus");
+          final int _cursorIndexOfSendType = CursorUtil.getColumnIndexOrThrow(_cursor, "sendType");
+          final int _cursorIndexOfErrorMessage = CursorUtil.getColumnIndexOrThrow(_cursor, "errorMessage");
+          final int _cursorIndexOfCreatedAt = CursorUtil.getColumnIndexOrThrow(_cursor, "createdAt");
+          final int _cursorIndexOfSentAt = CursorUtil.getColumnIndexOrThrow(_cursor, "sentAt");
+          final SendJobEntity _result;
+          if (_cursor.moveToFirst()) {
+            final String _tmpJobId;
+            _tmpJobId = _cursor.getString(_cursorIndexOfJobId);
+            final String _tmpRecipient;
+            _tmpRecipient = _cursor.getString(_cursorIndexOfRecipient);
+            final String _tmpMessage;
+            _tmpMessage = _cursor.getString(_cursorIndexOfMessage);
+            final String _tmpPriority;
+            _tmpPriority = _cursor.getString(_cursorIndexOfPriority);
+            final String _tmpSource;
+            if (_cursor.isNull(_cursorIndexOfSource)) {
+              _tmpSource = null;
+            } else {
+              _tmpSource = _cursor.getString(_cursorIndexOfSource);
+            }
+            final String _tmpLocalStatus;
+            _tmpLocalStatus = _cursor.getString(_cursorIndexOfLocalStatus);
+            final String _tmpSendType;
+            if (_cursor.isNull(_cursorIndexOfSendType)) {
+              _tmpSendType = null;
+            } else {
+              _tmpSendType = _cursor.getString(_cursorIndexOfSendType);
+            }
+            final String _tmpErrorMessage;
+            if (_cursor.isNull(_cursorIndexOfErrorMessage)) {
+              _tmpErrorMessage = null;
+            } else {
+              _tmpErrorMessage = _cursor.getString(_cursorIndexOfErrorMessage);
+            }
+            final Date _tmpCreatedAt;
+            final Long _tmp;
+            if (_cursor.isNull(_cursorIndexOfCreatedAt)) {
+              _tmp = null;
+            } else {
+              _tmp = _cursor.getLong(_cursorIndexOfCreatedAt);
+            }
+            final Date _tmp_1 = __dateConverters.fromLong(_tmp);
+            if (_tmp_1 == null) {
+              throw new IllegalStateException("Expected NON-NULL 'java.util.Date', but it was NULL.");
+            } else {
+              _tmpCreatedAt = _tmp_1;
+            }
+            final Date _tmpSentAt;
+            final Long _tmp_2;
+            if (_cursor.isNull(_cursorIndexOfSentAt)) {
+              _tmp_2 = null;
+            } else {
+              _tmp_2 = _cursor.getLong(_cursorIndexOfSentAt);
+            }
+            _tmpSentAt = __dateConverters.fromLong(_tmp_2);
+            _result = new SendJobEntity(_tmpJobId,_tmpRecipient,_tmpMessage,_tmpPriority,_tmpSource,_tmpLocalStatus,_tmpSendType,_tmpErrorMessage,_tmpCreatedAt,_tmpSentAt);
+          } else {
+            _result = null;
+          }
+          return _result;
+        } finally {
+          _cursor.close();
+          _statement.release();
+        }
+      }
+    }, $completion);
+  }
+
+  @Override
   public Object countSentSince(final Date since, final Continuation<? super Integer> $completion) {
-    final String _sql = "SELECT COUNT(*) FROM send_jobs WHERE localStatus IN ('sent', 'confirmed') AND sentAt >= ?";
+    final String _sql = "SELECT COUNT(*) FROM send_jobs WHERE localStatus IN ('submitted', 'confirmed') AND sentAt >= ?";
+    final RoomSQLiteQuery _statement = RoomSQLiteQuery.acquire(_sql, 1);
+    int _argIndex = 1;
+    final Long _tmp = __dateConverters.toLong(since);
+    if (_tmp == null) {
+      _statement.bindNull(_argIndex);
+    } else {
+      _statement.bindLong(_argIndex, _tmp);
+    }
+    final CancellationSignal _cancellationSignal = DBUtil.createCancellationSignal();
+    return CoroutinesRoom.execute(__db, false, _cancellationSignal, new Callable<Integer>() {
+      @Override
+      @NonNull
+      public Integer call() throws Exception {
+        final Cursor _cursor = DBUtil.query(__db, _statement, false, null);
+        try {
+          final Integer _result;
+          if (_cursor.moveToFirst()) {
+            final int _tmp_1;
+            _tmp_1 = _cursor.getInt(0);
+            _result = _tmp_1;
+          } else {
+            _result = 0;
+          }
+          return _result;
+        } finally {
+          _cursor.close();
+          _statement.release();
+        }
+      }
+    }, $completion);
+  }
+
+  @Override
+  public Object countFailedSince(final Date since,
+      final Continuation<? super Integer> $completion) {
+    final String _sql = "SELECT COUNT(*) FROM send_jobs WHERE localStatus = 'failed' AND createdAt >= ?";
+    final RoomSQLiteQuery _statement = RoomSQLiteQuery.acquire(_sql, 1);
+    int _argIndex = 1;
+    final Long _tmp = __dateConverters.toLong(since);
+    if (_tmp == null) {
+      _statement.bindNull(_argIndex);
+    } else {
+      _statement.bindLong(_argIndex, _tmp);
+    }
+    final CancellationSignal _cancellationSignal = DBUtil.createCancellationSignal();
+    return CoroutinesRoom.execute(__db, false, _cancellationSignal, new Callable<Integer>() {
+      @Override
+      @NonNull
+      public Integer call() throws Exception {
+        final Cursor _cursor = DBUtil.query(__db, _statement, false, null);
+        try {
+          final Integer _result;
+          if (_cursor.moveToFirst()) {
+            final int _tmp_1;
+            _tmp_1 = _cursor.getInt(0);
+            _result = _tmp_1;
+          } else {
+            _result = 0;
+          }
+          return _result;
+        } finally {
+          _cursor.close();
+          _statement.release();
+        }
+      }
+    }, $completion);
+  }
+
+  @Override
+  public Object countTotalSince(final Date since, final Continuation<? super Integer> $completion) {
+    final String _sql = "SELECT COUNT(*) FROM send_jobs WHERE createdAt >= ?";
     final RoomSQLiteQuery _statement = RoomSQLiteQuery.acquire(_sql, 1);
     int _argIndex = 1;
     final Long _tmp = __dateConverters.toLong(since);

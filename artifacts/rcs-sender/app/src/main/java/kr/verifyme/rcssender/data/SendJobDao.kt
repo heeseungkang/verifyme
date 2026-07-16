@@ -11,15 +11,24 @@ interface SendJobDao {
     @Update
     suspend fun update(job: SendJobEntity)
 
-    @Query("SELECT * FROM send_jobs ORDER BY createdAt DESC LIMIT 200")
+    @Query("SELECT * FROM send_jobs ORDER BY createdAt DESC LIMIT 300")
     fun observeAll(): Flow<List<SendJobEntity>>
 
-    @Query("SELECT * FROM send_jobs ORDER BY createdAt DESC LIMIT 200")
+    @Query("SELECT * FROM send_jobs ORDER BY createdAt DESC LIMIT 300")
     suspend fun getAll(): List<SendJobEntity>
+
+    @Query("SELECT * FROM send_jobs WHERE jobId = :jobId LIMIT 1")
+    suspend fun getByJobId(jobId: String): SendJobEntity?
 
     @Query("UPDATE send_jobs SET localStatus = :status, sendType = :sendType, errorMessage = :errorMessage, sentAt = :sentAt WHERE jobId = :jobId")
     suspend fun updateStatus(jobId: String, status: String, sendType: String?, errorMessage: String?, sentAt: java.util.Date?)
 
-    @Query("SELECT COUNT(*) FROM send_jobs WHERE localStatus IN ('sent', 'confirmed') AND sentAt >= :since")
+    @Query("SELECT COUNT(*) FROM send_jobs WHERE localStatus IN ('submitted', 'confirmed') AND sentAt >= :since")
     suspend fun countSentSince(since: java.util.Date): Int
+
+    @Query("SELECT COUNT(*) FROM send_jobs WHERE localStatus = 'failed' AND createdAt >= :since")
+    suspend fun countFailedSince(since: java.util.Date): Int
+
+    @Query("SELECT COUNT(*) FROM send_jobs WHERE createdAt >= :since")
+    suspend fun countTotalSince(since: java.util.Date): Int
 }

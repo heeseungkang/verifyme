@@ -5,9 +5,10 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
-import android.widget.ListView;
+import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewbinding.ViewBinding;
 import androidx.viewbinding.ViewBindings;
 import java.lang.NullPointerException;
@@ -20,11 +21,25 @@ public final class ActivityHistoryBinding implements ViewBinding {
   private final LinearLayout rootView;
 
   @NonNull
-  public final ListView lvHistory;
+  public final RecyclerView rvHistory;
 
-  private ActivityHistoryBinding(@NonNull LinearLayout rootView, @NonNull ListView lvHistory) {
+  @NonNull
+  public final TextView tvTodayFailed;
+
+  @NonNull
+  public final TextView tvTodaySuccess;
+
+  @NonNull
+  public final TextView tvTodayTotal;
+
+  private ActivityHistoryBinding(@NonNull LinearLayout rootView, @NonNull RecyclerView rvHistory,
+      @NonNull TextView tvTodayFailed, @NonNull TextView tvTodaySuccess,
+      @NonNull TextView tvTodayTotal) {
     this.rootView = rootView;
-    this.lvHistory = lvHistory;
+    this.rvHistory = rvHistory;
+    this.tvTodayFailed = tvTodayFailed;
+    this.tvTodaySuccess = tvTodaySuccess;
+    this.tvTodayTotal = tvTodayTotal;
   }
 
   @Override
@@ -54,13 +69,32 @@ public final class ActivityHistoryBinding implements ViewBinding {
     // This is done to optimize the compiled bytecode for size and performance.
     int id;
     missingId: {
-      id = R.id.lvHistory;
-      ListView lvHistory = ViewBindings.findChildViewById(rootView, id);
-      if (lvHistory == null) {
+      id = R.id.rvHistory;
+      RecyclerView rvHistory = ViewBindings.findChildViewById(rootView, id);
+      if (rvHistory == null) {
         break missingId;
       }
 
-      return new ActivityHistoryBinding((LinearLayout) rootView, lvHistory);
+      id = R.id.tvTodayFailed;
+      TextView tvTodayFailed = ViewBindings.findChildViewById(rootView, id);
+      if (tvTodayFailed == null) {
+        break missingId;
+      }
+
+      id = R.id.tvTodaySuccess;
+      TextView tvTodaySuccess = ViewBindings.findChildViewById(rootView, id);
+      if (tvTodaySuccess == null) {
+        break missingId;
+      }
+
+      id = R.id.tvTodayTotal;
+      TextView tvTodayTotal = ViewBindings.findChildViewById(rootView, id);
+      if (tvTodayTotal == null) {
+        break missingId;
+      }
+
+      return new ActivityHistoryBinding((LinearLayout) rootView, rvHistory, tvTodayFailed,
+          tvTodaySuccess, tvTodayTotal);
     }
     String missingId = rootView.getResources().getResourceName(id);
     throw new NullPointerException("Missing required view with ID: ".concat(missingId));
