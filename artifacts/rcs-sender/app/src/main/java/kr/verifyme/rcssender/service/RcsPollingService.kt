@@ -22,6 +22,7 @@ import kr.verifyme.rcssender.keyboard.RcsSenderKeyboard
 import kr.verifyme.rcssender.network.*
 import kr.verifyme.rcssender.util.DeviceAuth
 import kr.verifyme.rcssender.util.PollLogger
+import kr.verifyme.rcssender.util.SentMessageChecker
 import java.util.Calendar
 import java.util.Collections
 import java.util.Date
@@ -383,14 +384,18 @@ class RcsPollingService : LifecycleService() {
     private suspend fun dispatchJobSuspend(job: InternalSmsJob) {
         acquireWakeLock(WAKELOCK_SEND_MS)
         try {
-            // ── 중복 발송 방지: 오늘 동일 수신자+동일 내용 성공 이력 체크 ──
-            val alreadySent = withContext(Dispatchers.IO) {
+            // ── 중복 발송 방지: DB 이력 + content://sms 실제 발신 이력 동시 확인 ──
+            val alreadySentInDb = withContext(Dispatchers.IO) {
                 db.sendJobDao().countSentSameTodayTo(
                     recipient = job.to,
                     message   = job.message,
                     since     = todayMidnight(),
                 ) > 0
             }
+            val alreadySentInSms = withContext(Dispatchers.IO) {
+                SentMessageChecker.hasSentTodayTo(contentResolver, job.to, job.message)
+            }
+            val alreadySent = alreadySentInDb || alreadySentInSms
             if (alreadySent) {
                 db.sendJobDao().insert(
                     SendJobEntity(

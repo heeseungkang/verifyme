@@ -61,6 +61,14 @@ class MainActivity : AppCompatActivity() {
         updateNotifStatus()
     }
 
+    private val requestReadSmsPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val msg = if (granted) "SMS 읽기 권한 허용됨 — 중복 발송 방지가 활성화됩니다"
+                  else "SMS 읽기 권한 거부됨 — DB 기반 중복 체크만 동작합니다"
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -89,6 +97,7 @@ class MainActivity : AppCompatActivity() {
 
         requestBatteryOptimizationExemption()
         requestNotificationPermissionIfNeeded()
+        requestReadSmsPermissionIfNeeded()
 
         btnSettings.setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
@@ -166,6 +175,14 @@ class MainActivity : AppCompatActivity() {
             ) {
                 requestNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
+        }
+    }
+
+    private fun requestReadSmsPermissionIfNeeded() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_SMS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestReadSmsPermission.launch(Manifest.permission.READ_SMS)
         }
     }
 
