@@ -22,6 +22,7 @@ import kr.verifyme.rcssender.keyboard.RcsSenderKeyboard
 import kr.verifyme.rcssender.network.*
 import kr.verifyme.rcssender.util.DeviceAuth
 import kr.verifyme.rcssender.util.PollLogger
+import java.util.Calendar
 import java.util.Collections
 import java.util.Date
 import java.util.UUID
@@ -371,9 +372,49 @@ class RcsPollingService : LifecycleService() {
     // Job 발송 처리 (suspending — 완료될 때까지 다음 job 처리 안 함)
     // -------------------------------------------------------------------------
 
+    /** 오늘 자정(00:00:00)의 Date 반환 */
+    private fun todayMidnight(): Date = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.time
+
     private suspend fun dispatchJobSuspend(job: InternalSmsJob) {
         acquireWakeLock(WAKELOCK_SEND_MS)
         try {
+            // ── 중복 발송 방지: 오늘 동일 수신자+동일 내용 성공 이력 체크 ──
+            val alreadySent = withContext(Dispatchers.IO) {
+                db.sendJobDao().countSentSameTodayTo(
+                    recipient = job.to,
+                    message   = job.message,
+                    since     = todayMidnight(),
+                ) > 0
+            }
+            if (alreadySent) {
+                db.sendJobDao().insert(
+                    SendJobEntity(
+                        jobId        = job.jobId,
+                        recipient    = job.to,
+                        message      = job.message,
+                        priority     = job.priority,
+                        localStatus  = "skipped",
+                        errorMessage = "오늘 이미 발송 완료된 내역",
+                    )
+                )
+                PollLogger.log("⏭ 중복 스킵: ${maskPhone(job.to)} — 오늘 이미 발송됨")
+                Log.i(TAG, "중복 발송 스킵: ${job.jobId} → ${maskPhone(job.to)}")
+                // webhook job이면 서버에도 skipped 보고
+                if (job.source == JobSource.WEBHOOK && job.apiJobId != null) {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            apiClient.reportResult(job.apiJobId, "skipped", null, "오늘 이미 발송 완료된 내역")
+                        }
+                    } catch (_: Exception) {}
+                }
+                return
+            }
+            // ── 정상 발송 ──────────────────────────────────────────────────
             db.sendJobDao().insert(
                 SendJobEntity(
                     jobId       = job.jobId,

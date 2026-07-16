@@ -637,6 +637,52 @@ public final class SendJobDao_Impl implements SendJobDao {
     }, $completion);
   }
 
+  @Override
+  public Object countSentSameTodayTo(final String recipient, final String message, final Date since,
+      final Continuation<? super Integer> $completion) {
+    final String _sql = "\n"
+            + "        SELECT COUNT(*) FROM send_jobs\n"
+            + "        WHERE recipient = ?\n"
+            + "          AND message   = ?\n"
+            + "          AND localStatus IN ('submitted', 'confirmed', 'sent')\n"
+            + "          AND createdAt >= ?\n"
+            + "    ";
+    final RoomSQLiteQuery _statement = RoomSQLiteQuery.acquire(_sql, 3);
+    int _argIndex = 1;
+    _statement.bindString(_argIndex, recipient);
+    _argIndex = 2;
+    _statement.bindString(_argIndex, message);
+    _argIndex = 3;
+    final Long _tmp = __dateConverters.toLong(since);
+    if (_tmp == null) {
+      _statement.bindNull(_argIndex);
+    } else {
+      _statement.bindLong(_argIndex, _tmp);
+    }
+    final CancellationSignal _cancellationSignal = DBUtil.createCancellationSignal();
+    return CoroutinesRoom.execute(__db, false, _cancellationSignal, new Callable<Integer>() {
+      @Override
+      @NonNull
+      public Integer call() throws Exception {
+        final Cursor _cursor = DBUtil.query(__db, _statement, false, null);
+        try {
+          final Integer _result;
+          if (_cursor.moveToFirst()) {
+            final int _tmp_1;
+            _tmp_1 = _cursor.getInt(0);
+            _result = _tmp_1;
+          } else {
+            _result = 0;
+          }
+          return _result;
+        } finally {
+          _cursor.close();
+          _statement.release();
+        }
+      }
+    }, $completion);
+  }
+
   @NonNull
   public static List<Class<?>> getRequiredConverters() {
     return Collections.emptyList();
