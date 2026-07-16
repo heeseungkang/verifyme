@@ -532,4 +532,81 @@ router.get("/admin/server-info", async (_req, res) => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// POST /admin/secrets/export
+//
+// process.env 에서 프로젝트 시크릿만 추려 AES-256-GCM + PBKDF2 로 암호화한
+// .enc 파일을 반환한다. 복호화는 브라우저 Web Crypto API 로 완전 클라이언트
+// 사이드에서 처리하므로 복호화된 값이 서버로 다시 전달되지 않는다.
+//
+// 바이너리 포맷: [4B version=1][16B salt][12B iv][ciphertext||16B authTag]
+// ---------------------------------------------------------------------------
+
+const EXCLUDED_PREFIXES = [
+  "REPL_", "NODE_", "npm_", "PNPM_",
+  "LC_", "XDG_",
+];
+
+const EXCLUDED_EXACT = new Set([
+  "DATABASE_URL",
+  "PATH", "HOME", "PWD", "TERM", "USER", "SHELL",
+  "LANG", "HOSTNAME", "LOGNAME", "TMPDIR",
+  "PORT", "HOST",
+  "SSH_AUTH_SOCK", "SSH_TTY",
+  "OLDPWD", "SHLVL", "_",
+]);
+
+function collectProjectSecrets(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, val] of Object.entries(process.env)) {
+    if (val === undefined) continue;
+    if (EXCLUDED_EXACT.has(key)) continue;
+    if (EXCLUDED_PREFIXES.some((p) => key.startsWith(p))) continue;
+    out[key] = val;
+  }
+  return out;
+}
+
+router.post("/admin/secrets/export", async (req, res) => {
+  const { password } = req.body as { password?: string };
+
+  if (!password || password.length < 8) {
+    res.status(400).json({ error: "비밀번호는 8자 이상이어야 합니다" });
+    return;
+  }
+
+  const secrets = collectProjectSecrets();
+  const plaintext = Buffer.from(JSON.stringify(secrets), "utf8");
+
+  const salt = crypto.randomBytes(16);
+  const iv   = crypto.randomBytes(12);
+
+  const key = await new Promise<Buffer>((resolve, reject) => {
+    crypto.pbkdf2(password, salt, 120_000, 32, "sha256", (err, derived) => {
+      if (err) reject(err); else resolve(derived);
+    });
+  });
+
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const ct1 = cipher.update(plaintext);
+  const ct2 = cipher.final();
+  const tag  = cipher.getAuthTag(); // 16 bytes
+
+  const version = Buffer.alloc(4);
+  version.writeUInt32BE(1, 0);
+
+  const payload = Buffer.concat([version, salt, iv, ct1, ct2, tag]);
+
+  const date = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+  const exportedKeys = Object.keys(secrets);
+
+  res
+    .status(200)
+    .setHeader("Content-Type", "application/octet-stream")
+    .setHeader("Content-Disposition", `attachment; filename=verifyme-secrets-${date}.enc`)
+    .setHeader("X-Exported-Keys", JSON.stringify(exportedKeys))
+    .setHeader("Access-Control-Expose-Headers", "X-Exported-Keys")
+    .send(payload);
+});
+
 export default router;

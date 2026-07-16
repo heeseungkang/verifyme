@@ -8,6 +8,7 @@ import UsersPage from "@/pages/users";
 import SessionsPage from "@/pages/sessions";
 import SmsReceiverPage from "@/pages/sms-receiver";
 import FinauthSetupPage from "@/pages/finauth-setup";
+import SettingsPage from "@/pages/settings";
 
 const queryClient = new QueryClient();
 
@@ -60,6 +61,13 @@ function Router() {
         {() => (
           <AuthGuard>
             <FinauthSetupPage />
+          </AuthGuard>
+        )}
+      </Route>
+      <Route path="/settings">
+        {() => (
+          <AuthGuard>
+            <SettingsPage />
           </AuthGuard>
         )}
       </Route>

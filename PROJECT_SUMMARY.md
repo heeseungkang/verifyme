@@ -215,6 +215,7 @@ pending → awaiting_otp → verified
 | GET | `/admin/sms-probe/history` | Admin IP + Admin JWT | probe 이력 |
 | POST | `/admin/email/force-verify` | Admin IP + Admin JWT | 이메일 강제 인증 |
 | GET | `/admin/server-info` | Admin IP + Admin JWT | 서버 정보 |
+| POST | `/admin/secrets/export` | Admin IP + Admin JWT | 시크릿 AES-256-GCM 암호화 .enc 파일 다운로드 |
 | GET/GET | `/api/vnc`, `/vnc` | 없음 | noVNC 디버깅 뷰어 |
 | POST | `/v1/sms/jobs/poll` | 기기 HMAC | RCS 발송 기기가 pending job 가져가기 |
 | POST | `/v1/sms/jobs/:id/result` | 기기 HMAC | 발송 결과 보고 (sent/failed/submitted/retry) |
