@@ -28,22 +28,4 @@ title = "RCS Sender APK 소스 (rcs-sender.zip)"
 id = "P7Ksv9MU01le00BKWr3_H"
 uri = "file://rcs-sender-apk.zip"
 type = "unspecified"
-title = "rcs-sender-debug.apk (AndroidManifest STORED 수정)"
-
-[[outputs]]
-id = "vaJxf7v9IC5QMueMqp04v"
-uri = "file://rcs-sender-gradle.zip"
-type = "unspecified"
-title = "rcs-sender-gradle.apk (v2/v3 서명 — Android 16 설치 가능)"
-
-[[outputs]]
-id = "dPoywELqNNaqzVS-8LyTq"
-uri = "file://rcs-sender-v3.zip"
-type = "unspecified"
-title = "rcs-fixed.apk — manifest 앞에 위치 + v2 서명 (Android 16 호환)"
-
-[[outputs]]
-id = "zgejST4b7fdWMMAQrKB1j"
-uri = "file://rcs-sender-v4.zip"
-type = "unspecified"
-title = "rcs-sender-v4.zip (버그픽스 APK)"
+title = "RCS Sender APK — 중복 발송 방지 적용"

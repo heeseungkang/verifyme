@@ -5,7 +5,6 @@ import android.accessibilityservice.GestureDescription
 import android.content.ClipData
 import android.view.accessibility.AccessibilityWindowInfo
 import android.content.ClipboardManager
-import android.view.inputmethod.InputMethodManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Path
@@ -19,7 +18,6 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
 import kr.verifyme.rcssender.WakeScreenActivity
-import kr.verifyme.rcssender.util.SentMessageChecker
 
 /**
  * Samsung Messages 자동화.
@@ -75,7 +73,6 @@ class RcsSendAccessibilityService : AccessibilityService() {
     private var keyboardDismissed = false
     private var phase1Tried = false     // sms_body 직접 클릭 시도 여부
     private var pasteAttempted = false  // 클립보드 붙여넣기 시도 여부
-    private var sendVerifyAttempt = 0  // 발송 후 content://sms 검증 재시도 횟수
 
     enum class State { IDLE, WAITING_COMPOSE, COMPOSING, SENT }
 
@@ -270,12 +267,11 @@ class RcsSendAccessibilityService : AccessibilityService() {
                                     toast("⚡ Phase-1: sms_body 버튼 이미 활성 → 바로 클릭")
                                     performClick(btn, root)
                                     state = State.SENT
-                                    val st1 = run {
+                                    handler.postDelayed({
                                         val fr = rootInActiveWindow
-                                        if (fr != null) detectSendType(fr, pkg).also { fr.recycle() } else "sms"
-                                    }
-                                    sendVerifyAttempt = 0
-                                    handler.postDelayed({ verifyThenFinalize(st1) }, 2_500L)
+                                        val st = if (fr != null) detectSendType(fr, pkg).also { fr.recycle() } else "sms"
+                                        finalize("submitted", st, null)
+                                    }, 1_500L)
                                     return@postDelayed
                                 }
                             }
@@ -370,37 +366,27 @@ class RcsSendAccessibilityService : AccessibilityService() {
         //   Samsung 키보드 Enter 클릭 → RCS 모드에서 줄바꿈(임시저장) 버그 방지
         if (attempt == ATTEMPT_KEYBOARD_SEND) {
             if (!isOurKeyboardActive()) {
-                // 우리 키보드가 아니면 재전환 시도 후 계속 (전송 버튼 탐색은 중단 안 함)
-                Log.d(TAG, "Phase-3: Samsung keyboard active — re-triggering switch")
-                toast("⌨️ Phase-3: 키보드 재전환 시도 (Samsung 키보드 감지)")
-                handler.postDelayed({ tryAutoSwitchKeyboard() }, 100L)
-                handler.postDelayed({ scheduleClickSend(attempt + 1) }, 300L)
+                Log.d(TAG, "Phase-3 skip: Samsung keyboard active → preventing newline-as-draft")
+                toast("⌨️ Phase-3 생략: 삼성 키보드 감지 (임시저장 방지)")
+                handler.postDelayed({ scheduleClickSend(attempt + 1) }, 200L)
                 return
             }
             toast("⌨️ Phase-3: RCS 키보드 '보내기' 키 시도")
             if (trySendViaKeyboard()) {
                 state = State.SENT
-                val st3 = run {
-                    val fr = rootInActiveWindow
-                    if (fr != null) detectSendType(fr, lastPkg ?: "").also { fr.recycle() } else "sms"
-                }
-                sendVerifyAttempt = 0
-                handler.postDelayed({ verifyThenFinalize(st3) }, 2_500L)
+                val fr = rootInActiveWindow
+                val st = if (fr != null) detectSendType(fr, lastPkg ?: "").also { fr.recycle() } else "sms"
+                handler.postDelayed({ finalize("submitted", st, null) }, 1_500L)
                 return
             }
             Log.d(TAG, "Keyboard send key not found, continuing retry")
         }
 
-        // Phase-4: 키보드가 실제로 열려 있을 때만 BACK — 이미 닫혔으면 BACK 생략
+        // Phase-4: 키보드 닫기
         if (attempt == ATTEMPT_KEYBOARD_DISMISS && !keyboardDismissed) {
             keyboardDismissed = true
-            val hasKeyboard = windows?.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } == true
-            if (hasKeyboard) {
-                toast("⬇️ Phase-4: 키보드 닫기 (BACK)")
-                performGlobalAction(GLOBAL_ACTION_BACK)
-            } else {
-                toast("⬇️ Phase-4: 키보드 이미 닫혀 있음 — BACK 생략")
-            }
+            toast("⬇️ Phase-4: 키보드 닫기 (BACK)")
+            performGlobalAction(GLOBAL_ACTION_BACK)
             handler.postDelayed({ scheduleClickSend(attempt + 1) }, 800L)
             return
         }
@@ -432,13 +418,10 @@ class RcsSendAccessibilityService : AccessibilityService() {
                 Log.i(TAG, "Send clicked attempt=$attempt result=$ok")
                 toast("🖱️ 5단계: 전송 클릭! (${attempt + 1}번째) ok=$ok")
                 state = State.SENT
-                val stA = run {
-                    root.recycle()
-                    val fr = rootInActiveWindow
-                    if (fr != null) detectSendType(fr, pkg).also { fr.recycle() } else "sms"
-                }
-                sendVerifyAttempt = 0
-                handler.postDelayed({ verifyThenFinalize(stA) }, 2_500L)
+                root.recycle()
+                val fr = rootInActiveWindow
+                val st = if (fr != null) detectSendType(fr, pkg).also { fr.recycle() } else "sms"
+                handler.postDelayed({ finalize("submitted", st, null) }, 1_500L)
             }
 
             // 버튼은 있지만 clickable=false → 부모 노드 탐색
@@ -447,13 +430,10 @@ class RcsSendAccessibilityService : AccessibilityService() {
                 val parentOk = clickClickableParent(btn)
                 if (!parentOk) gestureClick(bounds)
                 state = State.SENT
-                val stB = run {
-                    root.recycle()
-                    val fr = rootInActiveWindow
-                    if (fr != null) detectSendType(fr, pkg).also { fr.recycle() } else "sms"
-                }
-                sendVerifyAttempt = 0
-                handler.postDelayed({ verifyThenFinalize(stB) }, 2_500L)
+                root.recycle()
+                val fr = rootInActiveWindow
+                val st = if (fr != null) detectSendType(fr, pkg).also { fr.recycle() } else "sms"
+                handler.postDelayed({ finalize("submitted", st, null) }, 1_500L)
             }
 
             else -> {
@@ -520,44 +500,27 @@ class RcsSendAccessibilityService : AccessibilityService() {
             }
         }
 
-        // 전환 버튼이 없으면 InputMethodManager로 피커 직접 노출 시도
-        Log.w(TAG, "tryAutoSwitchKeyboard: IME switcher button not found — trying showInputMethodPicker")
-        try {
-            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-            @Suppress("DEPRECATION")
-            imm.showInputMethodPicker()
-            toast("⌨️ 키보드 선택 창을 열었습니다 — RCS 발송기 키보드 선택 후 발송 재시도")
-            handler.postDelayed({ clickOurKeyboardInPicker() }, 1_200L)
-        } catch (e: Exception) {
-            Log.w(TAG, "showInputMethodPicker 실패: ${e.message}")
-            toast("⚠️ 자동 전환 실패 — RCS 키보드를 직접 선택하거나 기본 키보드로 설정하세요")
-        }
+        Log.w(TAG, "tryAutoSwitchKeyboard: IME switcher button not found")
+        toast("⚠️ 자동 전환 실패 — RCS 키보드를 직접 선택하거나 기본 키보드로 설정하세요")
     }
 
-    /** IME 피커(목록)에서 우리 앱 키보드를 찾아 클릭한다.
-     *  피커는 시스템 오버레이로 표시되므로 모든 접근성 창을 검색한다. */
+    /** IME 피커(목록)에서 우리 앱 키보드를 찾아 클릭한다 */
     private fun clickOurKeyboardInPicker() {
+        val root = rootInActiveWindow ?: return
         val labels = listOf("RCS 발송기", "RCS 키보드", "rcssender", packageName)
-        val allWins = windows ?: run {
-            Log.w(TAG, "clickOurKeyboardInPicker: 창 목록 없음")
-            return
-        }
-        for (win in allWins) {
-            val root = win.root ?: continue
-            for (label in labels) {
-                val nodes = root.findAccessibilityNodeInfosByText(label)
-                val node  = nodes?.firstOrNull { it.isEnabled }
-                if (node != null) {
-                    node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    root.recycle()
-                    Log.i(TAG, "Clicked our keyboard in IME picker: $label (win.type=${win.type})")
-                    toast("✅ RCS 키보드로 전환됨")
-                    return
-                }
+        for (label in labels) {
+            val nodes = root.findAccessibilityNodeInfosByText(label)
+            val node  = nodes?.firstOrNull { it.isEnabled }
+            if (node != null) {
+                node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                root.recycle()
+                Log.i(TAG, "Clicked our keyboard in IME picker: $label")
+                toast("✅ RCS 키보드로 전환됨")
+                return
             }
-            root.recycle()
         }
-        Log.w(TAG, "clickOurKeyboardInPicker: our keyboard not found in any window")
+        root.recycle()
+        Log.w(TAG, "clickOurKeyboardInPicker: our keyboard not found in picker")
     }
 
     // ─────────────────────────────────────────────────────────────────
@@ -847,86 +810,6 @@ class RcsSendAccessibilityService : AccessibilityService() {
     }
 
     // ─────────────────────────────────────────────────────────────────
-    // 발송 후 검증 — UI 입력창 상태 → SMS/RCS DB 순서로 확인
-    // ─────────────────────────────────────────────────────────────────
-
-    /**
-     * 전송 버튼 클릭 후 호출.
-     *
-     * 확인 순서:
-     *  1. UI 입력창 상태 (RCS/SMS 공통, 가장 신뢰할 수 있는 지표)
-     *     - 입력창에 발송 내용이 그대로 남아있음 → 아직 발송 안 됨 → 재시도
-     *     - 입력창이 비어있거나 내용이 다름 → 발송 완료 → finalize
-     *  2. SMS/RCS DB 조회 (입력창을 못 찾은 경우)
-     *
-     * 중복 발송 방지 원칙:
-     *  "입력창에 발송 내용이 있다고 확인된 경우에만" 재시도한다.
-     *  불확실한 경우는 발송 완료로 처리한다.
-     */
-    private fun verifyThenFinalize(sendType: String) {
-        val req = pending ?: return
-
-        // ── 1단계: UI 입력창 상태 확인 ──────────────────────────────────
-        val root = rootInActiveWindow
-        val pkg = root?.packageName?.toString() ?: ""
-        val isMessagingApp = pkg in ALL_PKGS
-        val field = if (root != null && isMessagingApp) findMessageInput(root, pkg) else null
-        val fieldText = field?.text?.toString()?.trim() ?: ""
-        root?.recycle()
-
-        // 입력창에 발송 내용이 그대로 → 발송 실패 확실 → 재시도
-        if (isMessagingApp && field != null && fieldText == req.message.trim()) {
-            sendVerifyAttempt++
-            Log.w(TAG, "⚠️ 입력창에 메시지 남아있음 ($sendVerifyAttempt/3) — 전송 버튼 재시도")
-            toast("⚠️ 발송 미완료 ($sendVerifyAttempt/3) — 전송 버튼 재시도")
-            if (sendVerifyAttempt >= 3) {
-                Log.w(TAG, "⚠️ 재시도 3회 초과 — 발송 완료로 처리")
-                toast("✅ 발송 완료 처리 (재시도 초과)")
-                finalize("submitted", sendType, null)
-            } else {
-                if (state == State.SENT) state = State.COMPOSING
-                handler.postDelayed({ scheduleClickSend(0) }, 800L)
-            }
-            return
-        }
-
-        // 메시지 앱 활성 + 입력창 비어있거나 내용 달라짐 → 발송 성공 (RCS/SMS 공통)
-        if (isMessagingApp && field != null && fieldText != req.message.trim()) {
-            Log.i(TAG, "✅ 발송 확인됨 — 입력창 비어있음 (pkg=$pkg)")
-            toast("✅ 발송 완료")
-            finalize("submitted", sendType, null)
-            return
-        }
-
-        // ── 2단계: 입력창 미탐지 → SMS/RCS DB 조회 ──────────────────────
-        // (메시지 앱이 백그라운드이거나 화면 전환된 경우)
-        Thread {
-            val found = SentMessageChecker.hasSentRecently(
-                contentResolver, req.phone, req.message, 90_000L
-            )
-            handler.post {
-                if (found) {
-                    Log.i(TAG, "✅ 발송 확인됨 (SMS/RCS DB)")
-                    toast("✅ 발송 확인")
-                    finalize("submitted", sendType, null)
-                } else {
-                    sendVerifyAttempt++
-                    if (sendVerifyAttempt >= 3) {
-                        Log.w(TAG, "⚠️ DB 미확인 (${sendVerifyAttempt}회) — 발송 완료로 처리")
-                        toast("✅ 발송 완료 처리 (미확인)")
-                        finalize("submitted", sendType, null)
-                    } else {
-                        Log.w(TAG, "⚠️ 발송 미확인 ($sendVerifyAttempt/3) — 재시도")
-                        toast("⚠️ 발송 미확인 ($sendVerifyAttempt/3) — 재시도")
-                        if (state == State.SENT) state = State.COMPOSING
-                        handler.postDelayed({ scheduleClickSend(0) }, 800L)
-                    }
-                }
-            }
-        }.start()
-    }
-
-    // ─────────────────────────────────────────────────────────────────
     // 종료 처리
     // ─────────────────────────────────────────────────────────────────
 
@@ -940,7 +823,6 @@ class RcsSendAccessibilityService : AccessibilityService() {
         keyboardDismissed = false
         phase1Tried = false
         pasteAttempted = false
-        sendVerifyAttempt = 0
 
         val resultMsg = if (status == "submitted") "✅ 발송 완료! ($sendType)" else "❌ 실패: $error"
         toast(resultMsg)

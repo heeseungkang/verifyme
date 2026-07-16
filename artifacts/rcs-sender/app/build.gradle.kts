@@ -33,10 +33,6 @@ android {
         viewBinding = true
         buildConfig = true
     }
-
-    aaptOptions {
-        noCompress("xml")
-    }
 }
 
 dependencies {
