@@ -19,6 +19,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
 import kr.verifyme.rcssender.WakeScreenActivity
+import kr.verifyme.rcssender.util.SentMessageChecker
 
 /**
  * Samsung Messages 자동화.
@@ -533,23 +534,30 @@ class RcsSendAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** IME 피커(목록)에서 우리 앱 키보드를 찾아 클릭한다 */
+    /** IME 피커(목록)에서 우리 앱 키보드를 찾아 클릭한다.
+     *  피커는 시스템 오버레이로 표시되므로 모든 접근성 창을 검색한다. */
     private fun clickOurKeyboardInPicker() {
-        val root = rootInActiveWindow ?: return
         val labels = listOf("RCS 발송기", "RCS 키보드", "rcssender", packageName)
-        for (label in labels) {
-            val nodes = root.findAccessibilityNodeInfosByText(label)
-            val node  = nodes?.firstOrNull { it.isEnabled }
-            if (node != null) {
-                node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                root.recycle()
-                Log.i(TAG, "Clicked our keyboard in IME picker: $label")
-                toast("✅ RCS 키보드로 전환됨")
-                return
-            }
+        val allWins = windows ?: run {
+            Log.w(TAG, "clickOurKeyboardInPicker: 창 목록 없음")
+            return
         }
-        root.recycle()
-        Log.w(TAG, "clickOurKeyboardInPicker: our keyboard not found in picker")
+        for (win in allWins) {
+            val root = win.root ?: continue
+            for (label in labels) {
+                val nodes = root.findAccessibilityNodeInfosByText(label)
+                val node  = nodes?.firstOrNull { it.isEnabled }
+                if (node != null) {
+                    node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    root.recycle()
+                    Log.i(TAG, "Clicked our keyboard in IME picker: $label (win.type=${win.type})")
+                    toast("✅ RCS 키보드로 전환됨")
+                    return
+                }
+            }
+            root.recycle()
+        }
+        Log.w(TAG, "clickOurKeyboardInPicker: our keyboard not found in any window")
     }
 
     // ─────────────────────────────────────────────────────────────────
@@ -839,65 +847,83 @@ class RcsSendAccessibilityService : AccessibilityService() {
     }
 
     // ─────────────────────────────────────────────────────────────────
-    // 발송 후 검증 — content://sms type=2 확인 후 finalize 또는 재시도
+    // 발송 후 검증 — UI 입력창 상태 → SMS/RCS DB 순서로 확인
     // ─────────────────────────────────────────────────────────────────
 
     /**
      * 전송 버튼 클릭 후 호출.
-     * content://sms DB를 조회해 실제로 발송됐는지 확인하고,
-     * 미확인 시 전송 버튼 재클릭 (최대 3회). 3회 실패 시에도 "submitted"로 처리.
+     *
+     * 확인 순서:
+     *  1. UI 입력창 상태 (RCS/SMS 공통, 가장 신뢰할 수 있는 지표)
+     *     - 입력창에 발송 내용이 그대로 남아있음 → 아직 발송 안 됨 → 재시도
+     *     - 입력창이 비어있거나 내용이 다름 → 발송 완료 → finalize
+     *  2. SMS/RCS DB 조회 (입력창을 못 찾은 경우)
+     *
+     * 중복 발송 방지 원칙:
+     *  "입력창에 발송 내용이 있다고 확인된 경우에만" 재시도한다.
+     *  불확실한 경우는 발송 완료로 처리한다.
      */
     private fun verifyThenFinalize(sendType: String) {
         val req = pending ?: return
+
+        // ── 1단계: UI 입력창 상태 확인 ──────────────────────────────────
+        val root = rootInActiveWindow
+        val pkg = root?.packageName?.toString() ?: ""
+        val isMessagingApp = pkg in ALL_PKGS
+        val field = if (root != null && isMessagingApp) findMessageInput(root, pkg) else null
+        val fieldText = field?.text?.toString()?.trim() ?: ""
+        root?.recycle()
+
+        // 입력창에 발송 내용이 그대로 → 발송 실패 확실 → 재시도
+        if (isMessagingApp && field != null && fieldText == req.message.trim()) {
+            sendVerifyAttempt++
+            Log.w(TAG, "⚠️ 입력창에 메시지 남아있음 ($sendVerifyAttempt/3) — 전송 버튼 재시도")
+            toast("⚠️ 발송 미완료 ($sendVerifyAttempt/3) — 전송 버튼 재시도")
+            if (sendVerifyAttempt >= 3) {
+                Log.w(TAG, "⚠️ 재시도 3회 초과 — 발송 완료로 처리")
+                toast("✅ 발송 완료 처리 (재시도 초과)")
+                finalize("submitted", sendType, null)
+            } else {
+                if (state == State.SENT) state = State.COMPOSING
+                handler.postDelayed({ scheduleClickSend(0) }, 800L)
+            }
+            return
+        }
+
+        // 메시지 앱 활성 + 입력창 비어있거나 내용 달라짐 → 발송 성공 (RCS/SMS 공통)
+        if (isMessagingApp && field != null && fieldText != req.message.trim()) {
+            Log.i(TAG, "✅ 발송 확인됨 — 입력창 비어있음 (pkg=$pkg)")
+            toast("✅ 발송 완료")
+            finalize("submitted", sendType, null)
+            return
+        }
+
+        // ── 2단계: 입력창 미탐지 → SMS/RCS DB 조회 ──────────────────────
+        // (메시지 앱이 백그라운드이거나 화면 전환된 경우)
         Thread {
-            val found = checkSentInSmsDb(req.phone, req.message)
+            val found = SentMessageChecker.hasSentRecently(
+                contentResolver, req.phone, req.message, 90_000L
+            )
             handler.post {
                 if (found) {
-                    Log.i(TAG, "✅ 발송 확인됨 (content://sms)")
-                    toast("✅ 발송 확인: content://sms 기록 확인")
+                    Log.i(TAG, "✅ 발송 확인됨 (SMS/RCS DB)")
+                    toast("✅ 발송 확인")
                     finalize("submitted", sendType, null)
                 } else {
                     sendVerifyAttempt++
                     if (sendVerifyAttempt >= 3) {
-                        Log.w(TAG, "⚠️ content://sms 미확인 (${sendVerifyAttempt}회) — 발송 완료로 처리")
+                        Log.w(TAG, "⚠️ DB 미확인 (${sendVerifyAttempt}회) — 발송 완료로 처리")
+                        toast("✅ 발송 완료 처리 (미확인)")
                         finalize("submitted", sendType, null)
                     } else {
-                        Log.w(TAG, "⚠️ 발송 미확인 — 전송 버튼 재시도 ($sendVerifyAttempt/3)")
-                        toast("⚠️ 발송 미확인 ($sendVerifyAttempt/3) — 전송 버튼 재시도")
+                        Log.w(TAG, "⚠️ 발송 미확인 ($sendVerifyAttempt/3) — 재시도")
+                        toast("⚠️ 발송 미확인 ($sendVerifyAttempt/3) — 재시도")
                         if (state == State.SENT) state = State.COMPOSING
-                        handler.postDelayed({ scheduleClickSend(0) }, 600L)
+                        handler.postDelayed({ scheduleClickSend(0) }, 800L)
                     }
                 }
             }
         }.start()
-    }
-
-    /** content://sms에서 최근 90초 이내 발신(type=2) 이력 조회 */
-    private fun checkSentInSmsDb(phone: String, message: String): Boolean {
-        val since = System.currentTimeMillis() - 90_000L
-        val normalizedTarget = kr.verifyme.rcssender.util.SentMessageChecker.normalizePhone(phone)
-        val trimMessage = message.trim()
-        return try {
-            contentResolver.query(
-                android.net.Uri.parse("content://sms"),
-                arrayOf("address", "body", "subject"),
-                "date >= ? AND type = 2",
-                arrayOf(since.toString()),
-                "date DESC"
-            )?.use { c ->
-                while (c.moveToNext()) {
-                    val address = c.getString(0) ?: continue
-                    var body = c.getString(1) ?: ""
-                    if (body.isEmpty()) body = c.getString(2) ?: ""
-                    if (kr.verifyme.rcssender.util.SentMessageChecker.normalizePhone(address) == normalizedTarget &&
-                        body.trim() == trimMessage) return true
-                }
-                false
-            } ?: false
-        } catch (e: Exception) {
-            Log.w(TAG, "checkSentInSmsDb 오류: ${e.message}")
-            false
-        }
     }
 
     // ─────────────────────────────────────────────────────────────────
