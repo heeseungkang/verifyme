@@ -1,6 +1,6 @@
 # Verifyme.kr — AI 에이전트 온보딩 요약
 
-> 최종 업데이트: 2026-07-16  
+> 최종 업데이트: 2026-07-12  
 > 이 문서는 Remix 후 새 AI 에이전트가 코드베이스 탐색 없이 바로 작업을 시작하기 위한 단일 소스입니다.  
 > 상세 인증/세션 전략: `TOKEN_STRATEGY.md` | 코드 점검 이슈: `CODE_REVIEW.md`
 
@@ -215,8 +215,6 @@ pending → awaiting_otp → verified
 | GET | `/admin/sms-probe/history` | Admin IP + Admin JWT | probe 이력 |
 | POST | `/admin/email/force-verify` | Admin IP + Admin JWT | 이메일 강제 인증 |
 | GET | `/admin/server-info` | Admin IP + Admin JWT | 서버 정보 |
-| POST | `/admin/secrets/export` | Admin IP + Admin JWT | 환경변수 AES-256-GCM 암호화 내보내기 |
-| POST | `/admin/secrets/import-preview` | Admin IP + Admin JWT | 암호화 파일 복호화 미리보기 (Replit 리믹스 이전용) |
 | GET/GET | `/api/vnc`, `/vnc` | 없음 | noVNC 디버깅 뷰어 |
 | POST | `/v1/sms/jobs/poll` | 기기 HMAC | RCS 발송 기기가 pending job 가져가기 |
 | POST | `/v1/sms/jobs/:id/result` | 기기 HMAC | 발송 결과 보고 (sent/failed/submitted/retry) |

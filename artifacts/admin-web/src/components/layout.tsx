@@ -8,7 +8,6 @@ import {
   ShieldAlert,
   Smartphone,
   KeyRound,
-  Settings,
 } from "lucide-react";
 
 const nav = [
@@ -17,7 +16,6 @@ const nav = [
   { href: "/sessions", label: "인증 세션", icon: Activity },
   { href: "/sms-receiver", label: "SMS 수신기 APK", icon: Smartphone },
   { href: "/finauth-setup", label: "인증서 설정", icon: KeyRound },
-  { href: "/settings", label: "시크릿 이전", icon: Settings },
 ];
 
 export function AdminLayout({ children }: { children: React.ReactNode }) {
