@@ -35,3 +35,9 @@ id = "vaJxf7v9IC5QMueMqp04v"
 uri = "file://rcs-sender-gradle.zip"
 type = "unspecified"
 title = "rcs-sender-gradle.apk (v2/v3 서명 — Android 16 설치 가능)"
+
+[[outputs]]
+id = "dPoywELqNNaqzVS-8LyTq"
+uri = "file://rcs-sender-v3.zip"
+type = "unspecified"
+title = "rcs-fixed.apk — manifest 앞에 위치 + v2 서명 (Android 16 호환)"
