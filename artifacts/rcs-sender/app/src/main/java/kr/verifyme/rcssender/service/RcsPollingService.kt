@@ -22,6 +22,7 @@ import kr.verifyme.rcssender.keyboard.RcsSenderKeyboard
 import kr.verifyme.rcssender.network.*
 import kr.verifyme.rcssender.util.DeviceAuth
 import kr.verifyme.rcssender.util.PollLogger
+import kr.verifyme.rcssender.util.SentMessageChecker
 import java.util.Collections
 import java.util.Date
 import java.util.UUID
@@ -374,6 +375,27 @@ class RcsPollingService : LifecycleService() {
     private suspend fun dispatchJobSuspend(job: InternalSmsJob) {
         acquireWakeLock(WAKELOCK_SEND_MS)
         try {
+            // ── 중복 방지 ①: 로컬 DB (24h 이내 동일 번호+내용 발송 완료 이력) ──
+            val dbCutoff = Date(System.currentTimeMillis() - SentMessageChecker.WINDOW_MS)
+            val dbDup = db.sendJobDao().countRecentSent(job.to, job.message, dbCutoff) > 0
+            if (dbDup) {
+                PollLogger.log("⏭️ 중복 건너뜀 (로컬DB): ${maskPhone(job.to)}")
+                Log.i(TAG, "중복 발송 차단 (로컬DB): ${job.jobId}")
+                finishJob(job, "confirmed", null, null)
+                return
+            }
+
+            // ── 중복 방지 ②: SMS 발송함 ContentProvider (24h 이내 동일 내용) ──
+            val smsDup = withContext(Dispatchers.IO) {
+                SentMessageChecker.wasSentRecently(this@RcsPollingService, job.to, job.message)
+            }
+            if (smsDup) {
+                PollLogger.log("⏭️ 중복 건너뜀 (발송함): ${maskPhone(job.to)}")
+                Log.i(TAG, "중복 발송 차단 (발송함): ${job.jobId}")
+                finishJob(job, "confirmed", null, null)
+                return
+            }
+
             db.sendJobDao().insert(
                 SendJobEntity(
                     jobId       = job.jobId,
@@ -429,7 +451,26 @@ class RcsPollingService : LifecycleService() {
                 Log.w(TAG, "발송 타임아웃: ${job.jobId}")
                 Pair("failed", null)
             }
-            finishJob(job, status, sendType, if (status in listOf("sent", "submitted", "confirmed")) null else "발송 실패")
+
+            // ── 발송 완료 확인: ContentProvider 폴링으로 실제 전송 확인 ──
+            val (finalStatus, finalSendType) = if (status == "submitted") {
+                val confirmed = withContext(Dispatchers.IO) {
+                    SentMessageChecker.verifyInSentBox(
+                        this@RcsPollingService, job.to, job.message
+                    )
+                }
+                if (confirmed) {
+                    PollLogger.log("✔️ 발송함 확인 완료: ${maskPhone(job.to)}")
+                    Pair("confirmed", sendType)
+                } else {
+                    Pair("submitted", sendType)
+                }
+            } else {
+                Pair(status, sendType)
+            }
+
+            finishJob(job, finalStatus, finalSendType,
+                if (finalStatus in listOf("sent", "submitted", "confirmed")) null else "발송 실패")
 
         } finally {
             releaseWakeLock()

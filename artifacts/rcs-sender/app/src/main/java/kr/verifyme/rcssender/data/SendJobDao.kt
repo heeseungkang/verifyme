@@ -34,4 +34,13 @@ interface SendJobDao {
 
     @Query("DELETE FROM send_jobs WHERE createdAt < :cutoff")
     suspend fun deleteOlderThan(cutoff: java.util.Date): Int
+
+    @Query("""
+        SELECT COUNT(*) FROM send_jobs
+        WHERE recipient = :recipient
+          AND message   = :message
+          AND localStatus IN ('submitted', 'confirmed', 'sent')
+          AND sentAt >= :since
+    """)
+    suspend fun countRecentSent(recipient: String, message: String, since: java.util.Date): Int
 }

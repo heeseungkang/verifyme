@@ -16,6 +16,7 @@ import android.os.Looper
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import kr.verifyme.rcssender.WakeScreenActivity
 
@@ -366,9 +367,11 @@ class RcsSendAccessibilityService : AccessibilityService() {
         //   Samsung 키보드 Enter 클릭 → RCS 모드에서 줄바꿈(임시저장) 버그 방지
         if (attempt == ATTEMPT_KEYBOARD_SEND) {
             if (!isOurKeyboardActive()) {
-                Log.d(TAG, "Phase-3 skip: Samsung keyboard active → preventing newline-as-draft")
-                toast("⌨️ Phase-3 생략: 삼성 키보드 감지 (임시저장 방지)")
-                handler.postDelayed({ scheduleClickSend(attempt + 1) }, 200L)
+                Log.d(TAG, "Phase-3: 삼성 키보드 감지 → 키보드 재전환 시도")
+                toast("⌨️ Phase-3: 삼성 키보드 감지 — RCS 키보드로 재전환 시도")
+                // 키보드 전환 재시도 후 1.5s 뒤 다시 확인
+                tryAutoSwitchKeyboard()
+                handler.postDelayed({ scheduleClickSend(attempt + 1) }, 1_500L)
                 return
             }
             toast("⌨️ Phase-3: RCS 키보드 '보내기' 키 시도")
@@ -428,7 +431,7 @@ class RcsSendAccessibilityService : AccessibilityService() {
             btn != null && btn.isEnabled && !btn.isClickable && bounds != null -> {
                 toast("🔼 부모 노드 탐색 클릭")
                 val parentOk = clickClickableParent(btn)
-                if (!parentOk) gestureClick(bounds)
+                if (!parentOk) gestureClickLong(bounds)
                 state = State.SENT
                 root.recycle()
                 val fr = rootInActiveWindow
@@ -437,6 +440,24 @@ class RcsSendAccessibilityService : AccessibilityService() {
             }
 
             else -> {
+                // Phase-5: 마지막 수단 — 200ms 롱 제스처 + IME_ACTION 시도
+                if (attempt == SEND_MAX_ATTEMPTS - 4) {
+                    Log.i(TAG, "Phase-5: 롱 제스처 + IME_ACTION 시도 attempt=$attempt")
+                    toast("🆘 Phase-5: 강제 전송 시도")
+                    val field = findMessageInput(root, pkg)
+                    if (field != null) {
+                        // IME_ACTION_SEND (6) 실행
+                        val bundle = Bundle().apply {
+                            putInt("action", 6)  // EditorInfo.IME_ACTION_SEND
+                        }
+                        field.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, bundle)
+                        val sendBtn2 = findSendButton(root, pkg)
+                        if (sendBtn2 != null) {
+                            val b2 = Rect().also { sendBtn2.getBoundsInScreen(it) }
+                            if (!b2.isEmpty) gestureClickLong(b2)
+                        }
+                    }
+                }
                 Log.d(TAG, "Btn not ready attempt=$attempt found=${btn != null} enabled=${btn?.isEnabled} clickable=${btn?.isClickable}")
                 root.recycle()
                 handler.postDelayed({ scheduleClickSend(attempt + 1) }, SEND_RETRY_INTERVAL)
@@ -459,25 +480,50 @@ class RcsSendAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * 현재 활성 IME가 우리 키보드가 아니면 IME 전환 버튼을 찾아 클릭 후
-     * IME 피커에서 우리 키보드를 선택한다.
-     * 성공 여부와 무관하게 호출 직후 반환(비동기). 자동화 흐름은 계속 진행된다.
+     * 현재 활성 IME가 우리 키보드가 아니면 자동 전환을 시도한다.
+     * ① 접근성 창에서 IME 전환 버튼 탐색 → 클릭
+     * ② 실패 시 InputMethodManager.showInputMethodPicker() 폴백
+     * ③ 2초 후에도 미전환이면 ①을 한 번 더 재시도
+     * 성공 여부와 무관하게 호출 즉시 반환(비동기). 자동화 흐름은 계속 진행.
      */
     private fun tryAutoSwitchKeyboard() {
         if (isOurKeyboardActive()) {
             Log.d(TAG, "tryAutoSwitchKeyboard: already active")
             return
         }
-
-        Log.i(TAG, "tryAutoSwitchKeyboard: looking for IME switcher button")
+        Log.i(TAG, "tryAutoSwitchKeyboard: 시작")
         toast("⌨️ RCS 키보드로 자동 전환 시도 중...")
 
-        val allWins = windows ?: run {
-            toast("⚠️ 키보드 자동 전환 실패 — 창 접근 불가")
-            return
+        if (tryClickImeSwitcherButton()) return
+
+        // 폴백: InputMethodManager.showInputMethodPicker()
+        Log.w(TAG, "tryAutoSwitchKeyboard: IME 전환 버튼 없음 → showInputMethodPicker 폴백")
+        try {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            @Suppress("DEPRECATION")
+            imm.showInputMethodPicker()
+            toast("⌨️ 키보드 선택 창 — 'RCS 발송기' 키보드를 선택하세요")
+            handler.postDelayed({ clickOurKeyboardInPicker() }, 1_200L)
+        } catch (e: Exception) {
+            Log.w(TAG, "showInputMethodPicker 실패: ${e.message}")
+            toast("⚠️ 키보드 자동 전환 실패 — RCS 발송기 키보드를 직접 선택하세요")
         }
 
-        // IME 전환 버튼 탐색 — 네비바, 키보드 창 등 모든 창 대상
+        // 2초 후에도 우리 키보드가 아니면 재시도
+        handler.postDelayed({
+            if (!isOurKeyboardActive()) {
+                Log.i(TAG, "tryAutoSwitchKeyboard: 2s 후 재시도")
+                tryClickImeSwitcherButton()
+            }
+        }, 2_000L)
+    }
+
+    /**
+     * 모든 접근성 창에서 IME 전환 버튼을 찾아 클릭한다.
+     * 성공 시 true (피커 클릭 스케줄 포함).
+     */
+    private fun tryClickImeSwitcherButton(): Boolean {
+        val allWins = windows ?: return false
         val switcherKeywords = listOf(
             "키보드 전환", "입력 방법 변경", "입력 방법 전환",
             "Change keyboard", "Switch input", "Switch keyboard",
@@ -491,17 +537,14 @@ class RcsSendAccessibilityService : AccessibilityService() {
                 root.recycle()
                 Log.i(TAG, "IME switcher clicked (win type=${win.type}) ok=$ok")
                 if (ok) {
-                    // 피커 등장 대기 후 우리 키보드 선택
                     handler.postDelayed({ clickOurKeyboardInPicker() }, 900L)
-                    return
+                    return true
                 }
             } else {
                 root.recycle()
             }
         }
-
-        Log.w(TAG, "tryAutoSwitchKeyboard: IME switcher button not found")
-        toast("⚠️ 자동 전환 실패 — RCS 키보드를 직접 선택하거나 기본 키보드로 설정하세요")
+        return false
     }
 
     /** IME 피커(목록)에서 우리 앱 키보드를 찾아 클릭한다 */
@@ -592,6 +635,26 @@ class RcsSendAccessibilityService : AccessibilityService() {
             dispatchGesture(gesture, null, null)
         } catch (e: Exception) {
             Log.w(TAG, "GestureDescription failed: ${e.message}")
+            false
+        }
+    }
+
+    /** 200ms 롱 제스처 — 일반 gestureClick이 실패할 때 Phase-5에서 사용 */
+    private fun gestureClickLong(bounds: Rect): Boolean {
+        if (bounds.isEmpty) return false
+        return try {
+            val cx = bounds.centerX().toFloat()
+            val cy = bounds.centerY().toFloat()
+            // 중앙 + 미세 오프셋 두 번 시도
+            for ((dx, dy) in listOf(Pair(0f, 0f), Pair(-3f, -3f))) {
+                val path = Path().apply { moveTo(cx + dx, cy + dy) }
+                val stroke = GestureDescription.StrokeDescription(path, 0L, 200L)
+                val gesture = GestureDescription.Builder().addStroke(stroke).build()
+                if (dispatchGesture(gesture, null, null)) return true
+            }
+            false
+        } catch (e: Exception) {
+            Log.w(TAG, "gestureClickLong failed: ${e.message}")
             false
         }
     }
