@@ -263,10 +263,10 @@ class RcsSendAccessibilityService : AccessibilityService() {
                                 }
                                 val btn = findSendButton(root, pkg)
                                 val ready = isButtonReady(btn)
-                                root.recycle()
                                 if (ready && btn != null) {
                                     toast("⚡ Phase-1: sms_body 버튼 이미 활성 → 바로 클릭")
-                                    performClick(btn, root)
+                                    performClick(btn, root)   // root 재활용 전에 클릭
+                                    root.recycle()
                                     state = State.SENT
                                     handler.postDelayed({
                                         val fr = rootInActiveWindow
@@ -275,6 +275,7 @@ class RcsSendAccessibilityService : AccessibilityService() {
                                     }, 1_500L)
                                     return@postDelayed
                                 }
+                                root.recycle()
                             }
                             // Phase-1 실패 → 텍스트 입력 후 클릭
                             toast("✏️ Phase-2: 텍스트 입력 시작")
@@ -320,33 +321,58 @@ class RcsSendAccessibilityService : AccessibilityService() {
             textSetDone = true
             pasteAttempted = true
             Log.i(TAG, "Text already present (len=${existingText.length}), skipping paste")
-            toast("✏️ 텍스트 이미 있음 → paste 생략")
+            toast("✏️ 텍스트 이미 있음 → paste 생략, 커서 이동으로 버튼 활성화")
+            // 커서를 끝으로 이동 → Samsung Messages TextWatcher 재실행 → 전송 버튼 활성화
+            forceCursorToEnd(field, existingText.length)
             handler.postDelayed({ scheduleClickSend(0) }, 600L)
             return
         }
 
-        // 클립보드 붙여넣기
+        // ① ACTION_SET_TEXT 우선 시도 (Samsung Messages TextWatcher 가장 잘 깨움)
         pasteAttempted = true
-        try {
-            val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cb.setPrimaryClip(ClipData.newPlainText("msg", req.message))
-            field.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
-            field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            field.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        field.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+        field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+
+        val setTextArgs = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, req.message)
+        }
+        val setOk = field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, setTextArgs)
+
+        if (setOk) {
             textSetDone = true
-            Log.i(TAG, "Clipboard paste done job=${req.jobId}")
-            toast("✏️ 3단계: 클립보드 붙여넣기 완료")
-        } catch (e: Exception) {
-            // 폴백: ACTION_SET_TEXT
-            val args = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, req.message)
+            Log.i(TAG, "ACTION_SET_TEXT succeeded job=${req.jobId}")
+            toast("✏️ 3단계: SET_TEXT 완료")
+            forceCursorToEnd(field, req.message.length)
+        } else {
+            // ② 폴백: 클립보드 붙여넣기
+            try {
+                val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cb.setPrimaryClip(ClipData.newPlainText("msg", req.message))
+                field.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                textSetDone = true
+                Log.i(TAG, "Clipboard paste done job=${req.jobId}")
+                toast("✏️ 3단계: 클립보드 붙여넣기 완료")
+                forceCursorToEnd(field, req.message.length)
+            } catch (e: Exception) {
+                textSetDone = true
+                Log.w(TAG, "Both SET_TEXT and paste failed: ${e.message}")
+                toast("⚠️ 텍스트 입력 실패 — 재시도 중")
             }
-            field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-            textSetDone = true
-            Log.w(TAG, "Paste failed → SET_TEXT fallback: ${e.message}")
-            toast("✏️ 3단계: SET_TEXT 폴백")
         }
         handler.postDelayed({ scheduleClickSend(0) }, 900L)
+    }
+
+    /**
+     * 커서를 끝으로 이동시켜 Samsung Messages TextWatcher를 재실행한다.
+     * sms_body로 사전 입력된 텍스트가 있을 때 전송 버튼이 비활성인 경우 해소.
+     */
+    private fun forceCursorToEnd(field: AccessibilityNodeInfo, length: Int) {
+        val len = if (length >= 0) length else (field.text?.length ?: 0)
+        val sel = Bundle().apply {
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, len)
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, len)
+        }
+        field.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, sel)
     }
 
     // ─────────────────────────────────────────────────────────────────
@@ -385,12 +411,20 @@ class RcsSendAccessibilityService : AccessibilityService() {
             Log.d(TAG, "Keyboard send key not found, continuing retry")
         }
 
-        // Phase-4: 키보드 닫기
+        // Phase-4: 키보드 닫기 (키보드가 실제로 열려 있을 때만)
         if (attempt == ATTEMPT_KEYBOARD_DISMISS && !keyboardDismissed) {
-            keyboardDismissed = true
-            toast("⬇️ Phase-4: 키보드 닫기 (BACK)")
-            performGlobalAction(GLOBAL_ACTION_BACK)
-            handler.postDelayed({ scheduleClickSend(attempt + 1) }, 800L)
+            val hasKb = windows?.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } == true
+            if (hasKb) {
+                keyboardDismissed = true
+                toast("⬇️ Phase-4: 키보드 닫기 (BACK)")
+                performGlobalAction(GLOBAL_ACTION_BACK)
+                handler.postDelayed({ scheduleClickSend(attempt + 1) }, 800L)
+            } else {
+                // 키보드 없음 → BACK 생략, 바로 다음 시도
+                Log.d(TAG, "Phase-4: 키보드 없음 — dismiss 스킵")
+                keyboardDismissed = true
+                handler.postDelayed({ scheduleClickSend(attempt + 1) }, 200L)
+            }
             return
         }
 
@@ -413,6 +447,18 @@ class RcsSendAccessibilityService : AccessibilityService() {
 
         if (attempt % 4 == 0) {
             toast("🔍 버튼 탐색 (${attempt + 1}/${SEND_MAX_ATTEMPTS}) found=${btn != null} ready=$ready action=$hasClickAction")
+        }
+
+        // 버튼이 있지만 비활성 상태 → 메시지 필드 재포커스로 Samsung TextWatcher 재실행
+        if (btn != null && !btn.isEnabled && attempt % 3 == 0) {
+            val field = findMessageInput(root, pkg)
+            if (field != null) {
+                field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                field.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+                val textLen = field.text?.length ?: 0
+                if (textLen > 0) forceCursorToEnd(field, textLen)
+                Log.d(TAG, "Button disabled → re-focused message field len=$textLen attempt=$attempt")
+            }
         }
 
         when {
@@ -446,11 +492,7 @@ class RcsSendAccessibilityService : AccessibilityService() {
                     toast("🆘 Phase-5: 강제 전송 시도")
                     val field = findMessageInput(root, pkg)
                     if (field != null) {
-                        // IME_ACTION_SEND (6) 실행
-                        val bundle = Bundle().apply {
-                            putInt("action", 6)  // EditorInfo.IME_ACTION_SEND
-                        }
-                        field.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, bundle)
+                        forceCursorToEnd(field, field.text?.length ?: 0)
                         val sendBtn2 = findSendButton(root, pkg)
                         if (sendBtn2 != null) {
                             val b2 = Rect().also { sendBtn2.getBoundsInScreen(it) }
