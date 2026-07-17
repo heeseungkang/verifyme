@@ -644,7 +644,7 @@ public final class SendJobDao_Impl implements SendJobDao {
             + "        SELECT COUNT(*) FROM send_jobs\n"
             + "        WHERE recipient = ?\n"
             + "          AND message   = ?\n"
-            + "          AND localStatus IN ('queued', 'sending', 'submitted', 'confirmed', 'sent', 'failed')\n"
+            + "          AND localStatus IN ('sending', 'submitted', 'confirmed', 'sent')\n"
             + "          AND createdAt >= ?\n"
             + "    ";
     final RoomSQLiteQuery _statement = RoomSQLiteQuery.acquire(_sql, 3);
@@ -673,46 +673,6 @@ public final class SendJobDao_Impl implements SendJobDao {
             _result = _tmp_1;
           } else {
             _result = 0;
-          }
-          return _result;
-        } finally {
-          _cursor.close();
-          _statement.release();
-        }
-      }
-    }, $completion);
-  }
-
-  @Override
-  public Object getTodayRecipientMessages(final Date since,
-      final Continuation<? super List<RecipientMessage>> $completion) {
-    final String _sql = "SELECT recipient, message FROM send_jobs WHERE createdAt >= ?";
-    final RoomSQLiteQuery _statement = RoomSQLiteQuery.acquire(_sql, 1);
-    int _argIndex = 1;
-    final Long _tmp = __dateConverters.toLong(since);
-    if (_tmp == null) {
-      _statement.bindNull(_argIndex);
-    } else {
-      _statement.bindLong(_argIndex, _tmp);
-    }
-    final CancellationSignal _cancellationSignal = DBUtil.createCancellationSignal();
-    return CoroutinesRoom.execute(__db, false, _cancellationSignal, new Callable<List<RecipientMessage>>() {
-      @Override
-      @NonNull
-      public List<RecipientMessage> call() throws Exception {
-        final Cursor _cursor = DBUtil.query(__db, _statement, false, null);
-        try {
-          final int _cursorIndexOfRecipient = 0;
-          final int _cursorIndexOfMessage = 1;
-          final List<RecipientMessage> _result = new ArrayList<RecipientMessage>(_cursor.getCount());
-          while (_cursor.moveToNext()) {
-            final RecipientMessage _item;
-            final String _tmpRecipient;
-            _tmpRecipient = _cursor.getString(_cursorIndexOfRecipient);
-            final String _tmpMessage;
-            _tmpMessage = _cursor.getString(_cursorIndexOfMessage);
-            _item = new RecipientMessage(_tmpRecipient,_tmpMessage);
-            _result.add(_item);
           }
           return _result;
         } finally {

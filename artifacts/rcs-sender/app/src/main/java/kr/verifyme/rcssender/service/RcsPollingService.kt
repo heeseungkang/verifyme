@@ -129,22 +129,11 @@ class RcsPollingService : LifecycleService() {
             return
         }
 
-        // 하루가 지난 이력 자동 삭제 + 오늘 이력으로 processedDotnameIds 재구성 (재시작 대비)
+        // 하루가 지난 이력 자동 삭제 (서비스 기동 시 1회)
         lifecycleScope.launch(Dispatchers.IO) {
             val cutoff = Date(System.currentTimeMillis() - 24 * 60 * 60 * 1000L)
             val deleted = db.sendJobDao().deleteOlderThan(cutoff)
             if (deleted > 0) Log.i(TAG, "오래된 이력 $deleted 건 삭제 (24h 초과)")
-
-            // 오늘 자정 이후 처리된 건 → processedDotnameIds에 미리 채워 재발송 방지
-            val todayMidnight = Date(SentMessageChecker.todayMidnightMs())
-            val todayRecords = db.sendJobDao().getTodayRecipientMessages(todayMidnight)
-            if (todayRecords.isNotEmpty()) {
-                todayRecords.forEach { r ->
-                    processedDotnameIds.add("${r.recipient}::${r.message}")
-                }
-                Log.i(TAG, "재시작 후 오늘 이력 ${todayRecords.size}건 중복방지 캐시 재구성")
-                PollLogger.log("🔄 재시작 — 오늘 이력 ${todayRecords.size}건 캐시 재구성 완료")
-            }
         }
 
         PollLogger.clear()
