@@ -4,6 +4,7 @@ package kr.verifyme.rcssender.databinding;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
@@ -21,7 +22,16 @@ public final class ActivityHistoryBinding implements ViewBinding {
   private final LinearLayout rootView;
 
   @NonNull
+  public final Button btnRetryAll;
+
+  @NonNull
+  public final LinearLayout layoutBulkRetry;
+
+  @NonNull
   public final RecyclerView rvHistory;
+
+  @NonNull
+  public final TextView tvFailedCount;
 
   @NonNull
   public final TextView tvTodayFailed;
@@ -32,11 +42,15 @@ public final class ActivityHistoryBinding implements ViewBinding {
   @NonNull
   public final TextView tvTodayTotal;
 
-  private ActivityHistoryBinding(@NonNull LinearLayout rootView, @NonNull RecyclerView rvHistory,
-      @NonNull TextView tvTodayFailed, @NonNull TextView tvTodaySuccess,
-      @NonNull TextView tvTodayTotal) {
+  private ActivityHistoryBinding(@NonNull LinearLayout rootView, @NonNull Button btnRetryAll,
+      @NonNull LinearLayout layoutBulkRetry, @NonNull RecyclerView rvHistory,
+      @NonNull TextView tvFailedCount, @NonNull TextView tvTodayFailed,
+      @NonNull TextView tvTodaySuccess, @NonNull TextView tvTodayTotal) {
     this.rootView = rootView;
+    this.btnRetryAll = btnRetryAll;
+    this.layoutBulkRetry = layoutBulkRetry;
     this.rvHistory = rvHistory;
+    this.tvFailedCount = tvFailedCount;
     this.tvTodayFailed = tvTodayFailed;
     this.tvTodaySuccess = tvTodaySuccess;
     this.tvTodayTotal = tvTodayTotal;
@@ -69,9 +83,27 @@ public final class ActivityHistoryBinding implements ViewBinding {
     // This is done to optimize the compiled bytecode for size and performance.
     int id;
     missingId: {
+      id = R.id.btnRetryAll;
+      Button btnRetryAll = ViewBindings.findChildViewById(rootView, id);
+      if (btnRetryAll == null) {
+        break missingId;
+      }
+
+      id = R.id.layoutBulkRetry;
+      LinearLayout layoutBulkRetry = ViewBindings.findChildViewById(rootView, id);
+      if (layoutBulkRetry == null) {
+        break missingId;
+      }
+
       id = R.id.rvHistory;
       RecyclerView rvHistory = ViewBindings.findChildViewById(rootView, id);
       if (rvHistory == null) {
+        break missingId;
+      }
+
+      id = R.id.tvFailedCount;
+      TextView tvFailedCount = ViewBindings.findChildViewById(rootView, id);
+      if (tvFailedCount == null) {
         break missingId;
       }
 
@@ -93,8 +125,8 @@ public final class ActivityHistoryBinding implements ViewBinding {
         break missingId;
       }
 
-      return new ActivityHistoryBinding((LinearLayout) rootView, rvHistory, tvTodayFailed,
-          tvTodaySuccess, tvTodayTotal);
+      return new ActivityHistoryBinding((LinearLayout) rootView, btnRetryAll, layoutBulkRetry,
+          rvHistory, tvFailedCount, tvTodayFailed, tvTodaySuccess, tvTodayTotal);
     }
     String missingId = rootView.getResources().getResourceName(id);
     throw new NullPointerException("Missing required view with ID: ".concat(missingId));

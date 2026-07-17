@@ -57,8 +57,9 @@ class RcsPollingService : LifecycleService() {
         private const val WAKELOCK_FETCH_MS    =  30_000L   // 폴링용 웨이크락 최대 유지시간
         private const val WAKELOCK_SEND_MS     = 120_000L   // 발송용 웨이크락 최대 유지시간
 
-        const val ACTION_STOP  = "kr.verifyme.rcssender.STOP"
-        const val ACTION_RETRY = "kr.verifyme.rcssender.RETRY"
+        const val ACTION_STOP       = "kr.verifyme.rcssender.STOP"
+        const val ACTION_RETRY      = "kr.verifyme.rcssender.RETRY"
+        const val ACTION_RETRY_ALL  = "kr.verifyme.rcssender.RETRY_ALL"
 
         private var running = false
         fun isRunning() = running
@@ -224,6 +225,23 @@ class RcsPollingService : LifecycleService() {
                     )
                     jobChannel.send(retryJob)
                     PollLogger.log("🔄 재발송 대기열 추가: ...${entity.recipient.takeLast(4)}")
+                }
+            }
+            ACTION_RETRY_ALL -> {
+                lifecycleScope.launch(Dispatchers.IO) {
+                    val failedJobs = db.sendJobDao().getFailedJobs()
+                    if (failedJobs.isEmpty()) return@launch
+                    failedJobs.forEach { entity ->
+                        db.sendJobDao().updateStatus(entity.jobId, "queued", null, null, null)
+                        val retryJob = InternalSmsJob(
+                            jobId   = UUID.randomUUID().toString(),
+                            to      = entity.recipient,
+                            message = entity.message,
+                            source  = JobSource.DOTNAME,
+                        )
+                        jobChannel.send(retryJob)
+                    }
+                    PollLogger.log("🔄 일괄 재발송: ${failedJobs.size}건 대기열 추가")
                 }
             }
         }

@@ -75,4 +75,8 @@ interface SendJobDao {
     /** 서비스 강제 종료로 'sending' 상태에 멈춘 건을 'queued'로 초기화 */
     @Query("UPDATE send_jobs SET localStatus = 'queued' WHERE localStatus = 'sending'")
     suspend fun resetSendingToQueued(): Int
+
+    /** 일괄 재발송용 — 현재 실패 상태인 건 전체 */
+    @Query("SELECT * FROM send_jobs WHERE localStatus = 'failed' ORDER BY createdAt ASC")
+    suspend fun getFailedJobs(): List<SendJobEntity>
 }

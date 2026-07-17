@@ -9,6 +9,7 @@ id btnIgnoreBattery
 id btnKeyboardSettings
 id btnNotifSettings
 id btnRetry
+id btnRetryAll
 id btnSaveSettings
 id btnSettings
 id btnToggleService
@@ -18,10 +19,12 @@ id etDeviceId
 id etDotnameId
 id etSecret
 id etServerUrl
+id layoutBulkRetry
 id rvHistory
 id scrollLog
 id tvA11yStatus
 id tvDeviceId
+id tvFailedCount
 id tvKeyboardStatus
 id tvMessage
 id tvNotifStatus

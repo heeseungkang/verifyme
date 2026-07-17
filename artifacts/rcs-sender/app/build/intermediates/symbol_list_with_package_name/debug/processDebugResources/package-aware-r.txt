@@ -3203,6 +3203,7 @@ id btnIgnoreBattery
 id btnKeyboardSettings
 id btnNotifSettings
 id btnRetry
+id btnRetryAll
 id btnSaveSettings
 id btnSettings
 id btnToggleService
@@ -3348,6 +3349,7 @@ id jumpToEnd
 id jumpToStart
 id labeled
 id layout
+id layoutBulkRetry
 id left
 id leftToRight
 id legacy
@@ -3597,6 +3599,7 @@ id transition_transform
 id triangle
 id tvA11yStatus
 id tvDeviceId
+id tvFailedCount
 id tvKeyboardStatus
 id tvMessage
 id tvNotifStatus

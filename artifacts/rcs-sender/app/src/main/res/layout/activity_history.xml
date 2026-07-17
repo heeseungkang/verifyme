@@ -86,6 +86,38 @@
         </LinearLayout>
     </LinearLayout>
 
+    <!-- 실패건 있을 때만 표시되는 일괄 재발송 바 -->
+    <LinearLayout
+        android:id="@+id/layoutBulkRetry"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:background="#FFEBEE"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="8dp"
+        android:gravity="center_vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvFailedCount"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="#B71C1C"
+            android:textSize="13sp"
+            android:text="실패 0건" />
+
+        <Button
+            android:id="@+id/btnRetryAll"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:text="일괄 재발송"
+            android:textSize="13sp"
+            android:paddingHorizontal="16dp"
+            android:backgroundTint="#C62828"
+            android:textColor="#FFFFFF" />
+    </LinearLayout>
+
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/rvHistory"
         android:layout_width="match_parent"
