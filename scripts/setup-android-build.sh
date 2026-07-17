@@ -1,113 +1,95 @@
 #!/usr/bin/env bash
 # ============================================================
-# RCS Sender 빌드 환경 설정 스크립트
-# 영구 홈 디렉토리(~/android-sdk, ~/.gradle)를 사용하므로
-# 세션 간 재설치 없이 계속 사용 가능합니다.
+# RCS Sender 빌드 환경 확인 스크립트
+#
+# Gradle  : replit.nix 의 pkgs.gradle (Nix 패키지 — 항상 가용)
+# Android SDK : artifacts/rcs-sender/.android-sdk/
+#              (워크스페이스 내부 — 컨테이너 재시작 후에도 유지)
 #
 # 사용법:
-#   source scripts/setup-android-build.sh   # 환경변수 적용
-#   bash scripts/setup-android-build.sh     # 설치 후 환경변수 출력
+#   bash scripts/setup-android-build.sh      # 환경 확인 + 없으면 설치
+#   source scripts/setup-android-build.sh    # 환경변수를 현재 셸에 적용
 # ============================================================
 set -e
 
-ANDROID_SDK_HOME="$HOME/android-sdk"
-CMDLINE_TOOLS="$ANDROID_SDK_HOME/cmdline-tools/latest"
-REQUIRED_PLATFORM="android-34"
-REQUIRED_BUILD_TOOLS="34.0.0"
+WORKSPACE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SDK_DIR="$WORKSPACE_ROOT/artifacts/rcs-sender/.android-sdk"
+CMDLINE="$SDK_DIR/cmdline-tools/latest"
 
-# ── 색상 출력 ────────────────────────────────────────────────
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-RED='\033[0;31m'
-NC='\033[0m'
-
+GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RED='\033[0;31m'; NC='\033[0m'
 ok()   { echo -e "${GREEN}✓${NC} $1"; }
 warn() { echo -e "${YELLOW}⚠${NC} $1"; }
-info() { echo -e "  $1"; }
 
 echo "=== RCS Sender 빌드 환경 확인 ==="
 
 # ── 1. Java 확인 ─────────────────────────────────────────────
 if command -v java &>/dev/null; then
-  JAVA_VER=$(java -version 2>&1 | head -1)
-  ok "Java: $JAVA_VER"
   export JAVA_HOME=$(dirname $(dirname $(readlink -f $(which java))))
+  ok "Java: $(java -version 2>&1 | head -1)"
 else
-  echo -e "${RED}✗${NC} Java가 없습니다. 'replit.nix'에 pkgs.openjdk17를 추가하세요." >&2
+  echo -e "${RED}✗${NC} Java 없음 — replit.nix에 pkgs.openjdk17 확인 필요" >&2
   exit 1
 fi
 
-# ── 2. Android SDK cmdline-tools ─────────────────────────────
-if [ ! -f "$CMDLINE_TOOLS/bin/sdkmanager" ]; then
-  warn "cmdline-tools 없음 — 다운로드 중..."
-  mkdir -p "$ANDROID_SDK_HOME/cmdline-tools"
-  cd "$ANDROID_SDK_HOME/cmdline-tools"
-  curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" \
-    -o cmdline-tools.zip
-  unzip -q cmdline-tools.zip && mv cmdline-tools latest
-  rm cmdline-tools.zip
-  ok "cmdline-tools 설치 완료"
+# ── 2. Gradle 확인 (Nix 패키지) ──────────────────────────────
+if command -v gradle &>/dev/null; then
+  ok "Gradle: $(gradle --version 2>&1 | grep '^Gradle')"
 else
-  ok "cmdline-tools: $CMDLINE_TOOLS/bin/sdkmanager"
+  echo -e "${RED}✗${NC} gradle 없음 — Nix 패키지가 아직 적용 안 됨. 워크플로 재시작 필요" >&2
+  exit 1
 fi
 
-export PATH="$PATH:$CMDLINE_TOOLS/bin"
+# ── 3. Android SDK cmdline-tools 확인 / 설치 ─────────────────
+if [ ! -f "$CMDLINE/bin/sdkmanager" ]; then
+  warn "cmdline-tools 없음 — $SDK_DIR 에 다운로드 중 (~60MB)..."
+  mkdir -p "$SDK_DIR/cmdline-tools"
+  wget -q "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" \
+       -O /tmp/cmdline-tools.zip
+  unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-raw
+  mv /tmp/cmdline-raw/cmdline-tools "$CMDLINE"
+  rm -f /tmp/cmdline-tools.zip
+  ok "cmdline-tools 설치 완료"
+else
+  ok "cmdline-tools: $CMDLINE"
+fi
 
-# ── 3. 라이선스 자동 수락 ─────────────────────────────────────
+export PATH="$PATH:$CMDLINE/bin"
+
+# ── 4. 라이선스 자동 수락 ─────────────────────────────────────
 yes | sdkmanager --licenses > /dev/null 2>&1
 ok "SDK 라이선스 수락"
 
-# ── 4. platforms;android-34 ──────────────────────────────────
-if [ ! -f "$ANDROID_SDK_HOME/platforms/$REQUIRED_PLATFORM/android.jar" ]; then
-  warn "platforms;$REQUIRED_PLATFORM 없음 — 설치 중..."
-  sdkmanager "platforms;$REQUIRED_PLATFORM" 2>&1 | tail -3
-  ok "platforms;$REQUIRED_PLATFORM 설치 완료"
+# ── 5. platforms;android-34 ──────────────────────────────────
+if [ ! -f "$SDK_DIR/platforms/android-34/android.jar" ]; then
+  warn "platforms;android-34 없음 — 설치 중..."
+  sdkmanager "platforms;android-34" 2>&1 | tail -3
+  ok "platforms;android-34 설치 완료"
 else
-  ok "platforms;$REQUIRED_PLATFORM: 설치됨"
+  ok "platforms;android-34: 설치됨"
 fi
 
-# ── 5. build-tools;34.0.0 ────────────────────────────────────
-if [ ! -f "$ANDROID_SDK_HOME/build-tools/$REQUIRED_BUILD_TOOLS/aapt2" ]; then
-  warn "build-tools;$REQUIRED_BUILD_TOOLS 없음 — 설치 중..."
-  sdkmanager "build-tools;$REQUIRED_BUILD_TOOLS" 2>&1 | tail -3
-  ok "build-tools;$REQUIRED_BUILD_TOOLS 설치 완료"
+# ── 6. build-tools;34.0.0 ────────────────────────────────────
+if [ ! -f "$SDK_DIR/build-tools/34.0.0/aapt2" ]; then
+  warn "build-tools;34.0.0 없음 — 설치 중..."
+  sdkmanager "build-tools;34.0.0" 2>&1 | tail -3
+  ok "build-tools;34.0.0 설치 완료"
 else
-  ok "build-tools;$REQUIRED_BUILD_TOOLS: 설치됨"
+  ok "build-tools;34.0.0: 설치됨"
 fi
 
-# ── 6. 환경변수 설정 ─────────────────────────────────────────
-export ANDROID_HOME="$ANDROID_SDK_HOME"
-export PATH="$PATH:$ANDROID_HOME/platform-tools"
+# ── 7. 환경변수 설정 ─────────────────────────────────────────
+export ANDROID_HOME="$SDK_DIR"
+export ANDROID_SDK_ROOT="$SDK_DIR"
 
 echo ""
-echo "=== 환경변수 ==="
-echo "  ANDROID_HOME=$ANDROID_HOME"
-echo "  JAVA_HOME=$JAVA_HOME"
+echo "=== 환경 준비 완료 ==="
+echo "  ANDROID_HOME = $ANDROID_HOME"
+echo "  JAVA_HOME    = $JAVA_HOME"
+echo "  Gradle       = $(which gradle)"
 echo ""
-# ── 7. Gradle 8.6 바이너리 ────────────────────────────────────
-GRADLE_HOME="$HOME/gradle-8.6"
-if [ ! -f "$GRADLE_HOME/bin/gradle" ]; then
-  warn "Gradle 8.6 없음 — ~/gradle-8.6에 설치 중..."
-  GRADLE_ZIP="/tmp/gradle-8.6-bin.zip"
-  curl -fsSL "https://services.gradle.org/distributions/gradle-8.6-bin.zip" -o "$GRADLE_ZIP"
-  mkdir -p "$HOME"
-  unzip -q "$GRADLE_ZIP" -d "$HOME"
-  rm -f "$GRADLE_ZIP"
-  ok "Gradle 8.6 설치 완료: $GRADLE_HOME/bin/gradle"
-else
-  ok "Gradle 8.6: $GRADLE_HOME/bin/gradle"
-fi
-export PATH="$PATH:$GRADLE_HOME/bin"
-
+echo "빌드 명령:"
+echo "  bash artifacts/rcs-sender/build-apk.sh"
 echo ""
-echo "=== 환경변수 (추가됨) ==="
-echo "  GRADLE_HOME=$GRADLE_HOME"
-echo ""
-echo "=== 빌드 명령 ==="
+echo "또는 직접:"
 echo "  cd artifacts/rcs-sender"
-echo "  export ANDROID_HOME=$ANDROID_HOME"
-echo "  export JAVA_HOME=$JAVA_HOME"
-echo "  gradle assembleDebug --no-parallel"
-echo "  # (APK → app/build/outputs/apk/debug/app-debug.apk)"
-echo ""
-echo "gradle.properties 설정: -Xmx2g (Kotlin 컴파일에 충분한 메모리 필요)"
+echo "  ANDROID_HOME=$ANDROID_HOME gradle assembleDebug --no-parallel"

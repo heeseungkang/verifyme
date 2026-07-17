@@ -581,44 +581,74 @@ class RcsPollingService : LifecycleService() {
             }
 
             val (status, sendType) = try {
-                withTimeout(65_000L) { result.await() }
+                // 90s 타임아웃: RCS는 Samsung Messages 내부 처리 후 콜백까지 길게 걸릴 수 있음
+                withTimeout(90_000L) { result.await() }
             } catch (e: TimeoutCancellationException) {
-                Log.w(TAG, "발송 타임아웃: ${job.jobId}")
+                Log.w(TAG, "발송 타임아웃(90s): ${job.jobId}")
+                PollLogger.log("⏰ 타임아웃(90s) — 발송함 폴링으로 실제 전송 여부 확인 중: ${maskPhone(job.to)}")
                 // ── 타임아웃이어도 실제로는 전송됐을 수 있음 ──────────────────────
-                // AccessibilityService가 전송을 완료했지만 콜백이 65s를 초과하면
-                // 과거에는 무조건 'failed' → processedDotnameIds 제거 → 재시도 = 중복 발송.
-                // 타임아웃 후 발송함을 한 번 더 확인하여 실제 전송 여부를 판단.
-                val sentOnTimeout = withContext(Dispatchers.IO) {
-                    SentMessageChecker.wasSentVeryRecently(
+                // 과거: wasSentVeryRecently 1회 → ContentProvider 기록 지연이면 놓쳐서 false 반환
+                //       → failed 처리 → 재시도 = 중복 발송
+                // 개선: verifyInSentBox(retries=10, interval=3s = 최대 30초 폴링)로 교체
+                //       RCS는 비동기 기록이라 수십 초 지연이 발생할 수 있음
+                val confirmedOnTimeout = withContext(Dispatchers.IO) {
+                    SentMessageChecker.verifyInSentBox(
                         this@RcsPollingService, job.to, job.message,
-                        windowMs = 120_000L,   // 타임아웃(65s)보다 넉넉한 2분
+                        retries    = 10,
+                        intervalMs = 3_000L,   // 10회 × 3초 = 최대 30초 폴링
+                        windowMs   = 5 * 60 * 1_000L,
                     )
                 }
-                if (sentOnTimeout) {
-                    Log.i(TAG, "타임아웃 — SMS/RCS 발송함 확인됨 → submitted 처리: ${job.jobId}")
-                    PollLogger.log("⏰ 타임아웃 — 발송함 확인됨, submitted 처리: ${maskPhone(job.to)}")
-                    Pair("submitted", null)
+                if (confirmedOnTimeout) {
+                    Log.i(TAG, "타임아웃 후 발송함 확인됨 → confirmed 처리: ${job.jobId}")
+                    PollLogger.log("⏰ 타임아웃 — 발송함 확인됨, confirmed 처리: ${maskPhone(job.to)}")
+                    Pair("confirmed", null)
                 } else {
-                    PollLogger.log("⏰ 타임아웃 — 발송함 미확인, 다음 폴링 재시도: ${maskPhone(job.to)}")
+                    PollLogger.log("⏰ 타임아웃 — 발송함 미확인(30초 폴링), failed 처리: ${maskPhone(job.to)}")
                     Pair("failed", null)
                 }
             }
 
             // ── 발송 완료 확인: ContentProvider 폴링으로 실제 전송 확인 ──
-            val (finalStatus, finalSendType) = if (status == "submitted") {
-                val confirmed = withContext(Dispatchers.IO) {
-                    SentMessageChecker.verifyInSentBox(
-                        this@RcsPollingService, job.to, job.message
-                    )
+            val (finalStatus, finalSendType) = when (status) {
+                "submitted" -> {
+                    // A11y가 "submitted" 콜백 → 발송함 확인 (최대 30초 폴링)
+                    val confirmed = withContext(Dispatchers.IO) {
+                        SentMessageChecker.verifyInSentBox(
+                            this@RcsPollingService, job.to, job.message
+                        )
+                    }
+                    if (confirmed) {
+                        PollLogger.log("✔️ 발송함 확인 완료: ${maskPhone(job.to)}")
+                        Pair("confirmed", sendType)
+                    } else {
+                        Pair("submitted", sendType)
+                    }
                 }
-                if (confirmed) {
-                    PollLogger.log("✔️ 발송함 확인 완료: ${maskPhone(job.to)}")
-                    Pair("confirmed", sendType)
-                } else {
-                    Pair("submitted", sendType)
+                "failed" -> {
+                    // ── A11y가 "failed" 콜백이어도 발송됐을 수 있음 ──────────────
+                    // A11y는 UI 판단 기준 — 전송 완료 UI를 놓쳤거나 다이얼로그 감지 실패로
+                    // "failed"를 반환해도 실제 메시지는 이미 전송되었을 수 있다.
+                    // 즉시 failed 처리 대신 발송함을 최대 10초 폴링하여 최종 판단.
+                    Log.w(TAG, "A11y 실패 콜백 — 발송함 재확인 중: ${job.jobId}")
+                    PollLogger.log("⚠️ A11y 실패 콜백 — 발송함 폴링으로 재확인: ${maskPhone(job.to)}")
+                    val sentDespiteFail = withContext(Dispatchers.IO) {
+                        SentMessageChecker.verifyInSentBox(
+                            this@RcsPollingService, job.to, job.message,
+                            retries    = 5,
+                            intervalMs = 2_000L,   // 5회 × 2초 = 최대 10초
+                            windowMs   = 5 * 60 * 1_000L,
+                        )
+                    }
+                    if (sentDespiteFail) {
+                        Log.i(TAG, "A11y 실패 콜백이지만 발송함 확인됨 → confirmed: ${job.jobId}")
+                        PollLogger.log("✔️ A11y 실패 콜백이지만 발송함 확인됨 → confirmed: ${maskPhone(job.to)}")
+                        Pair("confirmed", sendType)
+                    } else {
+                        Pair("failed", sendType)
+                    }
                 }
-            } else {
-                Pair(status, sendType)
+                else -> Pair(status, sendType)
             }
 
             finishJob(job, finalStatus, finalSendType,

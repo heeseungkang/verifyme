@@ -12,12 +12,15 @@ import kotlinx.coroutines.delay
  *
  * READ_SMS 권한 없거나 쿼리 실패 시 false 반환 → 발송 허용 (안전 방향).
  *
- * 검색 대상 ContentProvider:
- *   - content://sms/sent        표준 SMS 발송함 (Samsung Messages RCS도 여기 기록됨)
- *   - content://mms-sms/        SMS + MMS 통합 뷰 (폴백)
+ * 검색 대상 ContentProvider (순서대로 시도, 하나라도 발견되면 즉시 반환):
+ *   - content://sms/sent    표준 SMS 발송함 (Samsung Messages RCS도 여기 기록됨)
+ *   - content://mms/sent    MMS 발송함 폴백
+ *   - content://mms-sms/    SMS + MMS 통합 뷰 폴백
  *
  * Samsung Messages는 RCS(Chat+) 메시지를 표준 content://sms/ DB에 함께 저장하므로
  * content://sms/sent 쿼리로 SMS·RCS 모두 검출 가능합니다.
+ * 단, RCS 메시지는 ContentProvider 기록이 발송 완료 후 수 초~수십 초 지연될 수 있으므로
+ * verifyInSentBox는 충분히 긴 폴링(최대 30초)을 수행합니다.
  */
 object SentMessageChecker {
 
@@ -31,12 +34,21 @@ object SentMessageChecker {
 
     /**
      * 검색할 ContentProvider URI 목록.
-     * SMS 발송함을 먼저 확인하고, 없으면 SMS+MMS 통합 뷰를 폴백으로 확인.
+     * 순서대로 시도하며 하나라도 발견되면 즉시 종료.
+     * MMS/sent를 두 번째로 추가 — RCS가 MMS 슬롯에 기록되는 기기 대응.
      */
     private val SENT_URIS = listOf(
         "content://sms/sent",   // 표준 SMS 발송함 (Samsung RCS 포함)
-        "content://mms-sms/",   // SMS+MMS 통합 뷰 (폴백)
+        "content://mms/sent",   // MMS 발송함 폴백 (일부 기기/버전)
+        "content://mms-sms/",   // SMS+MMS 통합 뷰 (최후 폴백)
     )
+
+    /**
+     * 긴 메시지 퍼지 매칭용 접두사 길이.
+     * ContentProvider는 긴 메시지를 잘라서 저장할 수 있으므로
+     * 앞부분 PREFIX_LEN 글자가 일치하면 같은 메시지로 간주.
+     */
+    private const val PREFIX_LEN = 30
 
     // ─────────────────────────────────────────────────────────────────────────
     // ① 중복 방지 — 발송 전 호출
@@ -51,7 +63,7 @@ object SentMessageChecker {
         val tail    = normalizePhone(phone).takeLast(9)
         val trimmed = normalizeBody(message)
         val found = querySentBoxMultiUri(ctx, since, 500) { addr, body ->
-            addr.endsWith(tail) && body == trimmed
+            bodyMatches(body, trimmed) && addr.endsWith(tail)
         }
         if (found) Log.i(TAG, "wasSentRecently: 중복 감지 → 발송 건너뜀 (tail=$tail)")
         return found
@@ -67,7 +79,7 @@ object SentMessageChecker {
         val tail     = normalizePhone(phone).takeLast(9)
         val trimmed  = normalizeBody(message)
         val found = querySentBoxMultiUri(ctx, midnight, 500) { addr, body ->
-            addr.endsWith(tail) && body == trimmed
+            bodyMatches(body, trimmed) && addr.endsWith(tail)
         }
         if (found) Log.i(TAG, "wasSentToday: 오늘 중복 감지 → 발송 건너뜀 (tail=$tail)")
         return found
@@ -93,7 +105,7 @@ object SentMessageChecker {
         val tail    = normalizePhone(phone).takeLast(9)
         val trimmed = normalizeBody(message)
         val found = querySentBoxMultiUri(ctx, since, 200) { addr, body ->
-            addr.endsWith(tail) && body == trimmed
+            bodyMatches(body, trimmed) && addr.endsWith(tail)
         }
         if (found) Log.i(TAG, "wasSentVeryRecently: ${windowMs / 1000}s 이내 중복 감지 (tail=$tail)")
         return found
@@ -114,31 +126,38 @@ object SentMessageChecker {
 
     /**
      * 전송 직후 SMS/RCS 발송함을 폴링하여 해당 메시지가 나타나면 true.
-     * RCS 메시지는 발송함에 늦게 기록될 수 있어 최대 retries 번 재시도.
+     *
+     * RCS(Chat+) 메시지는 Samsung Messages 내부 DB → ContentProvider 동기화에
+     * 수 초~수십 초가 걸릴 수 있다. 기본 15회×2초 = 최대 30초 대기.
+     *
+     * A11y 콜백 "submitted" 이후뿐 아니라 "failed" 콜백, 타임아웃 시에도 호출하여
+     * 실제 전송 여부를 최종 판단한다.
+     *
      * 코루틴 컨텍스트에서 호출해야 한다 (delay 사용).
      */
     suspend fun verifyInSentBox(
         ctx: Context,
         phone: String,
         message: String,
-        retries: Int = 3,
-        intervalMs: Long = 800L,
+        retries: Int    = 15,
+        intervalMs: Long = 2_000L,
+        windowMs: Long   = 5 * 60 * 1_000L,   // 검색 윈도우: 5분 (기존 2분에서 확대)
     ): Boolean {
-        val since   = System.currentTimeMillis() - 120_000L  // 발송 전 2분 이내
+        val since   = System.currentTimeMillis() - windowMs
         val tail    = normalizePhone(phone).takeLast(9)
         val trimmed = normalizeBody(message)
 
         repeat(retries) { attempt ->
             if (attempt > 0) delay(intervalMs)
             val found = querySentBoxMultiUri(ctx, since, 100) { addr, body ->
-                addr.endsWith(tail) && body == trimmed
+                bodyMatches(body, trimmed) && addr.endsWith(tail)
             }
             if (found) {
-                Log.i(TAG, "verifyInSentBox: ✅ 발송함 확인 (attempt=${attempt + 1})")
+                Log.i(TAG, "verifyInSentBox: ✅ 발송함 확인 (attempt=${attempt + 1}/${retries})")
                 return true
             }
         }
-        Log.w(TAG, "verifyInSentBox: ${retries}회 미확인 — submitted 처리")
+        Log.w(TAG, "verifyInSentBox: ${retries}회×${intervalMs}ms 미확인 — 미전송으로 판단")
         return false
     }
 
@@ -196,7 +215,7 @@ object SentMessageChecker {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // 정규화 헬퍼
+    // 정규화 / 매칭 헬퍼
     // ─────────────────────────────────────────────────────────────────────────
 
     fun normalizePhone(phone: String): String {
@@ -207,4 +226,21 @@ object SentMessageChecker {
     /** 메시지 본문 정규화: 앞뒤 공백 제거 + 연속 공백을 단일 공백으로 축약 */
     fun normalizeBody(text: String): String =
         text.trim().replace(Regex("\\s+"), " ")
+
+    /**
+     * 본문 매칭: 완전 일치 또는 퍼지 매칭.
+     *
+     * ContentProvider는 긴 메시지를 잘라 저장할 수 있고,
+     * RCS는 전송 방식에 따라 본문 앞부분만 기록하기도 한다.
+     *
+     * - 완전 일치: stored == expected
+     * - 퍼지 매칭: 둘 중 하나가 PREFIX_LEN 이상이고, expected 앞 PREFIX_LEN 자로
+     *   stored를 시작하거나(잘림 감지), stored 앞 PREFIX_LEN 자로 expected를 시작할 때(역방향)
+     */
+    private fun bodyMatches(stored: String, expected: String): Boolean {
+        if (stored == expected) return true
+        if (stored.length < PREFIX_LEN || expected.length < PREFIX_LEN) return false
+        val prefix = expected.take(PREFIX_LEN)
+        return stored.startsWith(prefix) || expected.startsWith(stored.take(PREFIX_LEN))
+    }
 }

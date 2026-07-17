@@ -1,5 +1,6 @@
 {pkgs}: {
   deps = [
+    pkgs.gradle
     pkgs.x11vnc
     pkgs.curl
     pkgs.unzip

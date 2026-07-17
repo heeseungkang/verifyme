@@ -47,3 +47,6 @@ Thumbs.db
 # Replit
 .cache/
 .local/
+
+# Android build tools (워크스페이스 내부 보관, git 제외)
+artifacts/rcs-sender/.android-sdk/
