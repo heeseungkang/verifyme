@@ -39,8 +39,14 @@ interface SendJobDao {
         SELECT COUNT(*) FROM send_jobs
         WHERE recipient = :recipient
           AND message   = :message
-          AND localStatus IN ('sending', 'submitted', 'confirmed', 'sent')
+          AND localStatus IN ('queued', 'sending', 'submitted', 'confirmed', 'sent', 'failed')
           AND createdAt >= :since
     """)
     suspend fun countRecentSent(recipient: String, message: String, since: java.util.Date): Int
+
+    /** 오늘 자정 이후 생성된 모든 레코드 반환 — 서비스 재시작 시 중복 방지 캐시 재구성용 */
+    @Query("SELECT recipient, message FROM send_jobs WHERE createdAt >= :since")
+    suspend fun getTodayRecipientMessages(since: java.util.Date): List<RecipientMessage>
 }
+
+data class RecipientMessage(val recipient: String, val message: String)
