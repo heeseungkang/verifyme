@@ -129,20 +129,45 @@ class RcsPollingService : LifecycleService() {
             return
         }
 
-        // 하루가 지난 이력 삭제 + 24h 이내 성공 발송 이력 → processedDotnameIds 복원
-        // (재시작 후 dotname 서버가 같은 job을 반환해도 재발송 방지)
+        // 재시작 시 DB 정리 + 캐시 복원 + 미처리 대기 건 채널 재주입
         lifecycleScope.launch(Dispatchers.IO) {
             val since24h = Date(System.currentTimeMillis() - 24 * 60 * 60 * 1000L)
             val deleted = db.sendJobDao().deleteOlderThan(since24h)
             if (deleted > 0) Log.i(TAG, "오래된 이력 $deleted 건 삭제 (24h 초과)")
 
+            // 서비스 강제 종료로 'sending' 상태에 멈춘 건 → 'queued'로 복구 후 재시도
+            val resetCount = db.sendJobDao().resetSendingToQueued()
+            if (resetCount > 0) {
+                Log.i(TAG, "중단된 sending 건 $resetCount 건 → queued 복구")
+                PollLogger.log("🔄 재시작 — 중단된 발송 $resetCount 건 큐 복구")
+            }
+
+            // 24h 이내 성공 발송 이력 → processedDotnameIds 복원 (재발송 방지)
             val sentJobs = db.sendJobDao().getSuccessfullySentSince(since24h)
             if (sentJobs.isNotEmpty()) {
-                sentJobs.forEach { j ->
-                    processedDotnameIds.add("${j.recipient}::${j.message}")
-                }
+                sentJobs.forEach { j -> processedDotnameIds.add("${j.recipient}::${j.message}") }
                 Log.i(TAG, "재시작 — 24h 발송 이력 ${sentJobs.size}건 중복방지 캐시 복원")
                 PollLogger.log("🔄 재시작 — 발송 이력 ${sentJobs.size}건 중복방지 캐시 복원")
+            }
+
+            // 미처리 'queued' 건 → processedDotnameIds 등록 + jobChannel 재주입
+            // (채널이 인메모리라 서비스가 죽으면 소실되는 것을 DB로 보완)
+            val queuedJobs = db.sendJobDao().getQueuedJobs()
+            if (queuedJobs.isNotEmpty()) {
+                queuedJobs.forEach { j ->
+                    processedDotnameIds.add("${j.recipient}::${j.message}")
+                    jobChannel.send(
+                        InternalSmsJob(
+                            jobId    = j.jobId,
+                            to       = j.recipient,
+                            message  = j.message,
+                            source   = JobSource.DOTNAME,
+                            priority = j.priority,
+                        )
+                    )
+                }
+                Log.i(TAG, "재시작 — 미처리 대기 ${queuedJobs.size}건 채널 재주입")
+                PollLogger.log("🔄 재시작 — 미처리 ${queuedJobs.size}건 큐 재주입")
             }
         }
 
@@ -307,6 +332,19 @@ class RcsPollingService : LifecycleService() {
                         dotnameJobId = j.id.ifBlank { null },
                     )
                 }
+                // ★ 채널 추가 전에 DB에 먼저 'queued'로 저장
+                // → 서비스가 강제 종료돼도 재시작 시 복원, 채널 소실 방지
+                internal.forEach { job ->
+                    db.sendJobDao().insertIfAbsent(
+                        SendJobEntity(
+                            jobId       = job.jobId,
+                            recipient   = job.to,
+                            message     = job.message,
+                            priority    = job.priority,
+                            localStatus = "queued",
+                        )
+                    )
+                }
                 internal.forEach { jobChannel.send(it) }
                 Log.i(TAG, "[dotname] ${newJobs.size}건 신규 추가 (전체 ${jobs.size}건 수신)")
                 PollLogger.log("✅ 신규 ${newJobs.size}건 발송 대기열 추가 (전체 ${jobs.size}건 중)")
@@ -442,15 +480,18 @@ class RcsPollingService : LifecycleService() {
                 return
             }
 
-            db.sendJobDao().insert(
+            // dotname 경로: 이미 'queued'로 사전 삽입돼 있음 → IGNORE 후 'sending'으로 갱신
+            // webhook 경로: DB에 없는 경우 새로 'queued' 삽입 → 바로 'sending'으로 갱신
+            db.sendJobDao().insertIfAbsent(
                 SendJobEntity(
                     jobId       = job.jobId,
                     recipient   = job.to,
                     message     = job.message,
                     priority    = job.priority,
-                    localStatus = "sending",
+                    localStatus = "queued",
                 )
             )
+            db.sendJobDao().updateStatus(job.jobId, "sending", null, null, null)
             updateNotification("발송 중: ${maskPhone(job.to)}")
             PollLogger.log("📤 발송 시작: ${maskPhone(job.to)} [${job.source}]")
 
@@ -538,6 +579,14 @@ class RcsPollingService : LifecycleService() {
             sentAt       = if (isSuccess) Date() else null,
         )
 
+        // ★ dotname 경로 실패 시 재시도 허용:
+        // processedDotnameIds에서 contentKey를 제거 → 다음 폴링 주기에 같은 job을
+        // 다시 수신했을 때 재주입 가능. (DB에는 'failed'로 남아 있어 이력 추적 유지)
+        if (!isSuccess && job.source == JobSource.DOTNAME) {
+            processedDotnameIds.remove("${job.to}::${job.message}")
+            Log.i(TAG, "실패 건 재시도 허용 (다음 폴링 주기): ${job.jobId}")
+        }
+
         if (job.source == JobSource.WEBHOOK && job.apiJobId != null) {
             try {
                 withContext(Dispatchers.IO) {
@@ -555,7 +604,7 @@ class RcsPollingService : LifecycleService() {
         if (isSuccess) {
             PollLogger.log("✅ 발송 완료: ${maskPhone(job.to)} → $status" + (if (sendType != null) " ($sendType)" else ""))
         } else {
-            PollLogger.log("❌ 발송 실패: ${maskPhone(job.to)} — ${errorMessage ?: status}")
+            PollLogger.log("❌ 발송 실패: ${maskPhone(job.to)} — ${errorMessage ?: status} (다음 폴링 시 재시도)")
         }
     }
 

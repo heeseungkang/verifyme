@@ -8,6 +8,10 @@ interface SendJobDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(job: SendJobEntity)
 
+    /** 동일 jobId가 이미 있으면 무시 (중복 삽입 방지) */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(job: SendJobEntity)
+
     @Update
     suspend fun update(job: SendJobEntity)
 
@@ -50,4 +54,12 @@ interface SendJobDao {
           AND createdAt >= :since
     """)
     suspend fun getSuccessfullySentSince(since: java.util.Date): List<SendJobEntity>
+
+    /** 발송 대기 중인 건 전체 (서비스 재시작 시 채널 재주입용) */
+    @Query("SELECT * FROM send_jobs WHERE localStatus = 'queued' ORDER BY createdAt ASC")
+    suspend fun getQueuedJobs(): List<SendJobEntity>
+
+    /** 서비스 강제 종료로 'sending' 상태에 멈춘 건을 'queued'로 초기화 */
+    @Query("UPDATE send_jobs SET localStatus = 'queued' WHERE localStatus = 'sending'")
+    suspend fun resetSendingToQueued(): Int
 }
