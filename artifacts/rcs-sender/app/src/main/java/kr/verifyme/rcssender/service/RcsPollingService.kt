@@ -129,7 +129,20 @@ class RcsPollingService : LifecycleService() {
             return
         }
 
-        // 재시작 시 DB 정리 + 캐시 복원 + 미처리 대기 건 채널 재주입
+        PollLogger.clear()
+
+        // 발송 루프는 채널 소비만 하므로 먼저 시작해도 안전
+        startSendLoop()
+        scheduleWatchdog(this)
+
+        // ★ DB 복원 완료 후에 폴링 루프를 시작해야 Race Condition을 막을 수 있음 ★
+        //
+        // 이전 코드: lifecycleScope.launch(IO) { 복원 } 다음 줄에서 바로 startDotnameLoop()
+        //   → 복원 코루틴이 끝나기 전에 dotname 폴링이 시작돼
+        //     processedDotnameIds가 비어 있는 상태에서 이미 'queued'인 job을
+        //     채널에 중복 주입 → 같은 문자 2~3회 발송
+        //
+        // 수정: 복원 완료 후 withContext(Main)으로 루프 시작
         lifecycleScope.launch(Dispatchers.IO) {
             val since24h = Date(System.currentTimeMillis() - 24 * 60 * 60 * 1000L)
             val deleted = db.sendJobDao().deleteOlderThan(since24h)
@@ -169,25 +182,27 @@ class RcsPollingService : LifecycleService() {
                 Log.i(TAG, "재시작 — 미처리 대기 ${queuedJobs.size}건 채널 재주입")
                 PollLogger.log("🔄 재시작 — 미처리 ${queuedJobs.size}건 큐 재주입")
             }
-        }
 
-        PollLogger.clear()
-        if (DeviceAuth.isDotnameConfigured(this)) {
-            startDotnameLoop()
-            Log.i(TAG, "dotname 폴링 활성화")
-            PollLogger.log("🚀 서비스 시작 — dotname 폴링 활성화 (60s 주기)")
+            // DB 복원 완료 → processedDotnameIds가 완전히 채워진 후 폴링 루프 시작
+            withContext(kotlinx.coroutines.Dispatchers.Main) {
+                val dotnameOk = DeviceAuth.isDotnameConfigured(this@RcsPollingService)
+                val webhookOk = DeviceAuth.isWebhookConfigured(this@RcsPollingService)
+                if (dotnameOk) {
+                    startDotnameLoop()
+                    Log.i(TAG, "dotname 폴링 활성화")
+                    PollLogger.log("🚀 서비스 시작 — dotname 폴링 활성화 (60s 주기)")
+                }
+                if (webhookOk) {
+                    startWebhookPollLoop()
+                    startWebSocket()
+                    Log.i(TAG, "webhook 클라이언트 활성화")
+                    PollLogger.log("🚀 webhook 클라이언트 활성화")
+                }
+                if (!dotnameOk && !webhookOk) {
+                    PollLogger.log("⚠️ dotname ID 미설정 — [설정]에서 입력 필요")
+                }
+            }
         }
-        if (DeviceAuth.isWebhookConfigured(this)) {
-            startWebhookPollLoop()
-            startWebSocket()
-            Log.i(TAG, "webhook 클라이언트 활성화")
-            PollLogger.log("🚀 webhook 클라이언트 활성화")
-        }
-        if (!DeviceAuth.isDotnameConfigured(this) && !DeviceAuth.isWebhookConfigured(this)) {
-            PollLogger.log("⚠️ dotname ID 미설정 — [설정]에서 입력 필요")
-        }
-        startSendLoop()
-        scheduleWatchdog(this)
 
         Log.i(TAG, "RcsPollingService started")
     }
@@ -512,6 +527,21 @@ class RcsPollingService : LifecycleService() {
             val screenWasOff = wakeScreen()
             if (screenWasOff) delay(400L)
 
+            // ── 발송 직전 최종 중복 확인 (방어선 3) ──────────────────────────────
+            // Race condition·타임아웃 재시도로 실제 전송됐지만 DB 상태가 늦게 갱신된 경우,
+            // 또는 같은 세션 내 중복 job이 채널에 남은 경우를 최종 차단.
+            // content://sms/sent + content://mms-sms/ (SMS·RCS 모두) 최근 10분 검색.
+            val preSendDup = withContext(Dispatchers.IO) {
+                SentMessageChecker.wasSentVeryRecently(this@RcsPollingService, job.to, job.message)
+            }
+            if (preSendDup) {
+                Log.i(TAG, "발송 직전 중복 감지(10분 발송함): ${job.jobId}")
+                PollLogger.log("⏭️ 발송 직전 중복 차단 (SMS/RCS 발송함 10분): ${maskPhone(job.to)}")
+                finishJob(job, "confirmed", null, null)
+                WakeScreenActivity.finishWake()
+                return
+            }
+
             // 콜백을 suspend로 브릿지
             val result = CompletableDeferred<Pair<String, String?>>()
 
@@ -536,7 +566,24 @@ class RcsPollingService : LifecycleService() {
                 withTimeout(65_000L) { result.await() }
             } catch (e: TimeoutCancellationException) {
                 Log.w(TAG, "발송 타임아웃: ${job.jobId}")
-                Pair("failed", null)
+                // ── 타임아웃이어도 실제로는 전송됐을 수 있음 ──────────────────────
+                // AccessibilityService가 전송을 완료했지만 콜백이 65s를 초과하면
+                // 과거에는 무조건 'failed' → processedDotnameIds 제거 → 재시도 = 중복 발송.
+                // 타임아웃 후 발송함을 한 번 더 확인하여 실제 전송 여부를 판단.
+                val sentOnTimeout = withContext(Dispatchers.IO) {
+                    SentMessageChecker.wasSentVeryRecently(
+                        this@RcsPollingService, job.to, job.message,
+                        windowMs = 120_000L,   // 타임아웃(65s)보다 넉넉한 2분
+                    )
+                }
+                if (sentOnTimeout) {
+                    Log.i(TAG, "타임아웃 — SMS/RCS 발송함 확인됨 → submitted 처리: ${job.jobId}")
+                    PollLogger.log("⏰ 타임아웃 — 발송함 확인됨, submitted 처리: ${maskPhone(job.to)}")
+                    Pair("submitted", null)
+                } else {
+                    PollLogger.log("⏰ 타임아웃 — 발송함 미확인, 다음 폴링 재시도: ${maskPhone(job.to)}")
+                    Pair("failed", null)
+                }
             }
 
             // ── 발송 완료 확인: ContentProvider 폴링으로 실제 전송 확인 ──
