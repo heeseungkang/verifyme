@@ -15,10 +15,23 @@ interface SendJobDao {
     @Update
     suspend fun update(job: SendJobEntity)
 
-    @Query("SELECT * FROM send_jobs ORDER BY createdAt DESC LIMIT 300")
+    /** 실패 건 최상단 → 나머지 최신순 */
+    @Query("""
+        SELECT * FROM send_jobs
+        ORDER BY
+          CASE WHEN localStatus = 'failed' THEN 0 ELSE 1 END ASC,
+          createdAt DESC
+        LIMIT 300
+    """)
     fun observeAll(): Flow<List<SendJobEntity>>
 
-    @Query("SELECT * FROM send_jobs ORDER BY createdAt DESC LIMIT 300")
+    @Query("""
+        SELECT * FROM send_jobs
+        ORDER BY
+          CASE WHEN localStatus = 'failed' THEN 0 ELSE 1 END ASC,
+          createdAt DESC
+        LIMIT 300
+    """)
     suspend fun getAll(): List<SendJobEntity>
 
     @Query("SELECT * FROM send_jobs WHERE jobId = :jobId LIMIT 1")

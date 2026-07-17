@@ -370,7 +370,13 @@ public final class SendJobDao_Impl implements SendJobDao {
 
   @Override
   public Flow<List<SendJobEntity>> observeAll() {
-    final String _sql = "SELECT * FROM send_jobs ORDER BY createdAt DESC LIMIT 300";
+    final String _sql = "\n"
+            + "        SELECT * FROM send_jobs\n"
+            + "        ORDER BY\n"
+            + "          CASE WHEN localStatus = 'failed' THEN 0 ELSE 1 END ASC,\n"
+            + "          createdAt DESC\n"
+            + "        LIMIT 300\n"
+            + "    ";
     final RoomSQLiteQuery _statement = RoomSQLiteQuery.acquire(_sql, 0);
     return CoroutinesRoom.createFlow(__db, false, new String[] {"send_jobs"}, new Callable<List<SendJobEntity>>() {
       @Override
@@ -458,7 +464,13 @@ public final class SendJobDao_Impl implements SendJobDao {
 
   @Override
   public Object getAll(final Continuation<? super List<SendJobEntity>> $completion) {
-    final String _sql = "SELECT * FROM send_jobs ORDER BY createdAt DESC LIMIT 300";
+    final String _sql = "\n"
+            + "        SELECT * FROM send_jobs\n"
+            + "        ORDER BY\n"
+            + "          CASE WHEN localStatus = 'failed' THEN 0 ELSE 1 END ASC,\n"
+            + "          createdAt DESC\n"
+            + "        LIMIT 300\n"
+            + "    ";
     final RoomSQLiteQuery _statement = RoomSQLiteQuery.acquire(_sql, 0);
     final CancellationSignal _cancellationSignal = DBUtil.createCancellationSignal();
     return CoroutinesRoom.execute(__db, false, _cancellationSignal, new Callable<List<SendJobEntity>>() {
