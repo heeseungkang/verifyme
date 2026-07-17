@@ -36,6 +36,30 @@ object SentMessageChecker {
         return found
     }
 
+    /**
+     * 오늘(자정 이후) 동일 수신번호 + 동일 내용이 발송함에 있으면 true.
+     * 캘린더 날짜 기준이므로 자정 직후에도 어제 발송분을 허용.
+     */
+    fun wasSentToday(ctx: Context, phone: String, message: String): Boolean {
+        val midnight = todayMidnightMs()
+        val tail     = normalizePhone(phone).takeLast(9)
+        val trimmed  = message.trim()
+        val found = querySentBox(ctx, midnight, 500) { addr, body ->
+            addr.endsWith(tail) && body == trimmed
+        }
+        if (found) Log.i(TAG, "wasSentToday: 오늘 중복 감지 → 발송 건너뜀 (tail=$tail)")
+        return found
+    }
+
+    /** 오늘 자정(00:00:00.000)의 Unix 밀리초 */
+    fun todayMidnightMs(): Long =
+        java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
     // ─────────────────────────────────────────────────────────────────────────
     // ② 발송 확인 폴링 — 발송 직후 호출 (suspend)
     // ─────────────────────────────────────────────────────────────────────────

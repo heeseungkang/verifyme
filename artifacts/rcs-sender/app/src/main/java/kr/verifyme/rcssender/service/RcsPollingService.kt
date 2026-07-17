@@ -23,6 +23,7 @@ import kr.verifyme.rcssender.network.*
 import kr.verifyme.rcssender.util.DeviceAuth
 import kr.verifyme.rcssender.util.PollLogger
 import kr.verifyme.rcssender.util.SentMessageChecker
+import java.util.Calendar
 import java.util.Collections
 import java.util.Date
 import java.util.UUID
@@ -273,17 +274,16 @@ class RcsPollingService : LifecycleService() {
 
             // published=="0"(미발송)이고 이미 처리하지 않은 건만 처리
             // 키: id가 있으면 id, 없으면 "to::text" (blank ID 무한 재처리 방지)
+            // ★ filter 안에서 add() — 같은 응답에 동일 키가 두 번 나와도 두 번째는 false로 제거됨
             val newJobs = jobs.filter { j ->
                 j.published == "0" && run {
                     val key = if (j.id.isNotBlank()) j.id else "${j.to}::${j.text}"
-                    key !in processedDotnameIds
+                    processedDotnameIds.add(key)  // true=새항목, false=이미처리
                 }
             }
 
             if (newJobs.isNotEmpty()) {
                 val internal = newJobs.map { j ->
-                    val key = if (j.id.isNotBlank()) j.id else "${j.to}::${j.text}"
-                    processedDotnameIds.add(key)
                     InternalSmsJob(
                         jobId        = UUID.randomUUID().toString(),
                         to           = j.to,
@@ -394,12 +394,13 @@ class RcsPollingService : LifecycleService() {
     private suspend fun dispatchJobSuspend(job: InternalSmsJob) {
         acquireWakeLock(WAKELOCK_SEND_MS)
         try {
-            // ── 중복 방지 ①: 로컬 DB (24h 이내 동일 번호+내용 처리 중 or 완료 이력) ──
-            val dbCutoff = Date(System.currentTimeMillis() - SentMessageChecker.WINDOW_MS)
-            val dbDup = db.sendJobDao().countRecentSent(job.to, job.message, dbCutoff) > 0
+            // ── 중복 방지 ①: 로컬 DB (오늘 자정 이후 동일 번호+내용 처리 중 or 완료 이력) ──
+            // Calendar 기준 "오늘" — 자정 넘어도 어제 발송분은 허용
+            val todayMidnight = Date(SentMessageChecker.todayMidnightMs())
+            val dbDup = db.sendJobDao().countRecentSent(job.to, job.message, todayMidnight) > 0
             if (dbDup) {
-                PollLogger.log("⏭️ 중복 건너뜀 (로컬DB): ${maskPhone(job.to)}")
-                Log.i(TAG, "중복 발송 차단 (로컬DB): ${job.jobId}")
+                PollLogger.log("⏭️ 오늘 중복 건너뜀 (로컬DB): ${maskPhone(job.to)}")
+                Log.i(TAG, "오늘 중복 발송 차단 (로컬DB): ${job.jobId}")
                 // 서버에 결과 보고만 (DB INSERT 없이 skip — INSERT 없는 상태에서 finishJob 호출 금지)
                 if (job.source == JobSource.WEBHOOK && job.apiJobId != null) {
                     runCatching { withContext(Dispatchers.IO) {
@@ -410,13 +411,13 @@ class RcsPollingService : LifecycleService() {
                 return
             }
 
-            // ── 중복 방지 ②: SMS 발송함 ContentProvider (24h 이내 동일 내용) ──
+            // ── 중복 방지 ②: SMS 발송함 ContentProvider (오늘 자정 이후 동일 내용) ──
             val smsDup = withContext(Dispatchers.IO) {
-                SentMessageChecker.wasSentRecently(this@RcsPollingService, job.to, job.message)
+                SentMessageChecker.wasSentToday(this@RcsPollingService, job.to, job.message)
             }
             if (smsDup) {
-                PollLogger.log("⏭️ 중복 건너뜀 (발송함): ${maskPhone(job.to)}")
-                Log.i(TAG, "중복 발송 차단 (발송함): ${job.jobId}")
+                PollLogger.log("⏭️ 오늘 중복 건너뜀 (발송함): ${maskPhone(job.to)}")
+                Log.i(TAG, "오늘 중복 발송 차단 (발송함): ${job.jobId}")
                 if (job.source == JobSource.WEBHOOK && job.apiJobId != null) {
                     runCatching { withContext(Dispatchers.IO) {
                         apiClient.reportResult(job.apiJobId, "confirmed", null, null)
