@@ -43,4 +43,11 @@ interface SendJobDao {
           AND createdAt >= :since
     """)
     suspend fun countRecentSent(recipient: String, message: String, since: java.util.Date): Int
+
+    @Query("""
+        SELECT * FROM send_jobs
+        WHERE localStatus IN ('submitted', 'confirmed', 'sent')
+          AND createdAt >= :since
+    """)
+    suspend fun getSuccessfullySentSince(since: java.util.Date): List<SendJobEntity>
 }

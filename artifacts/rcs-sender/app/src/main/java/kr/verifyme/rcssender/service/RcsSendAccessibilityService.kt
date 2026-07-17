@@ -261,6 +261,8 @@ class RcsSendAccessibilityService : AccessibilityService() {
                     toast("🪟 2단계: 작성 화면 감지")
                     // Phase-1: sms_body로 이미 채워진 경우 바로 클릭 시도
                     handler.postDelayed({
+                        // scheduleClickSend가 이미 발송 완료했으면 중단 (2중 발송 방지)
+                        if (state != State.COMPOSING) return@postDelayed
                         if (!phase1Tried) {
                             phase1Tried = true
                             val root = rootInActiveWindow

@@ -129,11 +129,21 @@ class RcsPollingService : LifecycleService() {
             return
         }
 
-        // 하루가 지난 이력 자동 삭제 (서비스 기동 시 1회)
+        // 하루가 지난 이력 삭제 + 24h 이내 성공 발송 이력 → processedDotnameIds 복원
+        // (재시작 후 dotname 서버가 같은 job을 반환해도 재발송 방지)
         lifecycleScope.launch(Dispatchers.IO) {
-            val cutoff = Date(System.currentTimeMillis() - 24 * 60 * 60 * 1000L)
-            val deleted = db.sendJobDao().deleteOlderThan(cutoff)
+            val since24h = Date(System.currentTimeMillis() - 24 * 60 * 60 * 1000L)
+            val deleted = db.sendJobDao().deleteOlderThan(since24h)
             if (deleted > 0) Log.i(TAG, "오래된 이력 $deleted 건 삭제 (24h 초과)")
+
+            val sentJobs = db.sendJobDao().getSuccessfullySentSince(since24h)
+            if (sentJobs.isNotEmpty()) {
+                sentJobs.forEach { j ->
+                    processedDotnameIds.add("${j.recipient}::${j.message}")
+                }
+                Log.i(TAG, "재시작 — 24h 발송 이력 ${sentJobs.size}건 중복방지 캐시 복원")
+                PollLogger.log("🔄 재시작 — 발송 이력 ${sentJobs.size}건 중복방지 캐시 복원")
+            }
         }
 
         PollLogger.clear()
@@ -273,12 +283,17 @@ class RcsPollingService : LifecycleService() {
             val jobs = dotnamePollClient.fetchPendingJobs()
 
             // published=="0"(미발송)이고 이미 처리하지 않은 건만 처리
-            // 키: id가 있으면 id, 없으면 "to::text" (blank ID 무한 재처리 방지)
+            // ① contentKey("to::text") — DB 프리로드(재시작 후 복원)와 동일 키 → 재발송 차단
+            // ② idKey(dotname job ID) — 세션 내 동일 ID 재수신 빠른 차단 (보조)
             // ★ filter 안에서 add() — 같은 응답에 동일 키가 두 번 나와도 두 번째는 false로 제거됨
             val newJobs = jobs.filter { j ->
                 j.published == "0" && run {
-                    val key = if (j.id.isNotBlank()) j.id else "${j.to}::${j.text}"
-                    processedDotnameIds.add(key)  // true=새항목, false=이미처리
+                    val contentKey = "${j.to}::${j.text}"
+                    // contentKey 먼저 확인: DB 프리로드 키와 동일 → 재시작 후 재발송 차단
+                    if (!processedDotnameIds.add(contentKey)) return@run false
+                    // ID가 있으면 ID도 등록 (세션 내 동일 ID 중복 방지)
+                    if (j.id.isNotBlank()) processedDotnameIds.add(j.id)
+                    true
                 }
             }
 
