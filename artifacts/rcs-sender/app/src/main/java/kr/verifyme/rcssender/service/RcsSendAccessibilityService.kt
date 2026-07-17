@@ -16,7 +16,6 @@ import android.os.Looper
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import kr.verifyme.rcssender.WakeScreenActivity
 
@@ -53,8 +52,7 @@ class RcsSendAccessibilityService : AccessibilityService() {
         private const val COMPOSE_WAIT_MS      =  1_800L
         private const val SEND_RETRY_INTERVAL  =    500L
         private const val SEND_MAX_ATTEMPTS    =    20
-        private const val ATTEMPT_KEYBOARD_SEND =    8   // Phase-3: 키보드 "보내기" 키 시도
-        private const val ATTEMPT_KEYBOARD_DISMISS = 12  // Phase-4: 키보드 닫기 시도
+        private const val ATTEMPT_KEYBOARD_DISMISS = 10  // Phase-4: 키보드 닫기 시도
     }
 
     data class SendRequest(
@@ -236,9 +234,24 @@ class RcsSendAccessibilityService : AccessibilityService() {
     // ─────────────────────────────────────────────────────────────────
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (state == State.IDLE || pending == null) return
         val pkg = event.packageName?.toString() ?: return
         if (pkg !in ALL_PKGS) return
+
+        // 상태 무관: "메시지 전송 안 됨" 다이얼로그 자동 닫기
+        // 이전에 실패한 메시지의 컨텍스트 메뉴가 자동화 도중 튀어나올 때 즉시 해제
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            val root = rootInActiveWindow
+            if (root != null && hasSendFailureDialog(root)) {
+                root.recycle()
+                Log.i(TAG, "전송 실패 다이얼로그 감지 → BACK으로 닫기")
+                performGlobalAction(GLOBAL_ACTION_BACK)
+                return
+            }
+            root?.recycle()
+        }
+
+        if (state == State.IDLE || pending == null) return
         lastPkg = pkg
 
         when (state) {
@@ -246,8 +259,6 @@ class RcsSendAccessibilityService : AccessibilityService() {
                 if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                     state = State.COMPOSING
                     toast("🪟 2단계: 작성 화면 감지")
-                    // 우리 키보드가 아니면 자동 전환 시도 (비동기, 흐름 차단 안 함)
-                    handler.postDelayed({ tryAutoSwitchKeyboard() }, 400L)
                     // Phase-1: sms_body로 이미 채워진 경우 바로 클릭 시도
                     handler.postDelayed({
                         if (!phase1Tried) {
@@ -363,9 +374,18 @@ class RcsSendAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * 커서를 끝으로 이동시켜 Samsung Messages TextWatcher를 재실행한다.
-     * sms_body로 사전 입력된 텍스트가 있을 때 전송 버튼이 비활성인 경우 해소.
+     * 모달 바텀시트가 실제로 열려 있는지 확인한다.
+     * 대화방 버블에 "메시지 전송 안 됨" 텍스트가 있을 수 있으므로,
+     * 바텀시트 전용 버튼(다시 보내기 + 삭제)까지 함께 있을 때만 true.
      */
+    private fun hasSendFailureDialog(root: AccessibilityNodeInfo): Boolean {
+        fun has(text: String) =
+            root.findAccessibilityNodeInfosByText(text)?.isNotEmpty() == true
+        // "다시 보내기"와 "삭제" 둘 다 있어야 실제 모달
+        return has("다시 보내기") && has("삭제") ||
+               has("Resend") && has("Delete")
+    }
+
     private fun forceCursorToEnd(field: AccessibilityNodeInfo, length: Int) {
         val len = if (length >= 0) length else (field.text?.length ?: 0)
         val sel = Bundle().apply {
@@ -386,29 +406,6 @@ class RcsSendAccessibilityService : AccessibilityService() {
             toast("❌ 전송 버튼 탐색 실패 (${SEND_MAX_ATTEMPTS}회)")
             finalize("failed", null, "전송 버튼 탐색 실패 (pkg=$lastPkg)")
             return
-        }
-
-        // Phase-3: 소프트 키보드 "보내기" 키 시도
-        // ★ RCS 키보드가 활성일 때만 실행
-        //   Samsung 키보드 Enter 클릭 → RCS 모드에서 줄바꿈(임시저장) 버그 방지
-        if (attempt == ATTEMPT_KEYBOARD_SEND) {
-            if (!isOurKeyboardActive()) {
-                Log.d(TAG, "Phase-3: 삼성 키보드 감지 → 키보드 재전환 시도")
-                toast("⌨️ Phase-3: 삼성 키보드 감지 — RCS 키보드로 재전환 시도")
-                // 키보드 전환 재시도 후 1.5s 뒤 다시 확인
-                tryAutoSwitchKeyboard()
-                handler.postDelayed({ scheduleClickSend(attempt + 1) }, 1_500L)
-                return
-            }
-            toast("⌨️ Phase-3: RCS 키보드 '보내기' 키 시도")
-            if (trySendViaKeyboard()) {
-                state = State.SENT
-                val fr = rootInActiveWindow
-                val st = if (fr != null) detectSendType(fr, lastPkg ?: "").also { fr.recycle() } else "sms"
-                handler.postDelayed({ finalize("submitted", st, null) }, 1_500L)
-                return
-            }
-            Log.d(TAG, "Keyboard send key not found, continuing retry")
         }
 
         // Phase-4: 키보드 닫기 (키보드가 실제로 열려 있을 때만)
@@ -505,156 +502,6 @@ class RcsSendAccessibilityService : AccessibilityService() {
                 handler.postDelayed({ scheduleClickSend(attempt + 1) }, SEND_RETRY_INTERVAL)
             }
         }
-    }
-
-    // ─────────────────────────────────────────────────────────────────
-    // IME 확인 / 자동 전환
-    // ─────────────────────────────────────────────────────────────────
-
-    /** true = 현재 활성 소프트 키보드가 우리 앱 패키지 */
-    private fun isOurKeyboardActive(): Boolean {
-        val wins = windows ?: return false
-        val kbWin = wins.find { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } ?: return false
-        val kbRoot = kbWin.root ?: return false
-        val kbPkg  = kbRoot.packageName?.toString() ?: ""
-        kbRoot.recycle()
-        return kbPkg == packageName
-    }
-
-    /**
-     * 현재 활성 IME가 우리 키보드가 아니면 자동 전환을 시도한다.
-     * ① 접근성 창에서 IME 전환 버튼 탐색 → 클릭
-     * ② 실패 시 InputMethodManager.showInputMethodPicker() 폴백
-     * ③ 2초 후에도 미전환이면 ①을 한 번 더 재시도
-     * 성공 여부와 무관하게 호출 즉시 반환(비동기). 자동화 흐름은 계속 진행.
-     */
-    private fun tryAutoSwitchKeyboard() {
-        if (isOurKeyboardActive()) {
-            Log.d(TAG, "tryAutoSwitchKeyboard: already active")
-            return
-        }
-        Log.i(TAG, "tryAutoSwitchKeyboard: 시작")
-        toast("⌨️ RCS 키보드로 자동 전환 시도 중...")
-
-        if (tryClickImeSwitcherButton()) return
-
-        // 폴백: InputMethodManager.showInputMethodPicker()
-        Log.w(TAG, "tryAutoSwitchKeyboard: IME 전환 버튼 없음 → showInputMethodPicker 폴백")
-        try {
-            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-            @Suppress("DEPRECATION")
-            imm.showInputMethodPicker()
-            toast("⌨️ 키보드 선택 창 — 'RCS 발송기' 키보드를 선택하세요")
-            handler.postDelayed({ clickOurKeyboardInPicker() }, 1_200L)
-        } catch (e: Exception) {
-            Log.w(TAG, "showInputMethodPicker 실패: ${e.message}")
-            toast("⚠️ 키보드 자동 전환 실패 — RCS 발송기 키보드를 직접 선택하세요")
-        }
-
-        // 2초 후에도 우리 키보드가 아니면 재시도
-        handler.postDelayed({
-            if (!isOurKeyboardActive()) {
-                Log.i(TAG, "tryAutoSwitchKeyboard: 2s 후 재시도")
-                tryClickImeSwitcherButton()
-            }
-        }, 2_000L)
-    }
-
-    /**
-     * 모든 접근성 창에서 IME 전환 버튼을 찾아 클릭한다.
-     * 성공 시 true (피커 클릭 스케줄 포함).
-     */
-    private fun tryClickImeSwitcherButton(): Boolean {
-        val allWins = windows ?: return false
-        val switcherKeywords = listOf(
-            "키보드 전환", "입력 방법 변경", "입력 방법 전환",
-            "Change keyboard", "Switch input", "Switch keyboard",
-            "Change input", "change input method",
-        )
-        for (win in allWins) {
-            val root = win.root ?: continue
-            val btn = findByContentDescContains(root, switcherKeywords)
-            if (btn != null) {
-                val ok = btn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                root.recycle()
-                Log.i(TAG, "IME switcher clicked (win type=${win.type}) ok=$ok")
-                if (ok) {
-                    handler.postDelayed({ clickOurKeyboardInPicker() }, 900L)
-                    return true
-                }
-            } else {
-                root.recycle()
-            }
-        }
-        return false
-    }
-
-    /**
-     * IME 피커(시스템 다이얼로그)에서 우리 앱 키보드를 찾아 클릭한다.
-     * rootInActiveWindow 대신 모든 windows를 검색 — 시스템 다이얼로그는
-     * activeWindow에 포함되지 않음.
-     */
-    private fun clickOurKeyboardInPicker() {
-        val allWins = windows ?: return
-        val labels = listOf("RCS 발송기", "RCS 키보드", "rcssender", packageName)
-        for (win in allWins) {
-            val root = win.root ?: continue
-            for (label in labels) {
-                val nodes = root.findAccessibilityNodeInfosByText(label)
-                val node  = nodes?.firstOrNull { it.isEnabled }
-                if (node != null) {
-                    node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    root.recycle()
-                    Log.i(TAG, "Clicked our keyboard in IME picker: $label (winType=${win.type})")
-                    toast("✅ RCS 키보드로 전환됨")
-                    return
-                }
-            }
-            root.recycle()
-        }
-        Log.w(TAG, "clickOurKeyboardInPicker: our keyboard not found in any window")
-        // 피커가 이미 닫혔거나 선택 완료 상태 — BACK으로 닫기 시도
-        performGlobalAction(GLOBAL_ACTION_BACK)
-    }
-
-    // ─────────────────────────────────────────────────────────────────
-    // Phase-3: 소프트 키보드의 "보내기" 키 클릭
-    // Samsung 키보드는 SMS 작성 시 Enter 키가 "보내기"로 변경됨
-    // ─────────────────────────────────────────────────────────────────
-
-    private fun trySendViaKeyboard(): Boolean {
-        val wins = windows ?: return false
-        val kbWin = wins.find { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
-            ?: return false
-        val kbRoot = kbWin.root ?: return false
-
-        Log.d(TAG, "Keyboard window found, searching for send key")
-
-        val keywords = listOf("보내기", "전송", "Send", "send")
-
-        // 텍스트 검색
-        for (kw in keywords) {
-            val nodes = kbRoot.findAccessibilityNodeInfosByText(kw)
-            val node = nodes?.firstOrNull { it.isEnabled }
-            if (node != null) {
-                val bounds = Rect()
-                node.getBoundsInScreen(bounds)
-                Log.i(TAG, "Keyboard send key found by text='$kw' bounds=$bounds")
-                return gestureClick(bounds)
-            }
-        }
-
-        // content-desc 재귀 검색
-        val node = findByContentDescContains(kbRoot, keywords)
-        if (node != null) {
-            val bounds = Rect()
-            node.getBoundsInScreen(bounds)
-            Log.i(TAG, "Keyboard send key found by desc bounds=$bounds")
-            return gestureClick(bounds)
-        }
-
-        Log.d(TAG, "Keyboard send key not found in keyboard window")
-        return false
     }
 
     // ─────────────────────────────────────────────────────────────────
