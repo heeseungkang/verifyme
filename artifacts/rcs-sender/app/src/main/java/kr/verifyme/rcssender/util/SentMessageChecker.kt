@@ -73,8 +73,8 @@ object SentMessageChecker {
         ctx: Context,
         phone: String,
         message: String,
-        retries: Int = 8,
-        intervalMs: Long = 1_300L,
+        retries: Int = 3,      // SMS 발송함 확인 최대 3회 (RCS는 여기 안 나타나므로 짧게)
+        intervalMs: Long = 800L,
     ): Boolean {
         val since   = System.currentTimeMillis() - 120_000L  // 발송 전 2분 이내
         val tail    = normalizePhone(phone).takeLast(9)

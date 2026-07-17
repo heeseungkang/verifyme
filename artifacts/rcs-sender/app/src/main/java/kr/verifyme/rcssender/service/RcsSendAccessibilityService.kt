@@ -49,7 +49,7 @@ class RcsSendAccessibilityService : AccessibilityService() {
             private set
 
         private const val SEND_TIMEOUT_MS      = 30_000L
-        private const val COMPOSE_WAIT_MS      =  1_800L
+        private const val COMPOSE_WAIT_MS      =  1_000L  // 앱 전환 후 Phase-1 대기 (단축)
         private const val SEND_RETRY_INTERVAL  =    500L
         private const val SEND_MAX_ATTEMPTS    =    20
         private const val ATTEMPT_KEYBOARD_DISMISS = 10  // Phase-4: 키보드 닫기 시도
@@ -144,7 +144,7 @@ class RcsSendAccessibilityService : AccessibilityService() {
             state = State.SENT
             val fr = rootInActiveWindow
             val st = if (fr != null) detectSendType(fr, pkg).also { fr.recycle() } else "sms"
-            handler.postDelayed({ finalize("submitted", st, null) }, 1_500L)
+            handler.postDelayed({ finalize("submitted", st, null) }, 800L)
         }
 
         root.recycle()
@@ -285,7 +285,7 @@ class RcsSendAccessibilityService : AccessibilityService() {
                                         val fr = rootInActiveWindow
                                         val st = if (fr != null) detectSendType(fr, pkg).also { fr.recycle() } else "sms"
                                         finalize("submitted", st, null)
-                                    }, 1_500L)
+                                    }, 800L)
                                     return@postDelayed
                                 }
                                 root.recycle()
@@ -469,7 +469,7 @@ class RcsSendAccessibilityService : AccessibilityService() {
                 root.recycle()
                 val fr = rootInActiveWindow
                 val st = if (fr != null) detectSendType(fr, pkg).also { fr.recycle() } else "sms"
-                handler.postDelayed({ finalize("submitted", st, null) }, 1_500L)
+                handler.postDelayed({ finalize("submitted", st, null) }, 800L)
             }
 
             // 버튼은 있지만 clickable=false → 부모 노드 탐색
@@ -481,7 +481,7 @@ class RcsSendAccessibilityService : AccessibilityService() {
                 root.recycle()
                 val fr = rootInActiveWindow
                 val st = if (fr != null) detectSendType(fr, pkg).also { fr.recycle() } else "sms"
-                handler.postDelayed({ finalize("submitted", st, null) }, 1_500L)
+                handler.postDelayed({ finalize("submitted", st, null) }, 800L)
             }
 
             else -> {
@@ -790,14 +790,12 @@ class RcsSendAccessibilityService : AccessibilityService() {
         val resultMsg = if (status == "submitted") "✅ 발송 완료! ($sendType)" else "❌ 실패: $error"
         toast(resultMsg)
 
+        // 화면이 꺼진 상태로 실행 중이었으면 홈으로 복귀 후 WakeScreen 해제.
+        // onResult 호출 전에 처리해야 다음 job이 시작될 때 HOME 액션이 충돌하지 않음.
         if (req?.screenWasOff == true) {
-            handler.postDelayed({
-                try { performGlobalAction(GLOBAL_ACTION_HOME) } catch (_: Exception) {}
-                handler.postDelayed({ WakeScreenActivity.finishWake() }, 500L)
-            }, 800L)
-        } else {
-            WakeScreenActivity.finishWake()
+            try { performGlobalAction(GLOBAL_ACTION_HOME) } catch (_: Exception) {}
         }
+        WakeScreenActivity.finishWake()
         req?.onResult?.invoke(status, sendType)
         Log.i(TAG, "Finalized: status=$status sendType=$sendType error=$error job=${req?.jobId}")
     }
