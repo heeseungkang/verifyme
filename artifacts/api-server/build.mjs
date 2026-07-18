@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 import { build as esbuild } from "esbuild";
 import esbuildPluginPino from "esbuild-plugin-pino";
 import { rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 
 // Plugins (e.g. 'esbuild-plugin-pino') may use `require` to resolve dependencies
 globalThis.require = createRequire(import.meta.url);
@@ -123,7 +125,39 @@ globalThis.__dirname = __bannerPath.dirname(globalThis.__filename);
   });
 }
 
-buildAll().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+// Install Playwright Chromium, skipping if the browser binary already exists.
+// Using the local binary avoids npx resolution overhead (~5-10s).
+async function installPlaywright() {
+  const playwrightBin = path.resolve(
+    artifactDir,
+    "node_modules/.bin/playwright",
+  );
+
+  // Check if chromium binary is already present to skip redundant downloads
+  let alreadyInstalled = false;
+  try {
+    const { chromium } = await import("playwright-core");
+    const execPath = chromium.executablePath();
+    alreadyInstalled = existsSync(execPath);
+  } catch {
+    alreadyInstalled = false;
+  }
+
+  if (alreadyInstalled) {
+    console.log("✓ Playwright Chromium already installed, skipping download.");
+    return;
+  }
+
+  console.log("Installing Playwright Chromium...");
+  execFileSync(playwrightBin, ["install", "chromium"], {
+    stdio: "inherit",
+    cwd: artifactDir,
+  });
+}
+
+buildAll()
+  .then(installPlaywright)
+  .catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
