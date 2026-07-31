@@ -7,4 +7,4 @@ Replit의 publish 보안 검사는 애플리케이션 빌드가 성공한 뒤에
 
 **Why:** 한 번의 publish에서 모든 production build가 성공했지만 `tar`의 critical CVE 때문에 마지막 보안 단계에서 게시가 실패했다.
 
-**How to apply:** publish 실패 시 build/health 오류로 단정하지 말고 빌드 로그 마지막의 Security Scan을 먼저 확인한다. 패치 버전으로 override를 올리고, 스캐너가 오래된 버전을 계속 지목하면 안전한 버전을 루트 dependency graph에도 명시한 뒤 `pnpm install --lockfile-only` 또는 frozen install로 lockfile을 검증한다. 프로젝트 dependency가 안전한데도 취약 버전이 남으면 `.cache` 같은 로컬 package metadata가 Publish 이미지에 포함되는지 `.replitignore`를 확인한다. 마지막으로 `pnpm audit --audit-level=critical`와 production build를 실행한다.
+**How to apply:** publish 실패 시 build/health 오류로 단정하지 말고 빌드 로그 마지막의 Security Scan을 먼저 확인한다. 패치 버전으로 override를 올리고, 스캐너가 오래된 버전을 계속 지목하면 안전한 버전을 루트 dependency graph에도 명시한 뒤 `pnpm install --lockfile-only` 또는 frozen install로 lockfile을 검증한다. 프로젝트 dependency가 안전한데도 남아 있는 버전이 lockfile·node_modules·캐시·기본 런타임과 일치하지 않으면 Replit 기본 이미지 false positive로 분류하고 Security Center에서 해당 finding을 dismiss한다. 마지막으로 `pnpm audit --audit-level=critical`와 production build를 실행한다.
