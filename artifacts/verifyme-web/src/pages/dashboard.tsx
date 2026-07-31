@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/use-auth";
 import { useLocation, useSearch } from "wouter";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend } from "recharts";
-import { Loader2, Key, Plus, Trash2, Shield, Activity, Settings, User as UserIcon, FlaskConical, History, CheckCircle, XCircle, Clock, AlertCircle, Filter, X, ChevronLeft, ChevronRight, ChevronsRight, Smartphone, Send } from "lucide-react";
+import { Loader2, Key, Plus, Trash2, Shield, Activity, Settings, User as UserIcon, FlaskConical, History, CheckCircle, XCircle, Clock, AlertCircle, Filter, X, ChevronLeft, ChevronRight, ChevronsRight, Smartphone, Send, Copy } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import {
   useGetMe,
@@ -15,6 +15,7 @@ import {
   useRevokeApiKey,
   getListApiKeysQueryKey,
   useListVerificationHistory,
+  type ApiKeyWithSecret,
   type ListVerificationHistoryParams,
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -31,6 +32,7 @@ export default function Dashboard() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [newKeyName, setNewKeyName] = useState("");
+  const [newlyCreatedKey, setNewlyCreatedKey] = useState<ApiKeyWithSecret | null>(null);
   const [activeTab, setActiveTab] = useState(
     () => new URLSearchParams(window.location.search).get("tab") || "overview",
   );
@@ -119,8 +121,9 @@ export default function Dashboard() {
 
   const createKeyMutation = useCreateApiKey({
     mutation: {
-      onSuccess: () => {
+      onSuccess: (createdKey) => {
         toast({ title: "API 키가 생성되었습니다" });
+        setNewlyCreatedKey(createdKey);
         setNewKeyName("");
         queryClient.invalidateQueries({ queryKey: getListApiKeysQueryKey() });
       },
@@ -142,6 +145,20 @@ export default function Dashboard() {
   const handleCreateKey = () => {
     if (!newKeyName.trim()) return;
     createKeyMutation.mutate({ data: { name: newKeyName } });
+  };
+
+  const handleCopyApiKey = async () => {
+    if (!newlyCreatedKey?.key) return;
+    try {
+      await navigator.clipboard.writeText(newlyCreatedKey.key);
+      toast({ title: "API 키가 클립보드에 복사되었습니다" });
+    } catch {
+      toast({
+        title: "복사하지 못했습니다",
+        description: "아래 키를 직접 선택해서 복사해 주세요.",
+        variant: "destructive",
+      });
+    }
   };
 
   const handleRevokeKey = (id: string) => {
@@ -428,6 +445,39 @@ export default function Dashboard() {
                     <CardDescription>환경별 또는 애플리케이션별로 새 키를 생성하세요.</CardDescription>
                   </CardHeader>
                   <CardContent>
+                    {newlyCreatedKey && (
+                      <div className="mb-6 rounded-lg border border-amber-500/50 bg-amber-500/10 p-4">
+                        <div className="mb-3 flex items-start gap-3">
+                          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+                          <div>
+                            <p className="font-semibold">새 API 키를 지금 복사하세요</p>
+                            <p className="mt-1 text-sm text-muted-foreground">
+                              보안을 위해 전체 키는 생성 직후에만 표시됩니다. 이 화면을 닫거나 새로고침하면 다시 확인할 수 없습니다.
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex flex-col gap-2 sm:flex-row">
+                          <Input
+                            value={newlyCreatedKey.key}
+                            readOnly
+                            aria-label="새로 생성된 API 키"
+                            onFocus={(event) => event.currentTarget.select()}
+                            className="font-mono text-sm"
+                          />
+                          <Button type="button" variant="outline" onClick={handleCopyApiKey}>
+                            <Copy className="h-4 w-4" />
+                            복사
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            onClick={() => setNewlyCreatedKey(null)}
+                          >
+                            확인 완료
+                          </Button>
+                        </div>
+                      </div>
+                    )}
                     <div className="flex gap-4">
                       <Input
                         placeholder="예: 프로덕션 모바일 앱"
