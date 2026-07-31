@@ -75,6 +75,7 @@ overrides:
   node-forge: ^1.4.0
   postcss: ^8.5.25
   qs: ^6.15.2
+  lightningcss: ^1.33.0
   sharp: ^0.35.3
   tar: ^7.5.22
   ts-deepmerge: ^8.0.0
