@@ -37,3 +37,4 @@
 - [Kakao QR login has no force-default param](kakao-qr-login-no-force-param.md) — no official authorize-URL param makes QR the default screen; use an on-screen instructional banner instead.
 - [KakaoPay Login OAuth 아키텍처](kakaopay-login-oauth.md) — 카카오 로그인과 완전히 별개; authorize=oauth.kakaopay.com, token/userinfo=open-api.kakaopay.com; 콘솔 URL에 redirect_uri·client_id 포함됨.
 - [RCS Sender APK 빌드 환경](rcs-sender-build-env.md) — SDK=~/android-sdk, Gradle=~/gradle-8.6; gradle.properties -Xmx2g 필수; ./gradlew는 ClassNotFoundException으로 실패, 직접 바이너리 사용.
+- [Publish 보안 검사 차단](publish-security-scan.md) — Replit publish는 critical dependency 취약점이 하나라도 있으면 빌드 성공 후에도 차단; pnpm override와 lockfile을 함께 갱신해야 함.

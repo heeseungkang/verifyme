@@ -59,7 +59,8 @@ overrides:
   node-forge: ^1.4.0
   postcss: ^8.5.10
   qs: ^6.15.2
-  tar: ^7.5.16
+  # Replit Security Scan blocks tar versions affected by CVE-2026-59873.
+  tar: ^7.5.19
   ts-deepmerge: ^8.0.0
   uuid: ^11.1.1
   vite: ^7.3.5
