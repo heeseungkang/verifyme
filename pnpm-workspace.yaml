@@ -38,6 +38,18 @@ minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
   - '@replit/*'
   - stripe-replit-sync
+  - '@xmldom/xmldom'
+  - brace-expansion
+  - fast-uri
+  - fast-xml-parser
+  - linkify-it
+  - minimatch
+  - node-forge
+  - postcss
+  - sharp
+  - tar
+  - undici
+  - ws
 
 onlyBuiltDependencies:
   - '@swc/core'
@@ -47,23 +59,28 @@ onlyBuiltDependencies:
 
 overrides:
   '@esbuild-kit/esm-loader': npm:tsx@^4.21.0
-  '@xmldom/xmldom': ^0.8.13
+  '@xmldom/xmldom': ^0.9.10
   '@babel/core': ^7.29.6
   ajv: ^8.18.0
+  brace-expansion: ^5.0.9
   diff: ^8.0.3
+  fast-uri: ^4.1.1
+  fast-xml-parser: ^5.10.1
   joi: ^17.13.4
   js-yaml: ^4.2.0
-  linkify-it: ^5.0.1
+  linkify-it: ^6.1.0
   markdown-it: ^14.2.0
-  minimatch: ^5.1.8
+  minimatch: ^5.1.9
   node-forge: ^1.4.0
-  postcss: ^8.5.10
+  postcss: ^8.5.25
   qs: ^6.15.2
-  # Replit Security Scan blocks tar versions affected by CVE-2026-59873.
-  tar: ^7.5.19
+  sharp: ^0.35.3
+  tar: ^7.5.22
   ts-deepmerge: ^8.0.0
+  undici: ^6.28.0
   uuid: ^11.1.1
   vite: ^7.3.5
+  ws: ^8.21.1
   yaml: ^2.8.3
   '@expo/ngrok-bin>@expo/ngrok-bin-darwin-arm64': '-'
   '@expo/ngrok-bin>@expo/ngrok-bin-darwin-x64': '-'
@@ -127,7 +144,7 @@ overrides:
   rollup>@rollup/rollup-darwin-x64: '-'
   rollup>@rollup/rollup-freebsd-arm64: '-'
   rollup>@rollup/rollup-freebsd-x64: '-'
-  rollup>@rollup/rollup-linux-arm-gnueabihf: '-'
+  rollup>@rollup/rollup-linux-arm-gnueabihf': '-'
   rollup>@rollup/rollup-linux-arm-musleabihf: '-'
   rollup>@rollup/rollup-linux-arm64-gnu: '-'
   rollup>@rollup/rollup-linux-arm64-musl: '-'
