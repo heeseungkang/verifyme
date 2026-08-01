@@ -68,7 +68,7 @@ overrides:
   fast-uri: ^4.1.1
   fast-xml-parser: ^5.10.1
   joi: ^17.13.4
-  js-yaml: ^4.2.0
+  js-yaml: ^4.3.0
   linkify-it: ^6.1.0
   markdown-it: ^14.2.0
   minimatch: ^5.1.9

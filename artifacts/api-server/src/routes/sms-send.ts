@@ -195,7 +195,7 @@ router.post("/v1/sms/jobs/:id/result", async (req, res) => {
     return;
   }
 
-  let newStatus = status;
+  let newStatus: string = status;
   if (status === "retry") {
     newStatus = (job.retryCount < job.maxRetries) ? "queued" : "failed";
   }
