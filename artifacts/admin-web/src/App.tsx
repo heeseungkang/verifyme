@@ -50,7 +50,7 @@ function Router() {
           </AuthGuard>
         )}
       </Route>
-      <Route path="/sms-receiver">
+      <Route path="/rcs-send">
         {() => (
           <AuthGuard>
             <SmsReceiverPage />

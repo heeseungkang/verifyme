@@ -14,7 +14,7 @@ const nav = [
   { href: "/", label: "대시보드", icon: LayoutDashboard },
   { href: "/users", label: "고객 계정", icon: Users },
   { href: "/sessions", label: "인증 세션", icon: Activity },
-  { href: "/sms-receiver", label: "SMS 수신기 APK", icon: Smartphone },
+  { href: "/rcs-send", label: "SMS 수신기 APK", icon: Smartphone },
   { href: "/finauth-setup", label: "인증서 설정", icon: KeyRound },
   { href: "/settings", label: "시크릿 이전", icon: KeyRound },
 ];
