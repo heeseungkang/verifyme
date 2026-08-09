@@ -84,12 +84,9 @@ jobs:
       # "Exit handler never called!" 크래시가 발생하므로, Node 24(npm 11.x)를
       # 고정해 사용한다(위 Set up Node.js 참조).
       #
-      # --registry=https://registry.npmjs.org --replace-registry-host=always:
-      #   이 lockfile은 Replit 내부 개발 환경에서 생성되어 `resolved` URL이
-      #   Replit 전용 firewall 레지스트리(package-firewall.replit.local)를 가리킨다.
-      #   GitHub Actions 러너에서는 그 호스트가 해석되지 않아(EAI_AGAIN) 설치가
-      #   실패한다. replace-registry-host=always 로 npm이 lockfile의 resolved 원본과
-      #   무관하게 공개 npmjs 레지스트리에서 받도록 강제한다(로컬 테스트로 검증됨).
+      # lockfile `resolved` URL은 공개 registry.npmjs.org 를 가리킨다
+      # (Replit 전용 firewall 레지스트리 주소는 병합 시 제거됨).
+      # npm ci 는 lockfile을 정확히 재현한다.
       - name: Cache npm dependencies
         uses: actions/cache@v4
         with:
@@ -100,7 +97,7 @@ jobs:
 
       - name: Install email-receiver worker dependencies
         working-directory: workers/email-receiver
-        run: npm install --ignore-scripts --registry=https://registry.npmjs.org --replace-registry-host=always
+        run: npm ci --ignore-scripts
 
       # ── 7. DKIM 유닛 테스트 ──────────────────────────────────────────────────
       # scripts/check-worker-tests.sh 는 base(main)에서 불러온 신뢰된 스크립트.
