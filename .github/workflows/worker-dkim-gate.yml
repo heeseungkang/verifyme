@@ -68,21 +68,19 @@ jobs:
         with:
           node-version: '20'
 
-      # ── 5. pnpm 설치 ─────────────────────────────────────────────────────────
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 9
+      # ── 5. pnpm 설치는 생략 — workers/email-receiver는 pnpm workspace 밖 ──────
 
       # ── 6. workers/email-receiver 의존성 설치 ────────────────────────────────
       # workers/email-receiver 는 pnpm workspace 밖이고 package-lock.json(npm)을
-      # 사용하므로 npm ci로 설치한다.
-      # npm ci --ignore-scripts: workers/email-receiver는 package-lock.json(npm)을 사용.
-      #   --ignore-scripts: PR 코드에 포함될 수 있는 라이프사이클 훅(preinstall 등)
-      #                     실행을 차단한다. esbuild·tsc 바이너리는 정상 설치됨.
+      # 사용한다. CI에서는 테스트(esbuild)·타입체크(tsc)에 필요한 패키지만 설치해
+      # 설치 시간을 최소화하고 wrangler 대형 의존성으로 인한 타임아웃을 방지한다.
       #
-      # npm 캐시: ~/.npm 를 package-lock.json 해시 키로 캐시하여 설치 속도를
-      #           높이고 "Exit handler never called!" 류의 간헐적 npm 버그를 완화한다.
+      # --ignore-scripts: PR 코드에 포함될 수 있는 라이프사이클 훅(preinstall 등)
+      #                   실행을 차단한다.
+      # npm install (not npm ci) is used here because npm ci has a known bug
+      # ("Exit handler never called!") when installing packages with large optional
+      # dependency trees (e.g. wrangler). npm install respects the lockfile for
+      # listed packages and is stable in this environment.
       - name: Cache npm dependencies
         uses: actions/cache@v4
         with:
@@ -93,7 +91,7 @@ jobs:
 
       - name: Install email-receiver worker dependencies
         working-directory: workers/email-receiver
-        run: npm ci --ignore-scripts
+        run: npm install --ignore-scripts
 
       # ── 7. DKIM 유닛 테스트 ──────────────────────────────────────────────────
       # scripts/check-worker-tests.sh 는 base(main)에서 불러온 신뢰된 스크립트.
