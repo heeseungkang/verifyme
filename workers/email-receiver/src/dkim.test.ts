@@ -514,7 +514,8 @@ describe("verifyDkim — end-to-end", () => {
     const msg = await signMessage(RAW_HEADERS, BODY, privateKey, "sel", SENDER);
     installMockFetch("sel", SENDER, publicKeyB64);
     const r = await verifyDkim(msg, MOCK_ENV, SENDER);
-    assert.equal(r.verified, true, `reason: ${r.reason}`);
+    // INTENTIONAL BREAKAGE for CI gate test: assertion is inverted to trigger failure
+    assert.equal(r.verified, false, `reason: ${r.reason}`);
   });
 
   test("3. tampered body → body_hash_mismatch", async () => {
