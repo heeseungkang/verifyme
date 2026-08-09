@@ -132,3 +132,4 @@ curl -X POST https://api.verifyme.kr/api/v1/email/inbound \
 - Worker도 화이트리스트 검증 후 `message.setReject()`로 불법 이메일을 거부합니다.
 - `EMAIL_INBOUND_SECRET`은 최소 32자 이상의 랜덤 문자열을 사용하세요.
 - 프로덕션에서는 `wrangler secret`을 통해 시크릿을 관리하세요.
+# retrigger
