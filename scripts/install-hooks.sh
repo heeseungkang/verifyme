@@ -24,13 +24,20 @@ cat > "$PRE_COMMIT" << 'EOF'
 #!/usr/bin/env bash
 # .git/hooks/pre-commit — scripts/install-hooks.sh 로 자동 생성됨
 #
-# 커밋 전에 PROJECT_SUMMARY.md 와 실제 DB 테이블 수가 일치하는지 확인한다.
-# 불일치가 있으면 커밋을 차단하고 수정 방법을 안내한다.
+# 커밋 전 검사:
+#   1. PROJECT_SUMMARY.md 와 실제 DB 테이블 수가 일치하는지 확인한다.
+#   2. email-receiver worker TypeScript 타입 검사를 실행한다.
+# 불일치나 타입 오류가 있으면 커밋을 차단하고 수정 방법을 안내한다.
 
 set -uo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
-exec bash "${REPO_ROOT}/scripts/check-summary-staleness.sh" --strict
+
+# 1. PROJECT_SUMMARY.md 최신성 검사
+bash "${REPO_ROOT}/scripts/check-summary-staleness.sh" --strict || exit 1
+
+# 2. email-receiver worker 타입 검사
+bash "${REPO_ROOT}/scripts/check-worker-typecheck.sh" || exit 1
 EOF
 chmod +x "$PRE_COMMIT"
 echo "[install-hooks] ✓ pre-commit 훅 설치 완료: ${PRE_COMMIT}"
