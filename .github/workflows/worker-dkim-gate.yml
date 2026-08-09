@@ -1,0 +1,49 @@
+name: Worker DKIM Gate
+
+# 목적: email-receiver Worker의 DKIM 유닛 테스트 + 타입 검사를 CI에서 실행한다.
+#       로컬 pre-commit 훅을 건너뛴 커밋(--no-verify 등)도 PR 단계에서 차단한다.
+#
+# 트리거:
+#   - PR 생성·갱신 (모든 브랜치)
+#   - main 브랜치 push
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  dkim-gate:
+    name: DKIM tests & typecheck
+    runs-on: ubuntu-latest
+
+    steps:
+      # ── 1. 체크아웃 ──────────────────────────────────────────────────────────
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # ── 2. Node.js 설정 ───────────────────────────────────────────────────────
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      # ── 3. pnpm 설치 ─────────────────────────────────────────────────────────
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      # ── 4. workers/email-receiver 의존성 설치 ────────────────────────────────
+      # workers/ 는 pnpm workspace 밖이므로 독립적으로 install 한다.
+      - name: Install email-receiver worker dependencies
+        working-directory: workers/email-receiver
+        run: pnpm install --frozen-lockfile
+
+      # ── 5. DKIM 유닛 테스트 ──────────────────────────────────────────────────
+      - name: Run DKIM unit tests
+        run: bash scripts/check-worker-tests.sh
+
+      # ── 6. TypeScript 타입 검사 ───────────────────────────────────────────────
+      - name: Run worker typecheck
+        run: bash scripts/check-worker-typecheck.sh
