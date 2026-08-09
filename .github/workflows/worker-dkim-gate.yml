@@ -75,15 +75,21 @@ jobs:
 
       # ── 6. workers/email-receiver 의존성 설치 ────────────────────────────────
       # workers/email-receiver 는 pnpm workspace 밖이고 package-lock.json(npm)을
-      # 사용한다. wrangler는 로컬 배포용이라 CI 타이트 의존성으로는 불필요하지만
-      # 전체 설치가 npm 11(Node 24)에서는 수 초 안에 안정적으로 완료된다(remove
-      # 불필요).
+      # 사용한다.
       #
       # --ignore-scripts: PR 코드에 포함될 수 있는 라이프사이클 훅(preinstall 등)
       #                   실행을 차단한다.
+      #
       # Node 20의 npm 10.x는 wrangler 플랫폼별 optional 의존성 설치 시
       # "Exit handler never called!" 크래시가 발생하므로, Node 24(npm 11.x)를
       # 고정해 사용한다(위 Set up Node.js 참조).
+      #
+      # --registry=https://registry.npmjs.org --replace-registry-host=always:
+      #   이 lockfile은 Replit 내부 개발 환경에서 생성되어 `resolved` URL이
+      #   Replit 전용 firewall 레지스트리(package-firewall.replit.local)를 가리킨다.
+      #   GitHub Actions 러너에서는 그 호스트가 해석되지 않아(EAI_AGAIN) 설치가
+      #   실패한다. replace-registry-host=always 로 npm이 lockfile의 resolved 원본과
+      #   무관하게 공개 npmjs 레지스트리에서 받도록 강제한다(로컬 테스트로 검증됨).
       - name: Cache npm dependencies
         uses: actions/cache@v4
         with:
@@ -94,7 +100,7 @@ jobs:
 
       - name: Install email-receiver worker dependencies
         working-directory: workers/email-receiver
-        run: npm install --ignore-scripts
+        run: npm install --ignore-scripts --registry=https://registry.npmjs.org --replace-registry-host=always
 
       # ── 7. DKIM 유닛 테스트 ──────────────────────────────────────────────────
       # scripts/check-worker-tests.sh 는 base(main)에서 불러온 신뢰된 스크립트.
