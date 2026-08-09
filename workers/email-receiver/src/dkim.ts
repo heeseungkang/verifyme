@@ -24,16 +24,6 @@ export interface DkimResult {
   reason?: string;
 }
 
-interface DkimSignature {
-  d: string;         // 도메인
-  s: string;         // 셀렉터
-  b: string;         // 헤더 서명 (b64)
-  bh?: string;       // 본문 해시 (b64)
-  h?: string[];      // 서명 대상 헤더
-  a?: string;        // 알고리즘
-  v?: string;        // 버전
-}
-
 /** RFC 2047 인코딩 해제 없이 헤더/본문을 CRLF 로 정규화한 문자열로 변환. */
 function splitMessage(raw: string): { headers: string[]; body: string } {
   // 첫 빈 줄(CRLFCRLF) 기준으로 헤더/본문 분리. 일부 게이트웨이는 LF만 쓸 수 있어 호환 처리.
@@ -74,11 +64,6 @@ function parseParams(s: string): Record<string, string> {
 /** relaxed 헤더 정규화 (RFC 6376 3.4.2): 이름 소문자, 값 양끝/연속 공백 축소. */
 function canonicalizeHeaderRelaxed(name: string, value: string): string {
   return `${name.toLowerCase().trim()}:${value.replace(/[\t ]+/g, " ").trim()}\r\n`;
-}
-
-/** simple 헤더 정규화 (RFC 6376 3.4.1). */
-function canonicalizeHeaderSimple(name: string, value: string): string {
-  return `${name.trim()}:${value}\r\n`;
 }
 
 /** relaxed 본문 정규화 (RFC 6376 3.4.4). */
@@ -189,9 +174,9 @@ export async function verifyDkim(raw: string, env: any): Promise<DkimResult> {
       return { signed: true, verified: false, verifiable: false, reason: `unsupported_algorithm:${algo}` };
     }
 
-    // 서명 대상 헤더 목록 (기본 From; + h= 목록)
-    const signedHeaders = params.h && params.h.length
-      ? params.h.filter((n) => n.trim())
+    // 서명 대상 헤더 목록 (기본 From; + h= 콜론 구분 목록)
+    const signedHeaders = params.h && params.h.trim().length
+      ? params.h.split(":").map((n) => n.trim()).filter(Boolean)
       : ["from"];
 
     // b= 태그를 제거한 원본 DKIM-Signature 헤더 라인을 relaxed 정규화
@@ -244,7 +229,7 @@ export async function verifyDkim(raw: string, env: any): Promise<DkimResult> {
     const key = await importRsaKey(pemP);
 
     const valid = await crypto.subtle.verify(
-      { name: "RSASSA-PKCS1-v1_5", hash: hashAlgo as HashAlgorithmIdentifier },
+      { name: "RSASSA-PKCS1-v1_5", hash: hashAlgo },
       key,
       sig as BufferSource,
       hashedBytes as BufferSource,

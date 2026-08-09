@@ -134,7 +134,7 @@ async function readRawMessage(message: ForwardableEmailMessage): Promise<string>
     merged.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return new TextDecoder("utf-8", { fatal: false }).decode(merged);
+  return new TextDecoder("utf-8", { fatal: false, ignoreBOM: true }).decode(merged);
 }
 
 /**

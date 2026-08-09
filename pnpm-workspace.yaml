@@ -6,6 +6,7 @@ packages:
   - lib/*
   - lib/integrations/*
   - scripts
+  - workers/*
 
 autoInstallPeers: false
 

@@ -1,10 +1,10 @@
 ---
 name: email-receiver worker build/typecheck
-description: workers/ is outside the pnpm workspace; worker typecheck fails on a broken @cloudflare/workers-types store entry.
+description: workers/ was outside the pnpm workspace, so store GC silently removed its deps. Fixed by adding workers/* to the workspace.
 ---
-The Cloudflare Email Worker lives in `workers/email-receiver`, which is NOT in the pnpm-workspace `packages:` list (only `artifacts/*`, `lib/*`, `scripts` are). So `pnpm install --filter @workspace/email-receiver-worker` matches no project and root installs never populate its deps.
+The Cloudflare Email Worker lives in `workers/email-receiver`. Originally it was NOT in the pnpm-workspace `packages:` list, so `pnpm store` GC silently removed the `.pnpm/@cloudflare+workers-types@...` and `wrangler@...` store directories while leaving dangling symlinks. `pnpm run typecheck` failed with `TS2688 Cannot find type definition file for '@cloudflare/workers-types'`.
 
-`pnpm run typecheck` there fails with `TS2688 Cannot find type definition file for '@cloudflare/workers-types'` because the `.pnpm` virtual store entry for `@cloudflare+workers-types@4.20260626.1` is empty/broken (symlink exists, content missing). This failure predates any code change — it is environmental, not a regression.
+**Fix (task #24):** added `workers/*` to `pnpm-workspace.yaml` packages list so the worker is a first-class workspace project; `pnpm install` repopulated the store and `tsc --noEmit` now passes. Also fixed real type errors the typecheck then surfaced in `dkim.ts` (`params.h` is a colon-delimited string, not array; drop `HashAlgorithmIdentifier` cast) and `index.ts` (`TextDecoder` requires `ignoreBOM` in @cloudflare/workers-types).
 
-**Why:** The worker is a standalone wrangler-deployed package; its toolchain is detached from the monorepo.
-**How to apply:** Validate worker TS by syntax-checking with esbuild (workspace-root esbuild transforms the files fine) or by rendering `@cloudflare/workers-types` content back into the store. A `pnpm install` run from `workers/email-receiver` treats the whole repo as the workspace root and doesn't fix the broken store entry.
+**Why:** `workers/*` must remain in the workspace packages list — removing it re-exposes the store to GC and rebreaks typecheck.
+**How to apply:** Any new worker in `workers/` gets installed and typechecked by the normal `pnpm install`. Run typecheck with `pnpm --filter @workspace/email-receiver-worker run typecheck`.
