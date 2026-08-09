@@ -19,16 +19,39 @@ export function isHttpUrl(url: URL): boolean {
   return url.protocol === "http:" || url.protocol === "https:";
 }
 
+/**
+ * IPv4 주소가 사설/루프백/링크로컬/메타데이터 범위에 속하는지 검사.
+ * net.isLoopback / net.isPrivate / net.isLinkLocal 은 Node 18.4+ 전용이므로
+ * 직접 범위 검사로 구현한다.
+ */
+function isBlockedIpv4(ip: string): boolean {
+  const parts = ip.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((p) => isNaN(p) || p < 0 || p > 255)) return false;
+  const [a, b] = parts as [number, number, number, number];
+  return (
+    a === 127 ||                          // 127.0.0.0/8  loopback
+    a === 10 ||                           // 10.0.0.0/8   private
+    (a === 172 && b >= 16 && b <= 31) ||  // 172.16.0.0/12 private
+    (a === 192 && b === 168) ||           // 192.168.0.0/16 private
+    (a === 169 && b === 254) ||           // 169.254.0.0/16 link-local + metadata
+    (a === 100 && b >= 64 && b <= 127) || // 100.64.0.0/10 CGNAT / metadata
+    a === 0 ||                            // 0.0.0.0/8
+    a >= 240                              // 240.0.0.0/4 reserved
+  );
+}
+
 /** 호스트가 IP 리터럴인 경우 그 IP가 사설/메타데이터 범위인지 검사. */
 export function isPrivateIpLiteral(hostname: string): boolean {
   if (net.isIP(hostname) === 0) return false; // IP 아님
   const ip = hostname.replace(/^::ffff:/, ""); // IPv4-mapped IPv6 정규화
-  return net.isLoopback(ip)
-    || net.isPrivate(ip)          // 10/8, 172.16/12, 192.168/16
-    || net.isLinkLocal(ip)
-    || ip.startsWith("169.254.")  // AWS/GCP 메타데이터 포함 169.254.0.0/16
-    || ip.startsWith("100.100.")  // Cloudflare/GCP 메타데이터 후보
-    || net.isIP(ip) === 6 && (ip === "::1" || /^fe80:/i.test(ip) || /^f[cd]/i.test(ip));
+  if (net.isIP(ip) === 4) return isBlockedIpv4(ip);
+  // IPv6 사설/루프백/링크로컬 범위
+  return (
+    ip === "::1" ||              // loopback
+    /^fe80:/i.test(ip) ||        // link-local fe80::/10
+    /^f[cd]/i.test(ip) ||        // fc00::/7 unique-local
+    ip.startsWith("100.100.")    // Alicloud metadata fallback
+  );
 }
 
 const BLOCKED_IP_PATTERNS: Array<RegExp> = [

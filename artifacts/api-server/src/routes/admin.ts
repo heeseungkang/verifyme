@@ -191,7 +191,7 @@ router.post("/admin/impersonate/:userId", async (req: AuthRequest, res) => {
   const targetId = String(req.params["userId"] ?? "");
 
   const [target] = await db
-    .select({ id: usersTable.id, email: usersTable.email, name: usersTable.name, isAdmin: usersTable.isAdmin })
+    .select({ id: usersTable.id, email: usersTable.email, name: usersTable.name, isAdmin: usersTable.isAdmin, tokenVersion: usersTable.tokenVersion })
     .from(usersTable)
     .where(eq(usersTable.id, targetId))
     .limit(1);
@@ -204,9 +204,9 @@ router.post("/admin/impersonate/:userId", async (req: AuthRequest, res) => {
   // Security: never allow impersonating another admin account. Impersonation is
   // meant for support/QA acting as a normal end user. Minting an admin-shaped
   // token here would let a (possibly compromised) admin move laterally to higher-
-  // privilege accounts and obscure attribution.
+  // privilege accounts and obscure attribution in the audit trail.
   if (target.isAdmin) {
-    res.status(403).json({ error: "Cannot impersonate an admin account" });
+    res.status(403).json({ error: "Impersonating another admin account is not permitted." });
     return;
   }
 
@@ -217,6 +217,7 @@ router.post("/admin/impersonate/:userId", async (req: AuthRequest, res) => {
       userId: target.id,
       email: target.email,
       impersonatedBy: req.userEmail,
+      tokenVersion: target.tokenVersion ?? 0,
     },
     "2h",
   );
@@ -261,7 +262,7 @@ router.get("/admin/sms-devices", async (_req, res) => {
     .from(smsDevicesTable)
     .orderBy(desc(smsDevicesTable.createdAt));
 
-  const now = Date.now();
+  const now = new Date();
   const thresholdMs = SMS_DEVICE_STALE_MINUTES * 60_000;
 
   res.json(
@@ -270,12 +271,12 @@ router.get("/admin/sms-devices", async (_req, res) => {
 
       const minutesSinceLastUse =
         d.lastUsedAt != null
-          ? Math.floor((now - d.lastUsedAt.getTime()) / 60_000)
+          ? Math.floor((now.getTime() - d.lastUsedAt.getTime()) / 60_000)
           : null;
 
       const minutesSinceLastSeen =
         d.lastSeenAt != null
-          ? Math.floor((now - d.lastSeenAt.getTime()) / 60_000)
+          ? Math.floor((now.getTime() - d.lastSeenAt.getTime()) / 60_000)
           : null;
 
       // 하트비트가 있는 기기 → lastSeenAt 기준으로 생존 여부 판단.
@@ -283,8 +284,8 @@ router.get("/admin/sms-devices", async (_req, res) => {
       const heartbeatAvailable = d.lastSeenAt != null;
       const stale = !revoked && (
         heartbeatAvailable
-          ? now - d.lastSeenAt!.getTime() > thresholdMs
-          : d.lastUsedAt != null && now - d.lastUsedAt.getTime() > thresholdMs
+          ? now.getTime() - d.lastSeenAt!.getTime() > thresholdMs
+          : d.lastUsedAt != null && now.getTime() - d.lastUsedAt.getTime() > thresholdMs
       );
 
       return {

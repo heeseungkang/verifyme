@@ -1,27 +1,27 @@
 import { Request, Response, NextFunction } from "express";
+import { logger } from "../lib/logger";
 
 /**
  * IP whitelist middleware for admin routes.
  *
  * Reads ADMIN_ALLOWED_IP from env (comma-separated list for multiple IPs).
- * In development (NODE_ENV !== "production") loopback is always allowed.
+ * In development (NODE_ENV !== "production") localhost is always allowed.
  *
- * Trusted-proxy handling:
- * The app sits behind a reverse proxy (Replit/Cloudflare). With `trust proxy`
- * enabled, Express's `req.ip` resolves to the LEFTMOST X-Forwarded-For entry,
- * which a client can spoof directly by setting that header. The LAST
- * (rightmost) entry in X-Forwarded-For is the one appended by the closest
- * proxy to the server, so we resolve the client IP from the rightmost entry
- * and never trust a client-supplied leftmost value.
- *
- * Fail-closed behavior:
- * When ADMIN_ALLOWED_IP is unset in production, admin routes are DENIED (not
- * silently opened to the internet). This prevents a misconfigured deploy from
- * exposing admin endpoints publicly.
+ * SECURITY NOTES:
+ * - app.ts sets `trust proxy: 1` so Express resolves `req.ip` from the single
+ *   trusted reverse-proxy hop (Cloudflare/Replit edge).  With exactly 1 trusted
+ *   hop, Express uses the second-to-last XFF entry — the one the trusted proxy
+ *   appended — which is the real client IP.  A client cannot spoof this by
+ *   prepending values because Express discards client-supplied leading entries
+ *   beyond the trusted-hop count.
+ * - We intentionally do NOT read req.headers["x-forwarded-for"] directly.
+ *   That header is fully attacker-controlled and must never be used for
+ *   access-control decisions; reading it would let any client bypass the
+ *   whitelist by setting the header to a whitelisted IP.
+ * - An empty ADMIN_ALLOWED_IP in production blocks all IPs (fail-closed).
+ *   Configure the env var before enabling admin routes in production.
  */
 export function requireAdminIp(req: Request, res: Response, next: NextFunction): void {
-  const isProd = process.env["NODE_ENV"] === "production";
-
   const allowedRaw = process.env["ADMIN_ALLOWED_IP"] ?? "";
   const allowed = allowedRaw
     .split(",")
@@ -29,34 +29,23 @@ export function requireAdminIp(req: Request, res: Response, next: NextFunction):
     .filter(Boolean);
 
   // Always allow loopback in dev
-  if (!isProd) {
+  const isDev = process.env["NODE_ENV"] !== "production";
+  if (isDev) {
     allowed.push("127.0.0.1", "::1", "::ffff:127.0.0.1");
   }
 
-  // Fail closed in production: without an explicit whitelist, deny everyone.
-  // (In dev we don't gate this because loopback is included above.)
-  if (isProd && allowed.length === 0) {
-    res.status(403).json({
-      error: "Access denied: ADMIN_ALLOWED_IP is not configured.",
-    });
+  // Fail-closed: if no IPs are configured in production, block everything and
+  // emit a loud warning so operators know the env var must be set.
+  if (allowed.length === 0) {
+    logger.warn("ADMIN_ALLOWED_IP is not configured — all admin requests are blocked (fail-closed).");
+    res.status(403).json({ error: "Access denied: admin IP whitelist is not configured." });
     return;
   }
 
-  // Resolve the real client IP — rightmost X-Forwarded-For entry (appended by
-  // the nearest proxy), falling back to socket/req.ip when no forwarding header
-  // is present (e.g. direct local connections).
-  const forwardedFor = (req.headers["x-forwarded-for"] as string | undefined) ?? "";
-  const forwardedIps = forwardedFor
-    .split(",")
-    .map((ip) => ip.trim())
-    .filter(Boolean);
-
-  let clientIp = "";
-  if (forwardedIps.length > 0) {
-    clientIp = forwardedIps[forwardedIps.length - 1]!;
-  } else {
-    clientIp = (req.socket.remoteAddress ?? req.ip ?? "").replace(/^::ffff:/, "");
-  }
+  // req.ip is set by Express using the trust-proxy setting from app.ts.
+  // With `trust proxy: 1` this is the real client IP as reported by the one
+  // trusted proxy; it cannot be injected via a client-supplied XFF header.
+  const clientIp = req.ip ?? "";
 
   if (!allowed.includes(clientIp)) {
     res.status(403).json({ error: "Access denied: your IP is not authorized." });

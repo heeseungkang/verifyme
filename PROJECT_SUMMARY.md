@@ -1,14 +1,14 @@
 # Verifyme.kr — AI 에이전트 온보딩 요약
 
-> 최종 업데이트: 2026-08-09  
-> 이 문서는 Remix 후 새 AI 에이전트가 코드베이스 탐색 없이 바로 작업을 시작하기 위한 단일 소스입니다.  
+> 최종 업데이트: 2026-08-09
+> 이 문서는 Remix 후 새 AI 에이전트가 코드베이스 탐색 없이 바로 작업을 시작하기 위한 단일 소스입니다.
 > 상세 인증/세션 전략: `TOKEN_STRATEGY.md` | 코드 점검 이슈: `CODE_REVIEW.md`
 
 ---
 
 ## 1. 서비스 개요
 
-한국 3대 통신사(SKT · KT · LGU+)를 통한 본인인증 API 서비스.  
+한국 3대 통신사(SKT · KT · LGU+)를 통한 본인인증 API 서비스.
 개발자는 API 키 하나로 아래 4가지 인증 수단을 호출한다.
 
 | 인증 수단 | 설명 | 상태 |
@@ -44,7 +44,7 @@
 │   └── email-receiver/       Cloudflare Email Worker — 이메일 인증 수신
 ├── lib/
 │   ├── db/                   Drizzle 스키마 + DB 클라이언트 (단일 소스)
-│   │   └── src/schema/       테이블 정의 8개
+│   │   └── src/schema/       테이블 정의 9개
 │   ├── api-spec/             OpenAPI YAML (API 계약 단일 소스)
 │   │   └── openapi.yaml
 │   ├── api-client-react/     Orval 생성 React 훅 (TanStack Query)
@@ -113,12 +113,12 @@
 
 ## 5. DB 스키마 개요
 
-**단일 소스**: `lib/db/src/schema/`  
+**단일 소스**: `lib/db/src/schema/`
 `pnpm --filter @workspace/db run push` 로 반영.
 
 | 테이블 | 역할 |
 |---|---|
-| `users` | 사용자 계정 (email, passwordHash, name, company, planId, isAdmin, birthDate/phone/gender(회원가입 직접 입력), naverId + 네이버 프로필 6종: nickname/gender/birthday/birthyear/mobile/profileImage, kakaoId + 카카오 프로필 6종: nickname/gender/birthday/birthyear/mobile/profileImage) |
+| `users` | 사용자 계정 (email, passwordHash, name, company, planId, isAdmin, birthDate/phone/gender(회원가입 직접 입력), naverId + 네이버 프로필 6종: nickname/gender/birthday/birthyear/mobile/profileImage, kakaoId + 카카오 프로필 6종: nickname/gender/birthday/birthyear/mobile/profileImage, tokenVersion(비밀번호 재설정 시 기존 JWT 무효화용 카운터)) |
 | `api_keys` | API 키 (keyHash만 저장, prefix 16자, isActive, lastUsedAt) |
 | `billing_plans` | 플랜 정의 (starter/growth/scale, 월정액, 포함 건수, 초과 단가) |
 | `usage_logs` | 인증 요청 로그 (method, status, userId, apiKeyId) |
@@ -415,7 +415,7 @@ WEBHOOK_BASE_URL=https://my-server.example.com ./artifacts/sms-receiver/apk-src/
 
 **빌드 전제조건**: `ANDROID_HOME` 또는 `ANDROID_SDK_ROOT` 설정, JDK 11+, apksigner, aapt, d8
 
-> 중요: `build-apk.sh` 에 `__WEBHOOK*` 플레이스홀더가 남아 있으면 빌드 실패 (→ `sms-forwarding-verify-harness.md`)  
+> 중요: `build-apk.sh` 에 `__WEBHOOK*` 플레이스홀더가 남아 있으면 빌드 실패 (→ `sms-forwarding-verify-harness.md`)
 > 사이드로드된 앱은 SMS 권한 재요청 루프(ANR 자살) 위험 — 1회만 요청 후 앱정보 설정으로 유도 (→ `android-restricted-sms-anr.md`)
 
 ---

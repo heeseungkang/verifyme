@@ -15,9 +15,11 @@ declare global {
 
 const app: Express = express();
 
-// Trust the Replit/Cloudflare reverse proxy so req.ip reflects the real client IP
-// from the X-Forwarded-For header (needed for admin IP whitelist enforcement)
-app.set("trust proxy", true);
+// Trust exactly one reverse-proxy hop (the Cloudflare/Replit edge).
+// Setting this to `1` (not `true`) ensures req.ip is taken from the rightmost
+// entry added by the single trusted proxy, so client-supplied X-Forwarded-For
+// values cannot be used to spoof req.ip for the admin IP whitelist check.
+app.set("trust proxy", 1);
 
 app.use(
   pinoHttp({

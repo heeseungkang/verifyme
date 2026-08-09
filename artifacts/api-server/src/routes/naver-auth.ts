@@ -173,7 +173,7 @@ router.get("/v1/auth/naver/callback", async (req, res) => {
       logger.info({ userId: user.id }, "네이버 로그인으로 신규 계정 생성");
     }
 
-    const token = signToken({ userId: user.id, email: user.email });
+    const token = signToken({ userId: user.id, email: user.email, tokenVersion: user.tokenVersion ?? 0 });
     res.redirect(`/login?naver_token=${encodeURIComponent(token)}`);
   } catch (err: unknown) {
     const errMsg = err instanceof Error ? err.message : String(err);

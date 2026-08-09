@@ -15,6 +15,9 @@ export interface JwtPayload {
   userId: string;
   email: string;
   impersonatedBy?: string;
+  /** Snapshot of users.token_version at sign time. requireJwt rejects tokens
+   *  where this no longer matches the DB value (e.g. after password reset). */
+  tokenVersion?: number;
 }
 
 export function signToken(payload: JwtPayload, expiresIn: Expiry = JWT_EXPIRES_IN): string {

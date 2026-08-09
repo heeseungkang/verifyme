@@ -28,7 +28,7 @@ export async function requireAdmin(
   }
 
   const [user] = await db
-    .select({ id: usersTable.id, email: usersTable.email, isAdmin: usersTable.isAdmin })
+    .select({ id: usersTable.id, email: usersTable.email, isAdmin: usersTable.isAdmin, tokenVersion: usersTable.tokenVersion })
     .from(usersTable)
     .where(eq(usersTable.id, payload.userId))
     .limit(1);
@@ -39,6 +39,13 @@ export async function requireAdmin(
   }
   if (!user.isAdmin) {
     res.status(403).json({ error: "Admin access required" });
+    return;
+  }
+
+  // Verify token version so password reset invalidates admin sessions too.
+  const tokenVer = (payload as { tokenVersion?: number }).tokenVersion ?? 0;
+  if (user.tokenVersion !== tokenVer) {
+    res.status(401).json({ error: "Token has been invalidated. Please log in again." });
     return;
   }
 

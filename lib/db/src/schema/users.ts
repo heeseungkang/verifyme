@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, uuid, boolean } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, uuid, boolean, integer } from "drizzle-orm/pg-core";
 
 export const usersTable = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -31,6 +31,9 @@ export const usersTable = pgTable("users", {
   kakaoBirthyear: text("kakao_birthyear"),
   kakaoMobile: text("kakao_mobile"),
   kakaoProfileImage: text("kakao_profile_image"),
+  // Incremented on password reset to invalidate all previously issued JWTs.
+  // requireJwt checks that the token's tokenVersion matches this field.
+  tokenVersion: integer("token_version").notNull().default(0),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 

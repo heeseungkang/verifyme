@@ -1,6 +1,7 @@
 import "./lib/socks-override"; // SocksClient 패치: groot-gw.account.lguplus.com → 13.124.101.92 (Cloudflare 우회)
 import app from "./app";
 import { logger } from "./lib/logger";
+import { runMigrations } from "./lib/run-migrations";
 import { startSessionCleanupScheduler } from "./lib/session-cleanup";
 import { startSmsProbeScheduler } from "./lib/sms-probe-scheduler";
 import { startIpWatcherScheduler } from "./lib/proxy-alert";
@@ -24,6 +25,14 @@ const port = Number(rawPort);
 if (Number.isNaN(port) || port <= 0) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
 }
+
+// Apply any pending SQL migrations before accepting traffic.
+// Migrations are idempotent (IF NOT EXISTS / tracking table) so this is safe
+// to run on every startup, including restarts with no pending migrations.
+await runMigrations().catch((err) => {
+  logger.error({ err: String(err) }, "Database migration failed — aborting startup");
+  process.exit(1);
+});
 
 const server = app.listen(port, (err) => {
   if (err) {

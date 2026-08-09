@@ -241,53 +241,17 @@ router.post("/v1/sms/webhook", async (req, res) => {
     .replace(/^\+82/, "0")
     .replace(/[^0-9]/g, "");
 
-  // "[Web발신]" 문구가 포함된 문자는 휴대폰이 아닌 웹 발송 서비스(스푸핑 가능성)로 온 것이므로
-  // OTP 일치 여부와 무관하게 즉시 인증 실패 처리한다.
+  // "[Web발신]" 문구가 포함된 문자는 웹 발송 서비스에서 온 것으로,
+  // 실제 OTP가 담겨 있지 않으므로 세션 상태를 변경하지 않고 무시한다.
+  // SECURITY: 세션을 즉시 failed로 표시하면 유효한 HMAC secret을 가진
+  // 모든 기기가 임의 번호의 대기 세션을 영구 실패시키는 DoS 경로가 생긴다.
   if (smsBody.includes("[Web발신]")) {
-    const now = new Date();
-    const pendingSessions = await db
-      .select()
-      .from(verificationSessionsTable)
-      .where(
-        and(
-          eq(verificationSessionsTable.method, "sms"),
-          eq(verificationSessionsTable.status, "pending"),
-          eq(verificationSessionsTable.phone, normalizedFrom),
-          sql`${verificationSessionsTable.expiresAt} > ${now}`,
-        ),
-      )
-      .orderBy(sql`${verificationSessionsTable.createdAt} DESC`)
-      .limit(1);
-
-    const targetSession = pendingSessions[0];
-    if (targetSession) {
-      await db
-        .update(verificationSessionsTable)
-        .set({
-          status: "failed",
-          metadata: JSON.stringify({
-            error: "WEB_SENDER",
-            detail: "핸드폰에서 보낸 문자가 아닙니다",
-          }),
-        })
-        .where(
-          and(
-            eq(verificationSessionsTable.id, targetSession.id),
-            eq(verificationSessionsTable.status, "pending"),
-          ),
-        );
-      logger.warn(
-        { from: normalizedFrom, sessionId: targetSession.id },
-        "SMS webhook rejected — [Web발신] 문자는 휴대폰에서 보낸 문자가 아닙니다",
-      );
-    } else {
-      logger.warn({ from: normalizedFrom }, "SMS webhook rejected — [Web발신] 문자 (매칭 세션 없음)");
-    }
-
+    logger.info({ from: normalizedFrom }, "SMS webhook — [Web발신] 문자 무시 (OTP 없음으로 처리)");
     res.json({ matched: false, reason: "web_sender" });
     return;
   }
 
+  const now = new Date();
   const otp = extractOtpFromBody(smsBody);
   if (!otp) {
     logger.info({ from: normalizedFrom }, "No 6-digit OTP found in SMS body");
@@ -306,7 +270,6 @@ router.post("/v1/sms/webhook", async (req, res) => {
   }
 
   // 발신번호 + OTP로 매칭되는 가장 최근 pending 세션 1건만 조회
-  const now = new Date();
   const sessions = await db
     .select()
     .from(verificationSessionsTable)

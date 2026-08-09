@@ -63,12 +63,20 @@ export function requireApiKey(
           const payload = verifyToken(token);
 
           const [adminUser] = await db
-            .select({ id: usersTable.id, isAdmin: usersTable.isAdmin, planId: usersTable.planId })
+            .select({ id: usersTable.id, isAdmin: usersTable.isAdmin, planId: usersTable.planId, tokenVersion: usersTable.tokenVersion })
             .from(usersTable)
             .where(eq(usersTable.id, payload.userId));
 
           if (!adminUser?.isAdmin) {
             res.status(401).json({ error: "X-API-Key header required" });
+            return;
+          }
+
+          // Verify token version so password reset invalidates admin bypass tokens too.
+          // Absent claim (tokens issued before this field was added) is treated as 0.
+          const tokenVer = (payload as { tokenVersion?: number }).tokenVersion ?? 0;
+          if (adminUser.tokenVersion !== tokenVer) {
+            res.status(401).json({ error: "Token has been invalidated. Please log in again." });
             return;
           }
 

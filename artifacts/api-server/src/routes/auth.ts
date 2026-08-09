@@ -72,7 +72,7 @@ router.post("/auth/signup", async (req, res) => {
     })
     .returning();
 
-  const token = signToken({ userId: user.id, email: user.email });
+  const token = signToken({ userId: user.id, email: user.email, tokenVersion: user.tokenVersion ?? 0 });
   return res.status(201).json({ token, user: userToDto(user) });
 });
 
@@ -104,7 +104,7 @@ router.post("/auth/login", async (req, res) => {
     return res.status(401).json({ error: "Invalid email or password" });
   }
 
-  const token = signToken({ userId: user.id, email: user.email });
+  const token = signToken({ userId: user.id, email: user.email, tokenVersion: user.tokenVersion ?? 0 });
   return res.status(200).json({ token, user: userToDto(user) });
 });
 
@@ -220,12 +220,15 @@ router.post("/auth/reset-password", async (req, res) => {
     .set({ usedAt: new Date() })
     .where(eq(passwordResetTokensTable.id, record.id));
 
+  // Increment tokenVersion to invalidate all previously issued JWTs.
+  // Any session token signed before this point will fail the requireJwt
+  // freshness check, forcing the attacker to re-authenticate.
   await db
     .update(usersTable)
-    .set({ passwordHash })
+    .set({ passwordHash, tokenVersion: sql`${usersTable.tokenVersion} + 1` })
     .where(eq(usersTable.id, record.userId));
 
-  logger.info({ userId: record.userId }, "Password reset successful");
+  logger.info({ userId: record.userId }, "Password reset successful — all prior sessions invalidated");
   return res.status(200).json({ message: "비밀번호가 성공적으로 변경되었습니다." });
 });
 

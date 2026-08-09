@@ -19,7 +19,7 @@
 | `JWT_SECRET` | JWT 서명 비밀키 (32자 이상 권장) | ✅ 필수 |
 | ~~`SMS_WEBHOOK_SECRET`~~ | (폐지됨) 전역 HMAC 키 → 기기별 secret(`sms_devices` 테이블)으로 대체. admin 콘솔 SMS Receiver 페이지에서 기기 등록 후 발급 | ❌ 미사용 |
 | `EMAIL_INBOUND_SECRET` | Cloudflare Worker → 서버 HMAC 검증 키 | ✅ 필수 |
-| `ADMIN_ALLOWED_IP` | 관리자 API 허용 IP (콤마 구분) | 권장 |
+| `ADMIN_ALLOWED_IP` | 관리자 API 허용 IP (콤마 구분). **운영 환경 필수** — 미설정 시 모든 어드민 요청을 차단(fail-closed). | ✅ 필수 (운영) |
 | `CAPSOLVER_API_KEY` | 캡챠 해결 서비스 키 (carrier 인증에 필요) | 상황별 |
 | `SOCKS5_PROXY_URL` | 통신사 우회 프록시 (`socks5://user:pass@host:port`) | 상황별 |
 | `SSH_GATEWAY_KEY_B64` | SSH 터널용 개인키 (base64 인코딩) | 상황별 |
