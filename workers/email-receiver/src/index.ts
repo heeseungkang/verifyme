@@ -12,9 +12,12 @@
  *   INBOUND_SECRET — 서버의 EMAIL_INBOUND_SECRET 과 동일한 값
  */
 
+import { verifyDkim } from "./dkim";
+
 export interface Env {
   BACKEND_URL: string;
   INBOUND_SECRET: string;
+  DKIM_DOH_API?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -71,6 +74,7 @@ function extractToPhone(toAddress: string): string | null {
  */
 async function extractBodyCode(
   message: ForwardableEmailMessage,
+  rawText: string,
 ): Promise<string | null> {
   // 코드 패턴: 4자리 대문자 영숫자 (혼동 문자 제외)
   const CODE_PATTERN = /\b([A-HJ-NP-Z2-9]{4})\b/i;
@@ -82,33 +86,8 @@ async function extractBodyCode(
     return subjectMatch[1].toUpperCase();
   }
 
-  // 2) 본문 읽기 (최대 32KB)
+  // 2) 본문에서 코드 탐색 (rawText 는 이미 읽어 둔 전체 메시지)
   try {
-    const MAX_BYTES = 32 * 1024;
-    const reader = message.raw.getReader();
-    const chunks: Uint8Array[] = [];
-    let totalBytes = 0;
-    let done = false;
-
-    while (!done && totalBytes < MAX_BYTES) {
-      const { value, done: d } = await reader.read();
-      done = d;
-      if (value) {
-        chunks.push(value);
-        totalBytes += value.byteLength;
-      }
-    }
-    reader.releaseLock();
-
-    const merged = new Uint8Array(totalBytes);
-    let offset = 0;
-    for (const chunk of chunks) {
-      merged.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-
-    const rawText = new TextDecoder("utf-8", { fatal: false }).decode(merged);
-
     // base64 인코딩된 본문 시도
     const b64Match = rawText.match(
       /Content-Transfer-Encoding:\s*base64[\s\S]*?(?:\r\n|\n)([\s\S]+?)(?:\r\n\r\n|\n\n|--)/i,
@@ -129,6 +108,33 @@ async function extractBodyCode(
   }
 
   return null;
+}
+
+/** 메시지 원문 전체를 읽어 텍스트로 반환한다 (DKIM 검증 + 코드 추출에 공용). */
+async function readRawMessage(message: ForwardableEmailMessage): Promise<string> {
+  const MAX_BYTES = 512 * 1024;
+  const reader = message.raw.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  let done = false;
+
+  while (!done && totalBytes < MAX_BYTES) {
+    const { value, done: d } = await reader.read();
+    done = d;
+    if (value) {
+      chunks.push(value);
+      totalBytes += value.byteLength;
+    }
+  }
+  reader.releaseLock();
+
+  const merged = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: false }).decode(merged);
 }
 
 /**
@@ -179,11 +185,26 @@ export default {
     // 3. 발신 전화번호 추출 (통신사 이메일에서)
     const senderPhone = extractPhoneFromSender(from);
 
-    // 4. 본문/제목에서 인증코드 추출 (raw 스트림 소비)
-    const bodyCode = await extractBodyCode(message);
+    // 4. 원문 전체를 읽고 (DKIM 검증 + 코드 추출 공용) 스푸핑 여부 확인.
+    //    DKIM 서명이 있고 실패하면 위조로 간주해 거부한다 (From 헤더 커밋).
+    const raw = await readRawMessage(message);
+    const dkim = await verifyDkim(raw, env);
+    // 서명이 "확정적으로 검증 가능했는데 실패"한 경우만 스푸핑으로 간주해 거부한다.
+    // DNS/알고리즘 등으로 검증 자체가 불가능한 경우(verifiable=false)는
+    // 정상 통신사 게이트웨이를 차단하지 않도록 통과시킨다.
+    if (dkim.signed && dkim.verifiable && !dkim.verified) {
+      console.warn(`[email-receiver] Rejected: DKIM signature invalid for carrier sender (${dkim.reason})`);
+      message.setReject("Email failed DKIM verification — possible sender spoofing");
+      return;
+    }
 
+    // 5. 본문/제목에서 인증코드 추출
+    const bodyCode = await extractBodyCode(message, raw);
+
+    // Security: 로그에 전화번호나 인증코드는 절대 남기지 않는다 (PIPA).
+    // 세션·통신사·코드 유무 같은 비식별 상관값만 기록한다.
     console.log(
-      `[email-receiver] from=${from} to=${to} toPhone=${toPhone} bodyCode=${bodyCode ?? "none"} carrier=${carrier}`,
+      `[email-receiver] toPhoneTail=${toPhone.slice(-4)} bodyCode=${bodyCode ? "yes" : "none"} carrier=${carrier} dkim=${dkim.signed ? (dkim.verified ? "ok" : "bad") : "none"}`,
     );
 
     // 5. 백엔드로 전달

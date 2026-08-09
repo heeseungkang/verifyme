@@ -82,7 +82,8 @@ export function extractPhoneFromEmail(email: string): string | null {
 }
 
 function generateCode(): string {
-  return String(Math.floor(1000 + Math.random() * 9000));
+  // CSPRNG — Math.random() 대신 crypto.randomInt (SMS 라우트와 동일 규약)
+  return String(crypto.randomInt(1000, 9999));
 }
 
 /**

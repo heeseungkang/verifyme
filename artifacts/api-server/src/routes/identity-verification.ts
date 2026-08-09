@@ -23,6 +23,7 @@ import { db, verificationSessionsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import crypto from "crypto";
 import { requireApiKey, logUsage, type ApiKeyRequest } from "../middlewares/requireApiKey";
+import { isSafeRedirectUrl, isSafeWebhookUrl } from "../lib/ssrf";
 import {
   startCarrierVerification,
   confirmCarrierVerification,
@@ -112,6 +113,17 @@ router.post(
       phone, carrier, name, birthdate, gender_digit,
       redirect_url, webhook_url,
     } = parsed.data;
+
+    // SSRF / 오픈리다이렉트 방어: 이 시점에 외부 제공 URL을 검증하고,
+    // 내부망/메타데이터를 가리키면 세션 생성 자체를 거부한다.
+    if (redirect_url && !isSafeRedirectUrl(redirect_url)) {
+      res.status(400).json({ error: "redirect_url must be a valid https URL" });
+      return;
+    }
+    if (webhook_url && !(await isSafeWebhookUrl(webhook_url))) {
+      res.status(400).json({ error: "webhook_url is not allowed (blocked internal/unsafe target)" });
+      return;
+    }
 
     const id = crypto.randomUUID();
     const now = new Date();
@@ -415,6 +427,11 @@ router.get(
       res.status(400).json({
         error: "이 인증에는 redirect_url이 설정되지 않았습니다",
       });
+      return;
+    }
+
+    if (!isSafeRedirectUrl(session.redirectUrl)) {
+      res.status(403).json({ error: "redirect_url은 안전한 https URL이 아니어서 리다이렉트가 거부되었습니다" });
       return;
     }
 

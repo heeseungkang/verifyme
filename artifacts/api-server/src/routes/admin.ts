@@ -201,6 +201,15 @@ router.post("/admin/impersonate/:userId", async (req: AuthRequest, res) => {
     return;
   }
 
+  // Security: never allow impersonating another admin account. Impersonation is
+  // meant for support/QA acting as a normal end user. Minting an admin-shaped
+  // token here would let a (possibly compromised) admin move laterally to higher-
+  // privilege accounts and obscure attribution.
+  if (target.isAdmin) {
+    res.status(403).json({ error: "Cannot impersonate an admin account" });
+    return;
+  }
+
   // Issue a short-lived token (2 hours) carrying the target user's identity
   // We embed an impersonatedBy field so the main app can show a banner
   const token = signToken(
@@ -598,14 +607,15 @@ router.post("/admin/secrets/export", async (req, res) => {
   const payload = Buffer.concat([version, salt, iv, ct1, ct2, tag]);
 
   const date = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-  const exportedKeys = Object.keys(secrets);
 
+  // Note: intentionally do NOT emit an X-Exported-Keys header. Listing every
+  // exported secret's name (JWT_SECRET, DATABASE_URL, captcha keys, ...) in a
+  // plainly-readable header that crosses browser origins is itself sensitive
+  // data disclosure — it tells an observer exactly which secrets exist.
   res
     .status(200)
     .setHeader("Content-Type", "application/octet-stream")
     .setHeader("Content-Disposition", `attachment; filename=verifyme-secrets-${date}.enc`)
-    .setHeader("X-Exported-Keys", JSON.stringify(exportedKeys))
-    .setHeader("Access-Control-Expose-Headers", "X-Exported-Keys")
     .send(payload);
 });
 

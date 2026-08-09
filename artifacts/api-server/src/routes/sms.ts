@@ -335,11 +335,9 @@ router.post("/v1/sms/webhook", async (req, res) => {
     if (sessions.length === 0) {
       logger.info({ from: normalizedFrom, otp }, "No matching session for SMS webhook — no pending session for this phone");
     } else {
-      // 세션은 있지만 OTP가 다른 경우 — 어떤 OTP가 기대됐는지 로그
-      const expectedOtps = sessions.map((s) => {
-        try { return JSON.parse(s.metadata ?? "{}").otp ?? "?"; } catch { return "?"; }
-      });
-      logger.info({ from: normalizedFrom, otp, expectedOtps, sessionCount: sessions.length }, "No matching session for SMS webhook — OTP mismatch");
+      // 세션은 있지만 OTP가 다른 경우. 보안상 기대 OTP(expectedOtps)는 절대 로그에 남기지 않는다 —
+      // 로그를 읽을 수 있는 내부인이 활성 세션의 유효 OTP를 회수해 인증을 도용할 수 있다.
+      logger.info({ from: normalizedFrom, sessionCount: sessions.length, hasPendingSession: true }, "No matching session for SMS webhook — OTP mismatch");
     }
     res.json({ matched: false, reason: "no_session_match" });
     return;

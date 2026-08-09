@@ -38,3 +38,5 @@
 - [KakaoPay Login OAuth 아키텍처](kakaopay-login-oauth.md) — 카카오 로그인과 완전히 별개; authorize=oauth.kakaopay.com, token/userinfo=open-api.kakaopay.com; 콘솔 URL에 redirect_uri·client_id 포함됨.
 - [RCS Sender APK 빌드 환경](rcs-sender-build-env.md) — SDK=~/android-sdk, Gradle=~/gradle-8.6; gradle.properties -Xmx2g 필수; ./gradlew는 ClassNotFoundException으로 실패, 직접 바이너리 사용.
 - [Publish 보안 검사 차단](publish-security-scan.md) — Replit publish는 critical dependency 취약점이 하나라도 있으면 빌드 성공 후에도 차단; pnpm override와 lockfile을 함께 갱신해야 함.
+- [email-receiver worker 빌드/typecheck](email-receiver-worker-build.md) — workers/는 워크스페이스 밖; @cloudflare/workers-types 스토어 깨짐으로 typecheck가 내 변경 전에도 실패, esbuild로 문법만 검증.
+- [Naver cert CBC 고정 IV는 스펙 고정](naver-cert-cbc-fixed-iv.md) — IV "6C2Syq8tbK3eApue"는 네이버 대외비 가이드가 강제하므로 서버가 임의로 바꾸면 복호화 불가; 문서화+키교체 검토로만 대응.
