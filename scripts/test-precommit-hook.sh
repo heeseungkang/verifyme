@@ -44,10 +44,12 @@ setup_repo() {
   mkdir -p scripts
   cp "${ROOT}/scripts/install-hooks.sh" scripts/
   cp "${ROOT}/scripts/check-summary-staleness.sh" scripts/
-  # 임시 저장소에는 pnpm workspace 가 없으므로 worker typecheck 는 스텁으로 대체한다.
-  # 실제 worker typecheck 는 케이스 8·9 에서 직접 검증한다.
+  # 임시 저장소에는 pnpm workspace 가 없으므로 worker typecheck·tests 는 스텁으로 대체한다.
+  # 실제 worker typecheck 는 케이스 8·9 에서, 실제 tests 는 케이스 10·11 에서 직접 검증한다.
   printf '#!/usr/bin/env bash\nexit 0\n' > scripts/check-worker-typecheck.sh
   chmod +x scripts/check-worker-typecheck.sh
+  printf '#!/usr/bin/env bash\nexit 0\n' > scripts/check-worker-tests.sh
+  chmod +x scripts/check-worker-tests.sh
 
   # lib/db/src/schema: pgTable 정의를 파일별로 1개씩 생성한다.
   # (check-summary-staleness.sh 는 pgTable 이 있는 파일 수를 세므로 파일별로 분리한다.)
@@ -225,6 +227,64 @@ if [ "$CASE9_EXIT" -ne 0 ]; then
   pass "타입 오류 삽입 → typecheck 차단" "$CASE9_EXIT"
 else
   fail "타입 오류를 삽입했는데 typecheck 가 통과됨" "expected non-zero exit, got 0"
+fi
+
+# ── 케이스 10: pre-commit 훅이 check-worker-tests.sh 를 참조하는지 확인 ────────
+# 훅 파일 내용을 직접 검사해 DKIM 테스트 게이트가 배선됐는지 확인한다.
+setup_repo
+HOOK_CONTENT_TESTS="$(cat "$TMPDIR/.git/hooks/pre-commit" 2>/dev/null || true)"
+if echo "$HOOK_CONTENT_TESTS" | grep -q 'check-worker-tests.sh'; then
+  pass "pre-commit 훅이 check-worker-tests.sh 를 호출함"
+else
+  fail "pre-commit 훅에 check-worker-tests.sh 참조 없음" \
+    "install-hooks.sh 에 DKIM 테스트 배선이 누락됨"
+fi
+cleanup_repo
+
+# ── 케이스 11: 실제 worker 테스트 — 정상 코드 → 통과 ────────────────────────────
+# 실제 workers/email-receiver 에 대해 check-worker-tests.sh 를 직접 실행한다.
+set +e
+bash "${ROOT}/scripts/check-worker-tests.sh" > /dev/null 2>&1
+CASE11_EXIT=$?
+set -e
+
+if [ "$CASE11_EXIT" -eq 0 ]; then
+  pass "정상 worker 코드 → DKIM 테스트 통과" "$CASE11_EXIT"
+else
+  fail "정상 worker 코드인데 DKIM 테스트 실패" "expected exit 0, got ${CASE11_EXIT}"
+fi
+
+# ── 케이스 12: 실제 worker 테스트 — 실패 테스트 삽입 → 차단 ─────────────────────
+# dkim.test.ts 에 의도적으로 실패하는 assert 를 삽입한 뒤 테스트가 차단되는지 확인한다.
+# 검사 후 반드시 원상 복구한다.
+DKIM_TEST="${ROOT}/workers/email-receiver/src/dkim.test.ts"
+DKIM_TEST_BACKUP="$(mktemp)"
+cp "$DKIM_TEST" "$DKIM_TEST_BACKUP"
+
+# 파일 끝에 실패하는 테스트를 추가한다.
+cat >> "$DKIM_TEST" << 'INJECT'
+
+// deliberately failing test injected by test-precommit-hook.sh
+import { test as _failTest } from "node:test";
+import assert as _assert from "node:assert/strict";
+_failTest("intentional failure — injected by test harness", () => {
+  _assert.equal(1, 2, "this must fail");
+});
+INJECT
+
+set +e
+bash "${ROOT}/scripts/check-worker-tests.sh" > /dev/null 2>&1
+CASE12_EXIT=$?
+set -e
+
+# 원상 복구 (결과와 무관하게 항상 복구)
+cp "$DKIM_TEST_BACKUP" "$DKIM_TEST"
+rm -f "$DKIM_TEST_BACKUP"
+
+if [ "$CASE12_EXIT" -ne 0 ]; then
+  pass "실패 테스트 삽입 → DKIM 테스트 차단" "$CASE12_EXIT"
+else
+  fail "실패 테스트를 삽입했는데 DKIM 테스트가 통과됨" "expected non-zero exit, got 0"
 fi
 
 # ── 결과 요약 ─────────────────────────────────────────────────────────────────
