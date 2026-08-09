@@ -80,6 +80,17 @@ jobs:
       # npm ci --ignore-scripts: workers/email-receiver는 package-lock.json(npm)을 사용.
       #   --ignore-scripts: PR 코드에 포함될 수 있는 라이프사이클 훅(preinstall 등)
       #                     실행을 차단한다. esbuild·tsc 바이너리는 정상 설치됨.
+      #
+      # npm 캐시: ~/.npm 를 package-lock.json 해시 키로 캐시하여 설치 속도를
+      #           높이고 "Exit handler never called!" 류의 간헐적 npm 버그를 완화한다.
+      - name: Cache npm dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-email-receiver-${{ hashFiles('workers/email-receiver/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-email-receiver-
+
       - name: Install email-receiver worker dependencies
         working-directory: workers/email-receiver
         run: npm ci --ignore-scripts
