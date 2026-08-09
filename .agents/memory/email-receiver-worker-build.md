@@ -1,10 +1,20 @@
 ---
-name: email-receiver worker build/typecheck
-description: workers/ was outside the pnpm workspace, so store GC silently removed its deps. Fixed by adding workers/* to the workspace.
+name: email-receiver worker build
+description: How to typecheck and test the Cloudflare email worker (outside pnpm workspace tools)
 ---
-The Cloudflare Email Worker lives in `workers/email-receiver`. Originally it was NOT in the pnpm-workspace `packages:` list, so `pnpm store` GC silently removed the `.pnpm/@cloudflare+workers-types@...` and `wrangler@...` store directories while leaving dangling symlinks. `pnpm run typecheck` failed with `TS2688 Cannot find type definition file for '@cloudflare/workers-types'`.
 
-**Fix (task #24):** added `workers/*` to `pnpm-workspace.yaml` packages list so the worker is a first-class workspace project; `pnpm install` repopulated the store and `tsc --noEmit` now passes. Also fixed real type errors the typecheck then surfaced in `dkim.ts` (`params.h` is a colon-delimited string, not array; drop `HashAlgorithmIdentifier` cast) and `index.ts` (`TextDecoder` requires `ignoreBOM` in @cloudflare/workers-types).
+The worker lives in `workers/email-receiver/`. `workers/*` IS in the pnpm workspace.
 
-**Why:** `workers/*` must remain in the workspace packages list — removing it re-exposes the store to GC and rebreaks typecheck.
-**How to apply:** Any new worker in `workers/` gets installed and typechecked by the normal `pnpm install`. Run typecheck with `pnpm --filter @workspace/email-receiver-worker run typecheck`.
+**Typecheck:** `npx tsc --noEmit` inside `workers/email-receiver/`.
+
+**Run tests (no vitest/jest):** bundle with esbuild then invoke node --test:
+```
+ESBUILD=$(find /home/runner/workspace/node_modules/.pnpm -name esbuild -path '*/bin/esbuild' | head -1)
+$ESBUILD src/dkim.test.ts --bundle --platform=node --format=cjs \
+  --outfile=/tmp/dkim.test.cjs --external:node:test --external:node:assert/strict
+node --test /tmp/dkim.test.cjs
+```
+
+**Why:** `@cloudflare/workers-types` conflicts with node:test when bundled normally; esbuild with externals sidesteps it cleanly.
+
+**Deploy:** `npx wrangler deploy --env production` inside `workers/email-receiver/`.

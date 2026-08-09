@@ -110,8 +110,15 @@ async function extractBodyCode(
   return null;
 }
 
-/** 메시지 원문 전체를 읽어 텍스트로 반환한다 (DKIM 검증 + 코드 추출에 공용). */
-async function readRawMessage(message: ForwardableEmailMessage): Promise<string> {
+/**
+ * 메시지 원문 전체를 읽어 Uint8Array 로 반환한다.
+ *
+ * DKIM 검증은 반드시 원본 바이트 위에서 동작해야 한다.
+ * UTF-8 디코딩 후 재인코딩하면 0x80-0xFF 범위 바이트가 U+FFFD(3바이트)로
+ * 팽창해 본문 해시가 달라지므로, 이 함수는 바이트를 그대로 돌려준다.
+ * 텍스트 처리(코드 추출 등)가 필요한 호출자는 별도로 UTF-8 디코딩하면 된다.
+ */
+async function readRawMessage(message: ForwardableEmailMessage): Promise<Uint8Array> {
   const MAX_BYTES = 512 * 1024;
   const reader = message.raw.getReader();
   const chunks: Uint8Array[] = [];
@@ -134,7 +141,7 @@ async function readRawMessage(message: ForwardableEmailMessage): Promise<string>
     merged.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return new TextDecoder("utf-8", { fatal: false, ignoreBOM: true }).decode(merged);
+  return merged;
 }
 
 /**
@@ -185,10 +192,13 @@ export default {
     // 3. 발신 전화번호 추출 (통신사 이메일에서)
     const senderPhone = extractPhoneFromSender(from);
 
-    // 4. 원문 전체를 읽고 (DKIM 검증 + 코드 추출 공용) 스푸핑 여부 확인.
+    // 4. 원문 전체를 읽고 스푸핑 여부 확인.
     //    DKIM 서명이 있고 실패하면 위조로 간주해 거부한다 (From 헤더 커밋).
-    const raw = await readRawMessage(message);
-    const dkim = await verifyDkim(raw, env);
+    //    raw 는 Uint8Array 원본 바이트다 — UTF-8 디코딩 시 0x80-0xFF 바이트가
+    //    U+FFFD(3바이트)로 팽창해 본문 해시가 달라지므로 바이트 그대로 검증한다.
+    const rawBytes = await readRawMessage(message);
+    const senderDomain = from.split("@")[1]?.toLowerCase() ?? "";
+    const dkim = await verifyDkim(rawBytes, env, senderDomain);
     // 서명이 "확정적으로 검증 가능했는데 실패"한 경우만 스푸핑으로 간주해 거부한다.
     // DNS/알고리즘 등으로 검증 자체가 불가능한 경우(verifiable=false)는
     // 정상 통신사 게이트웨이를 차단하지 않도록 통과시킨다.
@@ -198,8 +208,9 @@ export default {
       return;
     }
 
-    // 5. 본문/제목에서 인증코드 추출
-    const bodyCode = await extractBodyCode(message, raw);
+    // 5. 본문/제목에서 인증코드 추출 (텍스트 처리용 별도 UTF-8 디코딩)
+    const rawText = new TextDecoder("utf-8", { fatal: false, ignoreBOM: false }).decode(rawBytes);
+    const bodyCode = await extractBodyCode(message, rawText);
 
     // Security: 로그에 전화번호나 인증코드는 절대 남기지 않는다 (PIPA).
     // 세션·통신사·코드 유무 같은 비식별 상관값만 기록한다.
