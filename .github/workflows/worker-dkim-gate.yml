@@ -3,14 +3,30 @@ name: Worker DKIM Gate
 # 목적: email-receiver Worker의 DKIM 유닛 테스트 + 타입 검사를 CI에서 실행한다.
 #       로컬 pre-commit 훅을 건너뛴 커밋(--no-verify 등)도 PR 단계에서 차단한다.
 #
+# pull_request_target을 사용하는 이유:
+#   pull_request와 달리 워크플로 정의를 항상 base 브랜치(main)에서 불러온다.
+#   따라서 PR이 이 파일이나 scripts/ 게이트 스크립트를 수정해도
+#   수정된 버전은 절대 실행되지 않는다 — gate를 비활성화하는 자기수정 PR 불가.
+#
+# 보안 처리 (pull_request_target의 특권 컨텍스트 위험 완화):
+#   - permissions: contents: read — 워크플로 토큰 권한 최소화
+#   - PR 코드는 pr-src/에 별도 체크아웃, persist-credentials: false (토큰 미주입)
+#   - gate 스크립트(scripts/)는 base checkout에서만 실행 — PR이 교체 불가
+#   - pnpm install --ignore-scripts — PR 의존성 라이프사이클 훅 미실행
+#   - workers/email-receiver만 PR 버전으로 교체 — scripts/ 는 base 그대로 유지
+#
 # 트리거:
-#   - PR 생성·갱신 (모든 브랜치)
-#   - main 브랜치 push
+#   - pull_request_target: PR 생성·갱신 (모든 브랜치)
+#   - push: main 브랜치 직접 push
 
 on:
-  pull_request:
+  pull_request_target:
   push:
     branches: [main]
+
+# 토큰 권한 최소화: 코드 읽기만 허용
+permissions:
+  contents: read
 
 jobs:
   dkim-gate:
@@ -18,32 +34,63 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # ── 1. 체크아웃 ──────────────────────────────────────────────────────────
-      - name: Checkout repository
+      # ── 1. base 브랜치 체크아웃 (신뢰된 gate 스크립트 포함) ─────────────────
+      # pull_request_target: base(main)를 체크아웃 — 워크플로·gate 스크립트 신뢰됨
+      # push:                해당 커밋을 체크아웃 (이미 main에 병합된 신뢰된 코드)
+      - name: Checkout base (trusted gate scripts)
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      # ── 2. Node.js 설정 ───────────────────────────────────────────────────────
+      # ── 2. PR 코드 체크아웃 (pull_request_target 전용) ───────────────────────
+      # PR HEAD 커밋을 pr-src/ 하위 디렉터리에 격리하여 가져온다.
+      # persist-credentials: false → 이 checkout에 토큰이 주입되지 않는다.
+      - name: Checkout PR code into pr-src/
+        if: github.event_name == 'pull_request_target'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr-src
+          persist-credentials: false
+
+      # ── 3. PR worker 코드만 교체 (pull_request_target 전용) ─────────────────
+      # scripts/  → base(main) 버전 유지 (PR이 수정해도 무효)
+      # workers/email-receiver/ → PR 버전으로 교체 (실제 테스트 대상)
+      - name: Overlay PR worker code (scripts/ stays from base)
+        if: github.event_name == 'pull_request_target'
+        run: |
+          rm -rf workers/email-receiver
+          cp -r pr-src/workers/email-receiver workers/email-receiver
+
+      # ── 4. Node.js 설정 ───────────────────────────────────────────────────────
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      # ── 3. pnpm 설치 ─────────────────────────────────────────────────────────
+      # ── 5. pnpm 설치 ─────────────────────────────────────────────────────────
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
           version: 9
 
-      # ── 4. workers/email-receiver 의존성 설치 ────────────────────────────────
-      # workers/ 는 pnpm workspace 밖이므로 독립적으로 install 한다.
+      # ── 6. workers/email-receiver 의존성 설치 ────────────────────────────────
+      # workers/email-receiver 는 pnpm workspace 밖이고 package-lock.json(npm)을
+      # 사용하므로 npm ci로 설치한다.
+      # npm ci --ignore-scripts: workers/email-receiver는 package-lock.json(npm)을 사용.
+      #   --ignore-scripts: PR 코드에 포함될 수 있는 라이프사이클 훅(preinstall 등)
+      #                     실행을 차단한다. esbuild·tsc 바이너리는 정상 설치됨.
       - name: Install email-receiver worker dependencies
         working-directory: workers/email-receiver
-        run: pnpm install --frozen-lockfile
+        run: npm ci --ignore-scripts
 
-      # ── 5. DKIM 유닛 테스트 ──────────────────────────────────────────────────
+      # ── 7. DKIM 유닛 테스트 ──────────────────────────────────────────────────
+      # scripts/check-worker-tests.sh 는 base(main)에서 불러온 신뢰된 스크립트.
+      # PR이 이 파일을 수정해도 base 버전이 실행된다.
       - name: Run DKIM unit tests
         run: bash scripts/check-worker-tests.sh
 
-      # ── 6. TypeScript 타입 검사 ───────────────────────────────────────────────
+      # ── 8. TypeScript 타입 검사 ───────────────────────────────────────────────
+      # 마찬가지로 base의 신뢰된 스크립트 실행.
       - name: Run worker typecheck
         run: bash scripts/check-worker-typecheck.sh
